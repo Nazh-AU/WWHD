@@ -3,7 +3,7 @@
 
     make_nacp.py OUT.nacp [--name NAME] [--name-suffix S] [--author AUTHOR] [--version DISPLAY] [--title-id HEX]
 
-The defaults are the project's: name SwitchWakerHD, author centollOS/SwitchWakerHD, the version from
+The defaults are the project's: name SwitchWakerHD, author centollOS & PalindromicBreadLoaf, the version from
 git describe (in the current folder; 0.1.0 without git) and the forwarder's title ID.
 
 Layout: switchbrew "NACP Format" (0x4000 bytes). Every language slot gets the same name and
@@ -110,7 +110,7 @@ def main():
     ap.add_argument("out", help="Output NACP file path")
     ap.add_argument("--name", default="SwitchWakerHD", help="Application name (max 511 chars, default: SwitchWakerHD)")
     ap.add_argument("--name-suffix", default="", help="appended to the name (e.g. a debug build's marker)")
-    ap.add_argument("--author", default="centollOS/SwitchWakerHD", help="Author/publisher (max 255 chars, default: centollOS/SwitchWakerHD)")
+    ap.add_argument("--author", default="centollOS & PalindromicBreadLoaf", help="Author/publisher (max 255 chars, default: centollOS & PalindromicBreadLoaf)")
     ap.add_argument("--version", default=None, help="Display version (max 15 chars, default: from git describe, else cmake/version.txt, else 0.1.0)")
     ap.add_argument("--title-id", default="01ff575748440000", help="Title ID in hex (default: WWHD forwarder)")
     a = ap.parse_args()

@@ -55,7 +55,7 @@ title_id=${WWHD_FORWARDER_TITLE_ID:-$TITLE_ID}
 title_id=$(printf '%s' "${title_id#0x}" | tr 'A-F' 'a-f')
 nro_path=sdmc:/switch/wwhd/wwhd.nro
 name="Wind Waker HD"
-publisher="SwitchWakerHD"
+publisher="centollOS & PalindromicBreadLoaf"
 hbloader_url=$HBLOADER_URL hbloader_rev=$HBLOADER_COMMIT
 hacbrewpack_url=$HACBREWPACK_URL hacbrewpack_rev=$HACBREWPACK_COMMIT
 

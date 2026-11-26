@@ -350,7 +350,7 @@ macro(switch_port_executable)
       endif()
       message(WARNING "no Python for tools/switch/forwarder/make_nacp.py: the NRO's NACP from nx_generate_nacp "
                       "(version ${_nacp_version}, set when CMake configures; run cmake again after a new commit)")
-      nx_generate_nacp(OUTPUT "${WWHD_NACP_FILE}" NAME "${_nacp_name}" AUTHOR "centollOS/SwitchWakerHD" VERSION "${_nacp_version}")
+      nx_generate_nacp(OUTPUT "${WWHD_NACP_FILE}" NAME "${_nacp_name}" AUTHOR "centollOS & PalindromicBreadLoaf" VERSION "${_nacp_version}")
     endif()
 
     # The icon: a finished 256x256 JPEG that tools/switch/build.sh made on the host (-DWWHD_NRO_ICON); without it
