@@ -28,7 +28,8 @@ namespace update_notice {
 namespace {
 
 constexpr const char* kHost = "api.github.com";
-constexpr const char* kPath = "/repos/centollOS/SwitchWakerHD/releases/latest";
+// (this fork) WWHD's own releases: a tester's v0.1.0 is compared with WWHD's tags, not SwitchWakerHD's (v1.x)
+constexpr const char* kPath = "/repos/Nazh-AU/WWHD/releases/latest";
 constexpr size_t kMaxAnswer = 1 << 20;  // a release's JSON is a few KiB; its notes can make it more
 
 std::mutex g_mu;
@@ -114,7 +115,7 @@ bool https_get(std::string& out, std::string& why) {
                 }() + ")";
             } else {
                 const std::string req = std::string("GET ") + kPath + " HTTP/1.0\r\nHost: " + kHost +
-                                        "\r\nUser-Agent: SwitchWakerHD/" + build::version() +
+                                        "\r\nUser-Agent: WWHD/" + build::version() +
                                         "\r\nAccept: application/vnd.github+json\r\nConnection: close\r\n\r\n";
                 u32 n = 0;
                 if (R_FAILED(rc = sslConnectionWrite(&conn, req.data(), u32(req.size()), &n)) || n != req.size()) {

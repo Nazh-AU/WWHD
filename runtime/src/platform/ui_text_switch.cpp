@@ -16,7 +16,7 @@ namespace ui_text {
 namespace {
 
 const Texts kEnglish = {
-    "SwitchWakerHD: first start",
+    "WWHD: first start",
     "The graphics have not been prepared on this console yet.",
     "On this first start some textures may look black and some objects may appear a moment late: the console "
     "prepares each graphics effect the first time it is drawn. It gets better as you play, and what is prepared is "
@@ -29,7 +29,7 @@ const Texts kEnglish = {
     "The console prepares the most common graphics first behind a loading screen (about 20 minutes; B there to play "
     "at once). Prepare graphics stays in the settings menu: hold Minus (-) in the game, Video tab.",
 
-    "SwitchWakerHD: new in this version",
+    "WWHD: new in this version",
     "Prepare graphics: the console can now prepare the graphics of the whole game at once, so that places you have "
     "not visited yet are not black or late the first time.",
     "The game visits every place by itself behind a loading screen (about 30-40 minutes, best docked), then "
@@ -39,8 +39,8 @@ const Texts kEnglish = {
     "This message does not show again. Prepare graphics stays in the settings menu: hold Minus (-) in the game, "
     "Video tab.",
 
-    "SwitchWakerHD: the game's files were not found",
-    "SwitchWakerHD needs your own copy of the game in %s/ (the folders code/, content/ and meta/), as "
+    "WWHD: the game's files were not found",
+    "WWHD needs your own copy of the game in %s/ (the folders code/, content/ and meta/), as "
     "tools/switch/make_sd.py lays it out from your dump (INSTALL.md).",
     "Missing: %s",
     "Copy the build/sd/ folder made by make_sd.py to the root of the SD card, then start the game again.",
@@ -94,7 +94,7 @@ const Texts kEnglish = {
 };
 
 const Texts kSpanish = {
-    "SwitchWakerHD: primer arranque",
+    "WWHD: primer arranque",
     "Los gráficos aún no se han preparado en esta consola.",
     "En este primer arranque algunas texturas pueden verse negras y algunos objetos pueden aparecer con un momento "
     "de retraso: la consola prepara cada efecto gráfico la primera vez que se dibuja. Mejora a medida que juegas, y "
@@ -108,7 +108,7 @@ const Texts kSpanish = {
     "para jugar enseguida). Preparar gráficos sigue en los ajustes: mantén pulsado Menos (-) en el juego, pestaña "
     "Imagen.",
 
-    "SwitchWakerHD: novedad en esta versión",
+    "WWHD: novedad en esta versión",
     "Preparar gráficos: la consola ya puede preparar de una vez los gráficos de todo el juego, para que los lugares "
     "que aún no has visitado no se vean negros ni tarden la primera vez.",
     "El juego visita cada lugar por sí solo detrás de una pantalla de carga (unos 30-40 minutos, mejor con la "
@@ -118,8 +118,8 @@ const Texts kSpanish = {
     "Este mensaje no volverá a aparecer. Preparar gráficos sigue en los ajustes: mantén pulsado Menos (-) en el "
     "juego, pestaña Imagen.",
 
-    "SwitchWakerHD: no se encuentran los archivos del juego",
-    "SwitchWakerHD necesita tu propia copia del juego en %s/ (las carpetas code/, content/ y meta/), tal como la "
+    "WWHD: no se encuentran los archivos del juego",
+    "WWHD necesita tu propia copia del juego en %s/ (las carpetas code/, content/ y meta/), tal como la "
     "prepara tools/switch/make_sd.py a partir de tu volcado (INSTALL.md).",
     "Falta: %s",
     "Copia la carpeta build/sd/ que crea make_sd.py en la raíz de la tarjeta SD y vuelve a abrir el juego.",
@@ -174,7 +174,7 @@ const Texts kSpanish = {
 };
 
 const Texts kFrench = {
-    "SwitchWakerHD : premier démarrage",
+    "WWHD : premier démarrage",
     "Les graphismes n'ont pas encore été préparés sur cette console.",
     "Lors de ce premier démarrage, certaines textures peuvent apparaître noires et certains objets s'afficher avec "
     "un léger retard : la console prépare chaque effet graphique la première fois qu'il est dessiné. Cela s'améliore "
@@ -188,7 +188,7 @@ const Texts kFrench = {
     "minutes ; B pour jouer tout de suite). Préparer les graphismes reste dans les réglages : maintenez Moins (-) en "
     "jeu, onglet Image.",
 
-    "SwitchWakerHD : nouveau dans cette version",
+    "WWHD : nouveau dans cette version",
     "Préparer les graphismes : la console peut maintenant préparer en une fois les graphismes de tout le jeu, pour "
     "que les lieux pas encore visités ne soient ni noirs ni en retard la première fois.",
     "Le jeu visite chaque lieu tout seul derrière un écran de chargement (environ 30-40 minutes, de préférence sur la "
@@ -198,8 +198,8 @@ const Texts kFrench = {
     "Ce message ne s'affichera plus. Préparer les graphismes reste dans les réglages : maintenez Moins (-) en jeu, "
     "onglet Image.",
 
-    "SwitchWakerHD : fichiers du jeu introuvables",
-    "SwitchWakerHD a besoin de votre propre copie du jeu dans %s/ (les dossiers code/, content/ et meta/), telle que "
+    "WWHD : fichiers du jeu introuvables",
+    "WWHD a besoin de votre propre copie du jeu dans %s/ (les dossiers code/, content/ et meta/), telle que "
     "tools/switch/make_sd.py la prépare à partir de votre dump (INSTALL.md).",
     "Manquant : %s",
     "Copiez le dossier build/sd/ créé par make_sd.py à la racine de la carte SD, puis relancez le jeu.",
@@ -254,7 +254,7 @@ const Texts kFrench = {
 };
 
 const Texts kGerman = {
-    "SwitchWakerHD: erster Start",
+    "WWHD: erster Start",
     "Die Grafik wurde auf dieser Konsole noch nicht vorbereitet.",
     "Beim ersten Start können manche Texturen schwarz aussehen und manche Objekte etwas verzögert erscheinen: Die "
     "Konsole bereitet jeden Grafikeffekt vor, wenn er zum ersten Mal gezeichnet wird. Das wird beim Spielen besser, "
@@ -267,7 +267,7 @@ const Texts kGerman = {
     "Die Konsole bereitet zuerst die häufigsten Grafiken hinter einem Ladebildschirm vor (etwa 20 Minuten; B dort, "
     "um sofort zu spielen). Grafik vorbereiten bleibt im Einstellungsmenü: Halte im Spiel Minus (-), Reiter Bild.",
 
-    "SwitchWakerHD: neu in dieser Version",
+    "WWHD: neu in dieser Version",
     "Grafik vorbereiten: Die Konsole kann jetzt die Grafik des ganzen Spiels auf einmal vorbereiten, damit noch nicht "
     "besuchte Orte beim ersten Mal weder schwarz noch verzögert sind.",
     "Das Spiel besucht hinter einem Ladebildschirm jeden Ort von selbst (etwa 30-40 Minuten, am besten in der "
@@ -277,8 +277,8 @@ const Texts kGerman = {
     "Diese Meldung erscheint nicht wieder. Grafik vorbereiten bleibt im Einstellungsmenü: Halte im Spiel Minus (-), "
     "Reiter Bild.",
 
-    "SwitchWakerHD: Spieldateien nicht gefunden",
-    "SwitchWakerHD braucht deine eigene Kopie des Spiels in %s/ (die Ordner code/, content/ und meta/), so wie "
+    "WWHD: Spieldateien nicht gefunden",
+    "WWHD braucht deine eigene Kopie des Spiels in %s/ (die Ordner code/, content/ und meta/), so wie "
     "tools/switch/make_sd.py sie aus deinem Dump anlegt (INSTALL.md).",
     "Fehlt: %s",
     "Kopiere den von make_sd.py erstellten Ordner build/sd/ ins Hauptverzeichnis der SD-Karte und starte das Spiel "
@@ -334,7 +334,7 @@ const Texts kGerman = {
 };
 
 const Texts kItalian = {
-    "SwitchWakerHD: primo avvio",
+    "WWHD: primo avvio",
     "La grafica non è ancora stata preparata su questa console.",
     "In questo primo avvio alcune texture potrebbero apparire nere e alcuni oggetti comparire con un attimo di "
     "ritardo: la console prepara ogni effetto grafico la prima volta che viene disegnato. Migliora man mano che "
@@ -347,7 +347,7 @@ const Texts kItalian = {
     "La console prepara prima la grafica più comune dietro una schermata di caricamento (circa 20 minuti; B lì per "
     "giocare subito). Prepara la grafica resta nelle impostazioni: tieni premuto Meno (-) nel gioco, scheda Immagine.",
 
-    "SwitchWakerHD: novità in questa versione",
+    "WWHD: novità in questa versione",
     "Prepara la grafica: ora la console può preparare in una volta la grafica di tutto il gioco, così i luoghi non "
     "ancora visitati non saranno neri né in ritardo la prima volta.",
     "Il gioco visita da solo ogni luogo dietro una schermata di caricamento (circa 30-40 minuti, meglio con la "
@@ -357,8 +357,8 @@ const Texts kItalian = {
     "Questo messaggio non apparirà più. Prepara la grafica resta nelle impostazioni: tieni premuto Meno (-) nel "
     "gioco, scheda Immagine.",
 
-    "SwitchWakerHD: file del gioco non trovati",
-    "SwitchWakerHD ha bisogno della tua copia del gioco in %s/ (le cartelle code/, content/ e meta/), come la "
+    "WWHD: file del gioco non trovati",
+    "WWHD ha bisogno della tua copia del gioco in %s/ (le cartelle code/, content/ e meta/), come la "
     "prepara tools/switch/make_sd.py dal tuo dump (INSTALL.md).",
     "Manca: %s",
     "Copia la cartella build/sd/ creata da make_sd.py nella radice della scheda SD, poi riavvia il gioco.",
@@ -413,7 +413,7 @@ const Texts kItalian = {
 };
 
 const Texts kPortuguese = {
-    "SwitchWakerHD: primeira inicialização",
+    "WWHD: primeira inicialização",
     "Os gráficos ainda não foram preparados neste console.",
     "Nesta primeira inicialização algumas texturas podem ficar pretas e alguns objetos podem aparecer com um "
     "instante de atraso: o console prepara cada efeito gráfico na primeira vez que ele é desenhado. Isso melhora "
@@ -427,7 +427,7 @@ const Texts kPortuguese = {
     "ali para jogar na hora). Preparar gráficos continua no menu de configurações: segure Menos (-) no jogo, aba "
     "Imagem.",
 
-    "SwitchWakerHD: novidade nesta versão",
+    "WWHD: novidade nesta versão",
     "Preparar gráficos: agora o console pode preparar de uma vez os gráficos do jogo inteiro, para que os lugares "
     "que você ainda não visitou não fiquem pretos nem atrasados na primeira vez.",
     "O jogo visita cada lugar sozinho por trás de uma tela de carregamento (cerca de 30-40 minutos, de preferência "
@@ -437,8 +437,8 @@ const Texts kPortuguese = {
     "Esta mensagem não aparecerá de novo. Preparar gráficos continua no menu de configurações: segure Menos (-) no "
     "jogo, aba Imagem.",
 
-    "SwitchWakerHD: os arquivos do jogo não foram encontrados",
-    "O SwitchWakerHD precisa da sua própria cópia do jogo em %s/ (as pastas code/, content/ e meta/), do jeito que "
+    "WWHD: os arquivos do jogo não foram encontrados",
+    "O WWHD precisa da sua própria cópia do jogo em %s/ (as pastas code/, content/ e meta/), do jeito que "
     "o tools/switch/make_sd.py a organiza a partir do seu dump (INSTALL.md).",
     "Faltando: %s",
     "Copie a pasta build/sd/ criada pelo make_sd.py para a raiz do cartão SD e abra o jogo de novo.",
@@ -635,12 +635,12 @@ const MenuTexts kMenuEnglish = {
     // Dev tab > Updates (update_notice_switch.h)
     .updateHeading = "Updates",
     .updateCheck = "Check for updates at start",
-    .updateCheckHelp = "At start, asks GitHub whether a new SwitchWakerHD version is out and says so for a few seconds "
-        "(needs the internet; it never delays the game). Nothing is downloaded: you update with the "
-        "installer.",
+    .updateCheckHelp = "At start, quietly asks GitHub whether a new WWHD version is out and shows the answer here "
+        "(needs the internet; it never delays the game). Nothing is downloaded: to update, download the new "
+        "version and run setup.bat again.",
     .updateNotice = "SwitchWakerHD %s is out (you have %s): run the installer and choose Update; your saves stay.",
-    .updateNewer = "%s is out (you have %s). Run the installer and choose Update (or build it and copy wwhd.nro, INSTALL.md "
-        "\"Updating\"): your saves, settings and compiled graphics stay.",
+    .updateNewer = "%s is out (you have %s). Download it from GitHub, run setup.bat again and copy the new wwhd.nro: "
+        "your saves, settings and compiled graphics stay.",
     .updateCurrent = "Up to date (%s).",
     .updateChecking = "Checking...",
     .updateFailed = "Could not check: %s.",
@@ -806,11 +806,12 @@ const MenuTexts kMenuSpanish = {
     // Dev tab > Updates (update_notice_switch.h)
     .updateHeading = "Actualizaciones",
     .updateCheck = "Buscar actualizaciones al arrancar",
-    .updateCheckHelp = "Al arrancar pregunta a GitHub si hay una versión nueva de SwitchWakerHD y lo avisa unos segundos "
-        "(necesita internet; nunca retrasa el juego). No descarga nada: se actualiza con el instalador.",
+    .updateCheckHelp = "Al arrancar pregunta en silencio a GitHub si hay una versión nueva de WWHD y muestra la respuesta "
+        "aquí (necesita internet; nunca retrasa el juego). No descarga nada: para actualizar, descarga la "
+        "versión nueva y vuelve a ejecutar setup.bat.",
     .updateNotice = "Ya está SwitchWakerHD %s (tienes la %s): abre el instalador y elige Actualizar; tus partidas se conservan.",
-    .updateNewer = "Ya está la %s (tienes la %s). Abre el instalador y elige Actualizar (o compílala y copia wwhd.nro, "
-        "INSTALL.md, \"Updating\"): partidas, ajustes y gráficos compilados se conservan.",
+    .updateNewer = "Ya está la %s (tienes la %s). Descárgala de GitHub, vuelve a ejecutar setup.bat y copia el wwhd.nro "
+        "nuevo: partidas, ajustes y gráficos compilados se conservan.",
     .updateCurrent = "Al día (%s).",
     .updateChecking = "Buscando...",
     .updateFailed = "No se pudo comprobar: %s.",
@@ -977,13 +978,13 @@ const MenuTexts kMenuFrench = {
     // Dev tab > Updates (update_notice_switch.h)
     .updateHeading = "Mises à jour",
     .updateCheck = "Rechercher les mises à jour au démarrage",
-    .updateCheckHelp = "Au démarrage, demande à GitHub si une nouvelle version de SwitchWakerHD est sortie et l'indique "
-        "quelques secondes (il faut Internet ; le jeu n'attend jamais). Rien n'est téléchargé : la mise à "
-        "jour se fait avec l'installateur.",
+    .updateCheckHelp = "Au démarrage, demande discrètement à GitHub si une nouvelle version de WWHD est sortie et affiche "
+        "la réponse ici (il faut Internet ; le jeu n'attend jamais). Rien n'est téléchargé : pour mettre à "
+        "jour, téléchargez la nouvelle version et relancez setup.bat.",
     .updateNotice = "SwitchWakerHD %s est sortie (vous avez la %s) : lancez l'installateur et choisissez Update ; vos sauvegardes "
         "sont conservées.",
-    .updateNewer = "La %s est sortie (vous avez la %s). Lancez l'installateur et choisissez Update (ou compilez-la et copiez "
-        "wwhd.nro, INSTALL.md « Updating ») : sauvegardes, réglages et graphismes compilés sont conservés.",
+    .updateNewer = "La %s est sortie (vous avez la %s). Téléchargez-la sur GitHub, relancez setup.bat et copiez le "
+        "nouveau wwhd.nro : sauvegardes, réglages et graphismes compilés sont conservés.",
     .updateCurrent = "À jour (%s).",
     .updateChecking = "Recherche...",
     .updateFailed = "Vérification impossible : %s.",
@@ -1148,13 +1149,13 @@ const MenuTexts kMenuGerman = {
     // Dev tab > Updates (update_notice_switch.h)
     .updateHeading = "Updates",
     .updateCheck = "Beim Start nach Updates suchen",
-    .updateCheckHelp = "Fragt beim Start bei GitHub nach, ob eine neue SwitchWakerHD-Version erschienen ist, und zeigt es "
-        "ein paar Sekunden an (braucht Internet; das Spiel wartet nie). Es wird nichts heruntergeladen: "
-        "Aktualisiert wird mit dem Installer.",
+    .updateCheckHelp = "Fragt beim Start still bei GitHub nach, ob eine neue WWHD-Version erschienen ist, und zeigt die "
+        "Antwort hier an (braucht Internet; das Spiel wartet nie). Es wird nichts heruntergeladen: zum "
+        "Aktualisieren die neue Version herunterladen und setup.bat erneut ausführen.",
     .updateNotice = "SwitchWakerHD %s ist erschienen (du hast %s): starte den Installer und wähle Update; deine Spielstände "
         "bleiben.",
-    .updateNewer = "%s ist erschienen (du hast %s). Starte den Installer und wähle Update (oder baue sie und kopiere wwhd.nro, "
-        "INSTALL.md \"Updating\"): Spielstände, Einstellungen und kompilierte Grafik bleiben.",
+    .updateNewer = "%s ist erschienen (du hast %s). Lade sie von GitHub, führe setup.bat erneut aus und kopiere die neue "
+        "wwhd.nro: Spielstände, Einstellungen und kompilierte Grafik bleiben.",
     .updateCurrent = "Aktuell (%s).",
     .updateChecking = "Suche...",
     .updateFailed = "Prüfung fehlgeschlagen: %s.",
@@ -1320,11 +1321,12 @@ const MenuTexts kMenuItalian = {
     // Dev tab > Updates (update_notice_switch.h)
     .updateHeading = "Aggiornamenti",
     .updateCheck = "Cerca aggiornamenti all'avvio",
-    .updateCheckHelp = "All'avvio chiede a GitHub se è uscita una nuova versione di SwitchWakerHD e lo segnala per qualche "
-        "secondo (serve Internet; il gioco non aspetta mai). Non scarica nulla: si aggiorna con l'installer.",
+    .updateCheckHelp = "All'avvio chiede in silenzio a GitHub se è uscita una nuova versione di WWHD e mostra la risposta "
+        "qui (serve Internet; il gioco non aspetta mai). Non scarica nulla: per aggiornare, scarica la nuova "
+        "versione e riesegui setup.bat.",
     .updateNotice = "È uscito SwitchWakerHD %s (hai la %s): apri l'installer e scegli Update; i salvataggi restano.",
-    .updateNewer = "È uscita la %s (hai la %s). Apri l'installer e scegli Update (o compilala e copia wwhd.nro, INSTALL.md "
-        "\"Updating\"): salvataggi, impostazioni e grafica compilata restano.",
+    .updateNewer = "È uscita la %s (hai la %s). Scaricala da GitHub, riesegui setup.bat e copia il nuovo wwhd.nro: "
+        "salvataggi, impostazioni e grafica compilata restano.",
     .updateCurrent = "Aggiornato (%s).",
     .updateChecking = "Ricerca...",
     .updateFailed = "Impossibile controllare: %s.",
@@ -1487,12 +1489,12 @@ const MenuTexts kMenuPortuguese = {
     // Dev tab > Updates (update_notice_switch.h)
     .updateHeading = "Atualizações",
     .updateCheck = "Procurar atualizações ao iniciar",
-    .updateCheckHelp = "Ao iniciar, pergunta ao GitHub se saiu uma versão nova do SwitchWakerHD e avisa por alguns "
-        "segundos (precisa de internet; nunca atrasa o jogo). Nada é baixado: a atualização é feita com o "
-        "instalador.",
+    .updateCheckHelp = "Ao iniciar, pergunta discretamente ao GitHub se saiu uma versão nova do WWHD e mostra a resposta "
+        "aqui (precisa de internet; nunca atrasa o jogo). Nada é baixado: para atualizar, baixe a versão nova "
+        "e rode o setup.bat de novo.",
     .updateNotice = "Saiu o SwitchWakerHD %s (você tem a %s): abra o instalador e escolha Atualizar; seus salvamentos ficam.",
-    .updateNewer = "Saiu a %s (você tem a %s). Abra o instalador e escolha Atualizar (ou compile e copie o wwhd.nro, INSTALL.md, "
-        "\"Updating\"): seus salvamentos, configurações e gráficos compilados ficam.",
+    .updateNewer = "Saiu a %s (você tem a %s). Baixe do GitHub, rode o setup.bat de novo e copie o wwhd.nro novo: "
+        "seus salvamentos, configurações e gráficos compilados ficam.",
     .updateCurrent = "Atualizado (%s).",
     .updateChecking = "Procurando...",
     .updateFailed = "Não foi possível verificar: %s.",

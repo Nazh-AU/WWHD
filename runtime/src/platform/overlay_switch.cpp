@@ -920,8 +920,7 @@ bool load_font(ImGuiIO& io) {
 bool frame_layer_wanted(std::string& toast) {
     if (!prepare_graphics::screen_line().empty()) toast = prepare_graphics::screen_line();
     const bool screen = prepare_graphics::running() || background_shaders::card().up;
-    // a new release (update_notice_switch.h): its line once nothing else covers the picture
-    if (!screen && toast.empty()) update_notice::notice(toast);
+    // (this fork) a new release shows only in the menu (Dev tab > Updates), never over the game
     return screen;
 }
 void frame_layer_draw(float w, float h) {
