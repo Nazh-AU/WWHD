@@ -112,9 +112,9 @@ function Find-Python {
     # py.exe (the Python launcher) knows every Python installed from python.org; else python.exe on PATH
     $candidates = @()
     if (Get-Command py -ErrorAction SilentlyContinue) {
-        foreach ($v in @('3.15', '3.14')) {
-            $exe = & py "-$v" -c 'import sys; print(sys.executable)' 2>$null
-            if ($LASTEXITCODE -eq 0 -and $exe) { $candidates += ([string]$exe).Trim() }
+        # (py -0p lists every Python it knows with its path, and writes nothing to stderr)
+        foreach ($line in @(& py -0p)) {
+            if ([string]$line -match '([A-Za-z]:\\.*python\.exe)') { $candidates += $Matches[1] }
         }
     }
     foreach ($c in @(Get-Command python -All -ErrorAction SilentlyContinue)) {
@@ -145,6 +145,8 @@ function Dkp-Bash([string]$command, [switch]$Quiet) {
     } finally { Pop-Location }
 }
 
+# Python runs with -E -P (no PYTHON* variables, no script folder on the import path) but not -I: -I would also leave
+# out the user's own packages folder, where pip puts pycryptodome and Pillow for a Python installed for one user.
 function Run-Python([string[]]$arguments, [string]$what) {
     Note ('> python ' + ($arguments -join ' '))
     Push-Location $Root
@@ -242,7 +244,8 @@ try {
     if ($Image) { $mods['Crypto'] = 'pycryptodome' }  # opening the disc image
     $missing = @()
     foreach ($m in $mods.Keys) {
-        & $script:Py -c "import $m" 2>$null
+        # (find_spec prints nothing either way: a failed import's traceback on stderr shows as a red PowerShell error)
+        & $script:Py -E -P -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('$m') else 1)"
         if ($LASTEXITCODE -ne 0) { $missing += $mods[$m] }
     }
     if ($missing.Count -gt 0) {
@@ -328,9 +331,9 @@ try {
             if ($Image) {
                 $key = [IO.Path]::ChangeExtension($Image, '.key')
                 if (-not (Test-Path $key)) { Stop-Setup "the disc key was not found: put it next to the image as $key" }
-                Run-Python @('-I', 'tools\wudextract.py', $Image, 'extract', $part) 'extracting the disc image'
+                Run-Python @('-E', '-P', 'tools\wudextract.py', $Image, 'extract', $part) 'extracting the disc image'
             } else {
-                Run-Python @('-I', 'tools\wuaextract.py', $Wua, 'extract', $part) 'extracting the .wua'
+                Run-Python @('-E', '-P', 'tools\wuaextract.py', $Wua, 'extract', $part) 'extracting the .wua'
             }
             if (-not (Valid-GameFolder $part)) { Stop-Setup 'the extracted files are incomplete (no code\cking.rpx, content or meta\meta.xml)' }
             Remove-Item -Recurse -Force $dst -ErrorAction SilentlyContinue
@@ -362,7 +365,7 @@ if problems and any(problems):
 '@
     $checkFile = Join-Path $Build 'setup_check.py'
     Set-Content -Path $checkFile -Value $check -Encoding ASCII
-    if ((Invoke-Native $script:Py @('-I', $checkFile, $Root, $GameDir)) -ne 0) { Stop-Setup 'this game cannot be used (see above)' }
+    if ((Invoke-Native $script:Py @('-E', '-P', $checkFile, $Root, $GameDir)) -ne 0) { Stop-Setup 'this game cannot be used (see above)' }
 
     # build\gen is made again when it is missing, when the translator changed since, for another game, or with
     # -Fresh. Plain recomp.py, as the WWHD builds are made: the frame-rate work needs every frame hook, so not
@@ -382,7 +385,7 @@ if problems and any(problems):
     if ($redo) {
         Note 'translating (a minute or two)'
         Remove-Item -Recurse -Force $gen -ErrorAction SilentlyContinue
-        Run-Python @('-I', 'tools\recomp\recomp.py', $rpx, $gen) 'translating the game code'
+        Run-Python @('-E', '-P', 'tools\recomp\recomp.py', $rpx, $gen) 'translating the game code'
         Set-Content -Path $stamp -Value $rpxHash -Encoding ASCII
         Ok 'build\gen'
     } else {
