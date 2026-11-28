@@ -2,6 +2,7 @@
 // Every GX2 swap presents the game's TV picture (present_source, dk_surfaces.h) with the picture adjustments,
 // the FPS counter and the settings overlay (hold Minus); black until the game has copied a picture to the TV
 // scan buffer. Also here: submits, the statistics, hitch log and trace.
+#include <sys/iosupport.h>
 #include <unistd.h>
 extern "C" char* fake_heap_end;  // libnx: the end of the heap malloc grows into (sbrk)
 #include "platform/bench_switch.h"  // (this fork) the performance test
@@ -18,6 +19,7 @@ extern "C" char* fake_heap_end;  // libnx: the end of the heap malloc grows into
 #include "../../interp_pacing.h"  // (local, 120 fps) even frame delivery (EvenSchedule)
 namespace interp { int output_fps(); bool interp_on(); int fps(); void set_display_hz(int hz); void set_display_vrr(bool on); }
 #include "../../platform/background_shaders_switch.h"  // (this fork) the counter's shader line
+#include "../../platform/update_notice_switch.h"  // (local, quit to hbmenu) the update check's thread
 #include "../../platform/thread_sampler.h"  // (this fork) the sampler's hitch mode
 #include "../../platform/saltynx_switch.h"  // (this fork) the overlays' frame rate
 
@@ -2079,6 +2081,12 @@ bool quit_to_loader(bool park_render = true) {
     } else {
         background_shaders::stop(0);
     }
+    // (local, quit to hbmenu) the update check's thread waited for and closed (it was a detached thread left behind:
+    // every quit failed once the check went online, 2026-11-28)
+    {
+        const bool ended = update_notice::stop(3000);
+        LOG("[quit] update check: %s", ended ? "no thread left" : "STILL RUNNING after 3 s");
+    }
     // (stage 2) the loader parks at most 32 threads a program leaves running over the whole session and ends the
     // process past that, so no thread is left running: first each guest thread (and the alarm and AX frame service
     // threads) ends itself (threads.cpp quit_guest_threads) while the render thread still serves them (a game thread
@@ -2137,6 +2145,13 @@ bool quit_to_loader(bool park_render = true) {
     }
     mark("[quit] nvdrv: %d close(s) needed%s\n", nvCloses,
          serviceIsActive(nvGetServiceSession()) ? ", STILL OPEN after 16" : ", closed");
+    // (local, quit to hbmenu) the ssl service (the update check opens and closes it): closed if anything left it open
+    int sslCloses = 0;
+    while (serviceIsActive(sslGetServiceSession()) && sslCloses < 16) {
+        sslExit();
+        sslCloses++;
+    }
+    mark("[quit] ssl: %d close(s) needed\n", sslCloses);
     audio_switch::stop();
     plExit();
     psmExit();
@@ -2151,9 +2166,17 @@ bool quit_to_loader(bool park_render = true) {
     svcSleepThread(300'000'000);  // (the log writer wakes every 250 ms, the copy thread at once, the tick every 0.5 ms)
     mark("%s", "[quit] host threads asked to end: copy thread, scheduler tick, log writer\n");
     fflush(nullptr);
+    mark("%s", "[quit] closing files and sockets\n");
     int closedFiles = 0;
-    for (int fd = 3; fd < 1024; fd++)
-        if (fd != fileno(stderr) && close(fd) == 0) closedFiles++;
+    for (int fd = 3; fd < 1024; fd++) {
+        if (fd == fileno(stderr)) continue;
+        // (local, quit to hbmenu) each handle named before it is closed: a quit that ends here shows which one
+        const __handle* h = __get_handle(fd);
+        if (!h) continue;
+        const char* dev = h->device >= 0 && h->device < STD_MAX && devoptab_list[h->device] ? devoptab_list[h->device]->name : "?";
+        mark("[quit] closing handle %d (%s)\n", fd, dev);
+        if (close(fd) == 0) closedFiles++;
+    }
     mark("[quit] files written out and closed (%d)\n", closedFiles);
     core_switch::release_guest_memory();  // guest page 0 writable again: the loader reuses this heap for the next program
     mark("%s", "[quit] audio and services closed, guest memory given back; returning to the loader through libnx's exit\n");

@@ -25,6 +25,9 @@ void start();  // main_switch::start(), once: the check, when on
 Info info();
 bool check_enabled();
 void set_check_enabled(bool on);  // saves it; checks now when turned on
+// (local, quit to hbmenu) quit_to_loader: no new check from now; waits up to timeoutMs for a check still running,
+// then closes its thread (and the socket service when the check opened it). false: still running at the timeout
+bool stop(int timeoutMs);
 // the frame layer (render thread, while the menu is closed): the notice line, for kShowSeconds from the first
 // call that can show it (the caller leaves out the first-start card and Prepare graphics). False: none now.
 bool notice(std::string& line);

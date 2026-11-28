@@ -6,16 +6,18 @@
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/in.h>
-#include <pthread.h>
 #include <sys/socket.h>
+#include <sys/iosupport.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <utility>
 
 #include "../build_info.h"
 #include "../overlay/hostui.h"
@@ -35,6 +37,13 @@ constexpr size_t kMaxAnswer = 1 << 20;  // a release's JSON is a few KiB; its no
 std::mutex g_mu;
 Info g_info;
 bool g_running = false;  // a check thread is out
+// (local, quit to hbmenu) the check thread is a libnx thread that stop() waits for and closes: a detached
+// pthread was left behind when the game returned to hbmenu, and the loader then failed ("There was a problem",
+// 2026-11-28, every quit once v0.1.0 made the check go online)
+Thread g_thread;
+bool g_threadMade = false;            // g_thread exists (not closed yet); under g_mu
+std::atomic<bool> g_stopping{false};  // the quit has begun: no new check
+bool g_ownSockets = false;            // the socket service was opened here (not the debug server's)
 double g_shownAt = -1.0;  // when the notice first showed (now_s), -1 not yet
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -54,6 +63,7 @@ bool sockets_up() {
         } else {
             const Result rc = socketInitializeDefault();
             state = R_SUCCEEDED(rc) ? 1 : -1;
+            g_ownSockets = R_SUCCEEDED(rc);
             if (R_FAILED(rc)) LOG("[update] socket service unavailable (rc 0x%x)", rc);
         }
     }
@@ -98,9 +108,16 @@ bool https_get(std::string& out, std::string& why) {
         if (R_FAILED(rc = sslContextCreateConnection(&ctx, &conn))) {
             why = "sslContextCreateConnection failed";
         } else {
-            // the socket moves to the ssl service (fd is closed by the wrapper; a returned one is ours to close)
+            // the socket moves to the ssl service. libnx's wrapper does not free our handle `fd`: it makes a second
+            // handle (`kept`) for the descriptor the service hands back, which is closed below before
+            // sslConnectionClose. `fd` still names that same socket, so it is released without a second close
+            // (local, quit to hbmenu, 2026-11-29: the quit's close of every handle closed it again, by then another
+            // socket's number, the debug server's, and the quit ended in "There was a problem")
             const int kept = socketSslConnectionSetSocketDescriptor(&conn, fd);
-            fd = -1;
+            if (kept >= 0 || errno == ENOENT) {
+                __release_handle(fd);
+                fd = -1;
+            }
             if (kept < 0 && errno != ENOENT) {
                 why = "cannot hand the socket to the ssl service";
             } else if (R_FAILED(rc = sslConnectionSetHostName(&conn, kHost, strlen(kHost) + 1))) {
@@ -146,7 +163,7 @@ bool https_get(std::string& out, std::string& why) {
     return ok;
 }
 
-void* check_thread(void*) {
+void check_thread(void*) {
     std::string current = build::version();
     if (const char* e = getenv("WWHD_UPDATE_VERSION"); e && *e) current = e;
     {
@@ -188,31 +205,34 @@ void* check_thread(void*) {
     }
     std::lock_guard<std::mutex> lk(g_mu);
     g_running = false;
-    return nullptr;
 }
 
 void run_check() {
-    {
-        std::lock_guard<std::mutex> lk(g_mu);
-        if (g_running) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_running || g_stopping.load()) return;
+    // an earlier check's thread has ended (g_running is false): closed before a new one
+    if (g_threadMade) {
+        threadWaitForExit(&g_thread);
+        threadClose(&g_thread);
+        g_threadMade = false;
+    }
+    Result rc = threadCreate(&g_thread, check_thread, nullptr, nullptr, 128 << 10, 0x2C, -2);
+    if (R_SUCCEEDED(rc)) {
+        g_threadMade = true;
         g_running = true;
         g_info.state = State::kChecking;
+        rc = threadStart(&g_thread);
+        if (R_FAILED(rc)) {
+            threadClose(&g_thread);
+            g_threadMade = false;
+            g_running = false;
+        }
     }
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setstacksize(&attr, 128 << 10);  // Horizon commits a small default stack
-    pthread_t t;
-    const int err = pthread_create(&t, &attr, check_thread, nullptr);
-    pthread_attr_destroy(&attr);
-    if (err != 0) {
-        LOG("[update] cannot start the check thread (%d)", err);
-        std::lock_guard<std::mutex> lk(g_mu);
-        g_running = false;
+    if (R_FAILED(rc)) {
+        LOG("[update] cannot start the check thread (0x%X)", rc);
         g_info.state = State::kFailed;
         g_info.detail = "no thread";
-        return;
     }
-    pthread_detach(t);
 }
 
 }  // namespace
@@ -238,6 +258,29 @@ void start() {
         return;
     }
     run_check();
+}
+
+bool stop(int timeoutMs) {
+    g_stopping.store(true);
+    const uint64_t until = armGetSystemTick() + armNsToTicks(uint64_t(timeoutMs) * 1'000'000ull);
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            if (!g_running) break;
+        }
+        if (armGetSystemTick() >= until) return false;  // still at work (e.g. a slow answer): left as it is
+        svcSleepThread(10'000'000);
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_threadMade) {
+            threadWaitForExit(&g_thread);
+            threadClose(&g_thread);
+            g_threadMade = false;
+        }
+    }
+    if (std::exchange(g_ownSockets, false)) socketExit();
+    return true;
 }
 
 Info info() {
