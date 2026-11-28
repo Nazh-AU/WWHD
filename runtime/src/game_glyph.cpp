@@ -138,6 +138,24 @@ bool read_glyph(uint32_t record, Glyph& out) {
     return true;
 }
 
+bool read_sheet_page(uint32_t sheet, uint32_t page, Bitmap& out) {
+    if (!sheet || ld8(sheet + 0x0E) != 0) return false;
+    Surface surface;
+    const auto& texture = *(const GX2::GX2Texture*)mem::ptr(sheet + 0x10);
+    if (!surface.open(sheet + 0x10, page + (uint32_t)texture.viewFirstSlice) || surface.format() == 1) return false;
+    out.width = int(surface.width()), out.height = int(surface.height());
+    out.rgba.assign(size_t(out.width) * out.height * 4, 0);
+    const uint32_t select = surface.select();
+    for (uint32_t y = 0; y < surface.height(); y++)
+        for (uint32_t x = 0; x < surface.width(); x++) {
+            std::array<uint8_t, 4> channels;
+            if (!surface.raw(x, y, channels)) return false;
+            uint8_t* p = &out.rgba[(size_t(y) * out.width + x) * 4];
+            for (int c = 0; c < 4; c++) p[c] = Surface::selected(channels, select, c);
+        }
+    return true;
+}
+
 bool read_texture(uint32_t texture, Bitmap& out) {
     Surface surface;
     if (!texture || !surface.open(texture, 0)) return false;

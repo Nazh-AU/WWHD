@@ -363,6 +363,7 @@ alignas(64) std::atomic<uint64_t> g_copyClaim{0};  // jobs taken (copy thread, r
 alignas(64) std::atomic<uint64_t> g_copyDone{0};   // jobs whose bytes are written
 alignas(64) std::atomic<bool> g_copySleeping{false};
 LEvent g_copyEvent;
+std::atomic<bool> g_copyQuit{false};  // (local, quit to hbmenu) copy_thread_quit
 uint64_t g_copyFinished = 0;  // the head at the last finish (render thread)
 bool g_copyGaveUp = false;    // a finish timed out: the copy thread is not used again this session
 AsyncCopyStats g_copyStats;   // (render thread)
@@ -389,6 +390,7 @@ bool jobs_waiting() { return g_copyClaim.load(std::memory_order_seq_cst) < g_cop
 
 void copy_thread_main(void*) {
     for (;;) {
+        if (g_copyQuit.load(std::memory_order_acquire)) return;  // (local, quit to hbmenu) ends: copy_thread_quit
         while (copy_one()) {}
         const uint64_t until = armGetSystemTick() + armNsToTicks(g_copySpinUs.load(std::memory_order_relaxed) * 1000ull);
         bool more = false;
@@ -442,6 +444,12 @@ bool queue_copy(void* dst, const void* src, uint32_t size) {
     return true;
 }
 }  // namespace
+// (local, quit to hbmenu) the copy thread ends (the return to the homebrew loader leaves no thread running): called
+// once the queue is gone, so no copy is asked for again
+void copy_thread_quit() {
+    g_copyQuit.store(true, std::memory_order_release);
+    leventSignal(&g_copyEvent);
+}
 
 void stream_copies_finish() {
     const uint64_t head = g_copyHead.load(std::memory_order_relaxed);

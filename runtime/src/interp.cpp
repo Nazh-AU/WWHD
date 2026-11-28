@@ -31,6 +31,7 @@ namespace interp {class NativeResumeBoundaryIssuer {public:static void after_ser
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <thread>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -175,6 +176,28 @@ void set_display_hz(int hz) {
     if (g_env_hz >= 0) LOG("[interp] display refresh rate %d Hz (WWHD_DISPLAY_HZ=%d is used)", hz, g_env_hz);
     else LOG("[interp] display refresh rate %d Hz: frame interpolation draws up to %d fps", hz, pacing::cap_fps(240, hz, present_vsync()));
     note_display_40();
+}
+// (local, 120 fps) the screen refreshes when a frame comes (VRR, the Switch 2 panel: backend.cpp poll_display_rate):
+// any number of frames per step is shown evenly, so the paced plan is not held to counts that divide the fixed
+// refreshes per step (even_in_between: on a fixed 120 Hz screen 3 frames a step, 90 fps, would stay 1, 1 and 2
+// refreshes). With VRR a step that cannot fit 4 frames gets 3 (90 fps) instead of falling to 2 (60 fps)
+static std::atomic<bool> g_display_vrr{false};
+// (local, 120 fps) WWHD_INTERP_UNEVEN_90=1 ([dev]): a fixed-refresh screen (no VRR, e.g. a 120 Hz monitor when docked)
+// may also get 3 frames a step (90 fps), shown for 1, 1 and 2 refreshes in turn (uneven), instead of falling to 60
+// (read at its first use, after settings.ini's [dev] section is in the environment)
+static bool uneven_90() {
+    static const bool on = [] {
+        const char* e = getenv("WWHD_INTERP_UNEVEN_90");
+        const bool v = e && atoi(e) != 0;
+        if (v) LOG("[interp] WWHD_INTERP_UNEVEN_90: 90 fps allowed on a fixed-refresh screen too (uneven frame times)");
+        return v;
+    }();
+    return on;
+}
+void set_display_vrr(bool on) {
+    if (g_display_vrr.exchange(on) != on)
+        LOG("[interp] display VRR %s: %s", on ? "on" : "off",
+            on ? "paced 120 fps may draw 3 frames a step (90 fps) when 4 do not fit" : "frames a step divide the refreshes");
 }
 void set_present_vsync(bool on) {
     if (g_present_vsync.exchange(on) != on) LOG("[interp] presentation %s the display's vsync", on ? "waits for" : "does not wait for");
@@ -348,6 +371,7 @@ uint64_t g_record_passes = 0;  // counts record passes (record generation of the
 bool g_exact_step = false;
 // this pass is a blended hold pass (no logic, drawn at pass_t())
 bool blended_hold() { return g_hold && g_phase < g_step_n; }
+
 // last camera state that was drawn normally, per camera process; the snap decision of the step
 // (slots: camera::history_slot, interp_camera.h)
 struct Prev {
@@ -515,9 +539,25 @@ static void camera_draw(Cpu* c);
 // camera_draw(camera_process_class*)
 static std::atomic<uint32_t> g_last_camera{0};
 uint32_t interp::last_camera() { return g_last_camera.load(std::memory_order_relaxed); }
+namespace mods { bool no_frame_blur(); }
 extern "C" void hook_024FFC40(Cpu* c) {
     const uint32_t cam = c->r[3];
     g_last_camera.store(cam, std::memory_order_relaxed);
+    // (local) the No screen blur or shake mod: the shake offset the camera's store added (read_shake: only when the
+    // drawn eye and centre are the body's plus the offset, so a camera already without it is left alone) comes off
+    // before the camera is drawn and blended
+    if (mods::no_frame_blur()) {
+        using namespace interp;
+        const camera::Shake k = read_shake(cam);
+        if (k.on) {
+            for (int i = 0; i < 3; i++) {
+                stf32(cam + kEye + 4 * i, (float)ldf32(cam + kEye + 4 * i) - k.eye[i]);
+                stf32(cam + kCenter + 4 * i, (float)ldf32(cam + kCenter + 4 * i) - k.center[i]);
+            }
+            stf32(cam + kFovy, (float)ldf32(cam + kFovy) - k.fovy);
+            st16(cam + kBank, (uint16_t)((uint16_t)ld16(cam + kBank) - (uint16_t)k.bank));
+        }
+    }
     camera_draw(c);
     editor::camera_drawn(cam);
 }
@@ -757,10 +797,228 @@ void shadow_cascades_launch() {
     g_shadow_sub = true;
 }
 }  // namespace interp
+// (local) debug: WWHD_SHADOW_TRACE=1 logs, in bursts of 24 passes every 600, per pass: its kind (L logic, H hold,
+// R record), the HD light manager's counts (child 9), the camera the cascade job last read (hashes of its view and
+// projection, and whether it was the exact copy) and the cascades as the pass starts (count, hash). For shadow
+// flicker that shows only with frame interpolation (the Windfall shop, 2026-11-25): which of these differ between
+// a step's logic pass and its hold passes while the camera stands still.
+namespace shadow_trace {
+bool on() {
+    static const bool v = [] { const char* e = getenv("WWHD_SHADOW_TRACE"); return e && atoi(e) != 0; }();
+    return v;
+}
+uint64_t fnv(uint32_t a, uint32_t n) {
+    uint64_t x = 1469598103934665603ull;
+    for (uint32_t i = 0; i < n; i++) x = (x ^ ld8(a + i)) * 1099511628211ull;
+    return x;
+}
+std::atomic<uint64_t> g_view{0}, g_proj{0};
+std::atomic<bool> g_exact{false};
+uint32_t g_hdl[4] = {};
+void pass_line() {
+    if (!on()) return;
+    // (round 5) every pass: the cascades as the pass starts, against the two passes before it. A value of the pass
+    // before that is out of line with both its neighbours (off their midpoint by more than 1.0 and by more than 3
+    // times the change between them) is a one-pass spike: the one-frame wrong shadows of the shop (slow-mo video,
+    // 2026-11-26), unlike the smooth changes of a moving (rocking) camera. Logged with that pass's kind. Also the
+    // first 24 passes of every 600.
+    static uint64_t n = 0;
+    const bool burst = n++ % 600 < 24;
+    uint32_t casc = 0, cn = 0;
+    if (const uint32_t root = ld32(GD(0x101F95D0))) {
+        const uint32_t pp = ld32(root + 0x1024);
+        if (const uint32_t sv = pp ? ld32(pp) : 0) { cn = ld32(sv + 0x610 + 0x254); casc = ld32(sv + 0x610 + 0x2C0); }
+    }
+    const bool ok = cn <= 8 && casc >= 0x10000000 && casc < 0x50000000;
+    constexpr uint32_t kMax = 8 * 0x5B4 / 4;
+    static float p1[kMax], p2[kMax];
+    static uint32_t have = 0, words_seen = 0;  // passes in p1/p2 (up to 2), their word count
+    static char kind1 = '?';
+    static uint64_t pass1 = 0, step1 = 0, last_event = 0;
+    static int events = 0;
+    const uint64_t p = interp::g_passes;
+    const char kind = interp::record_pass() ? 'R' : interp::g_hold ? 'H' : 'L';
+    if (ok) {
+        const uint32_t words = cn * 0x5B4 / 4;
+        if (words != words_seen) have = 0;
+        words_seen = words;
+        float cur[kMax];
+        for (uint32_t i = 0; i < words; i++) {
+            const uint32_t w = ld32(casc + 4 * i);
+            memcpy(&cur[i], &w, 4);
+        }
+        if (have >= 2) {
+            char diff[512] = "";
+            size_t len = 0;
+            int spikes = 0;
+            for (uint32_t i = 0; i < words; i++) {
+                const float a = p2[i], b = p1[i], c = cur[i];
+                auto plain = [](float x) { return std::isfinite(x) && std::fabs(x) > 1e-6f && std::fabs(x) < 1e7f; };
+                if (!plain(a) || !plain(b) || !plain(c)) continue;
+                const float dev = std::fabs(b - 0.5f * (a + c)), span = std::fabs(c - a);
+                if (dev > 1.0f && dev > 3.0f * span + 0.01f * std::fabs(b)) {
+                    if (spikes < 6 && len < sizeof(diff) - 80)
+                        len += snprintf(diff + len, sizeof(diff) - len, " +%X:%g|%g|%g", 4 * i, a, b, c);
+                    spikes++;
+                }
+            }
+            if (spikes && events < 300) {
+                events++;
+                LOG("[shadow] spike pass %llu step %llu %c (%llu passes since the last): %d values (before|spike|after)%s",
+                    (unsigned long long)pass1, (unsigned long long)step1, kind1, (unsigned long long)(pass1 - last_event), spikes, diff);
+                last_event = pass1;
+            }
+        }
+        memcpy(p2, p1, sizeof(float) * words);
+        memcpy(p1, cur, sizeof(float) * words);
+        have = have < 2 ? have + 1 : 2;
+    } else {
+        have = 0;
+    }
+    kind1 = kind;
+    pass1 = p;
+    step1 = interp::g_logic_steps;
+    if (burst)
+        LOG("[shadow] pass %llu step %llu %c hdl %X %X %X %X | job read view %016llx proj %016llx exact %d | cascades %u at %08X",
+            (unsigned long long)p, (unsigned long long)interp::g_logic_steps, kind, g_hdl[0], g_hdl[1], g_hdl[2], g_hdl[3],
+            (unsigned long long)g_view.load(), (unsigned long long)g_proj.load(), (int)g_exact.load(), cn, casc);
+}
+}  // namespace shadow_trace
+// (local) Shadow cascades, waited for. With frame interpolation, one frame in about 25 showed wrong shadows in the
+// rocking boat shop (Windfall, slow-mo video 2026-11-26): dark bands across walls and floor for one frame, at every
+// rate but 30 fps. The pass's order (WWHD_SHADOW_TIMELINE, rounds 8-9): after child 14 the game starts its shadow
+// cascade job on a worker (027C93A8, once per cascade, 3), which ends about 0.35 ms later, and the next pass draws
+// with what it set. At 30 fps there are 33 ms until then; at 120 fps 8, and the worker shares a core with the busy
+// render thread: now and then it was not done, and the pass drew with half-set cascades. Each pass now begins (child
+// 0; child 14's start since round 12) by waiting, at most 30 ms, until the pass before has had as many cascade
+// setups as the one before it (at most 5 ms since round 13); almost always they are done already. debug: WWHD_SHADOW_SYNC=0 turns the wait off. A [shadow] sync line every 3600 passes.
+namespace shadow_sync {
+std::atomic<uint64_t> g_done{0};
+bool on() {
+    static const bool v = [] {
+        const char* e = getenv("WWHD_SHADOW_SYNC");
+        const bool b = !(e && atoi(e) == 0);
+        if (!b) LOG("[shadow] WWHD_SHADOW_SYNC=0: passes do not wait for the shadow cascade setups");
+        return b;
+    }();
+    return v;
+}
+uint64_t g_mark = 0;    // g_done when the pass before began
+uint64_t g_expect = 0;  // setups the pass before that had (3 for 3 cascades)
+uint64_t g_waits = 0, g_timeouts = 0, g_passes = 0, g_wait_ns = 0;
+double g_max_ms = 0;
+void pass_begins() {  // child 14's start (round 12; round 10: child 0)
+    if (!on()) return;
+    g_passes++;
+    const uint64_t want = g_mark + g_expect;
+    if (g_expect && g_done.load(std::memory_order_acquire) < want) {
+        BlockingScope blocking;  // (round 12) the guest core is free for other threads meanwhile
+        const auto t0 = std::chrono::steady_clock::now();
+        bool ok = false;
+        // (round 13) 5 ms: about once a minute a pass's job count was not reached at all (30 ms waits in round 12)
+        while (std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(5)) {
+            if (g_done.load(std::memory_order_acquire) >= want) { ok = true; break; }
+            std::this_thread::yield();
+        }
+        const uint64_t ns = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+        g_wait_ns += ns;
+        g_max_ms = std::max(g_max_ms, ns / 1e6);
+        g_waits++;
+        if (!ok) g_timeouts++;
+    }
+    const uint64_t d = g_done.load(std::memory_order_acquire);
+    if (g_passes > 1) g_expect = std::min<uint64_t>(d - g_mark, 8);
+    g_mark = d;
+    if (g_passes % 3600 == 0) {
+        LOG("[shadow] sync: of 3600 passes %llu waited for the shadow cascades (%.3f ms on average, %.3f at most), %llu timed out; %llu setups a pass",
+            (unsigned long long)g_waits, g_waits ? g_wait_ns / 1e6 / g_waits : 0.0, g_max_ms, (unsigned long long)g_timeouts,
+            (unsigned long long)g_expect);
+        g_waits = g_timeouts = g_wait_ns = 0;
+        g_max_ms = 0;
+    }
+}
+}  // namespace shadow_sync
+// (local) WWHD_SHADOW_TIMELINE=1 ([dev]): for 12 passes of every 600, a [tl] line for each of: child 10's start and
+// end, the cascade setup's start and end (027C93A8, on a worker), children 11, 12 and 13; times in ms from the
+// pass's child 10. Where the cascade job runs against the pass's drawing (round 8: the job ends about once per step,
+// later than 4 ms after child 10).
+namespace shadow_tl {
+bool on() {
+    static const bool v = [] { const char* e = getenv("WWHD_SHADOW_TIMELINE"); return e && atoi(e) != 0; }();
+    return v;
+}
+std::atomic<bool> g_live{false};
+std::atomic<uint64_t> g_pass{0};
+std::atomic<int64_t> g_t0{0};
+std::thread::id g_main;
+int64_t now() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+void mark(const char* what) {
+    if (!g_live.load(std::memory_order_acquire)) return;
+    LOG("[tl] pass %llu %+8.3f ms %s%s", (unsigned long long)g_pass.load(), (now() - g_t0.load()) / 1e6, what,
+        std::this_thread::get_id() == g_main ? "" : " (worker)");
+}
+void pass_start(char kind) {
+    if (!on()) return;
+    static uint64_t n = 0;
+    const bool live = n++ % 600 < 12;
+    g_main = std::this_thread::get_id();
+    g_pass = interp::g_passes;
+    g_t0 = now();
+    g_live.store(live, std::memory_order_release);
+    if (live) LOG("[tl] pass %llu %c: child 10 starts", (unsigned long long)interp::g_passes, kind);
+}
+}  // namespace shadow_tl
+// (local) Shadow cascades and the render thread (rounds 11-12). The cascade job rewrites the cascades in guest memory
+// right after child 14; the draws the pass queued that read them run on the render thread, which runs behind the
+// game (direct draws read guest memory when it executes them, gx2/submitted_uniforms.h). A draw it had not reached
+// yet read the next pass's half-set values: a frame of wrong shadow bands (the rocking boat shop, slow-mo video
+// 2026-11-26; round 9's 3 ms delay at child 14 hid it). Round 11 had the game's thread wait for the render thread
+// after child 14: no bands, but the render thread then sat idle while the game prepared the next pass (outdoors
+// under 60 fps). Now child 14's end only queues a fence; the cascade job (a worker) waits, asleep, until the render
+// thread has passed it, and the next pass's child 14 waits, before it queues its draws, until the job is done
+// (shadow_sync). With frame interpolation only. debug: WWHD_SHADOW_RSYNC=0 turns it off. A [shadow] fence line
+// every 3600 passes.
+namespace gx2 { uint64_t render_fence_issue(); bool render_fence_wait(uint64_t id, int max_ms); }
+namespace shadow_rsync {
+bool on() {
+    static const bool v = [] {
+        const char* e = getenv("WWHD_SHADOW_RSYNC");
+        const bool b = !(e && atoi(e) == 0);
+        if (!b) LOG("[shadow] WWHD_SHADOW_RSYNC=0: the cascade job does not wait for the render thread");
+        return b;
+    }();
+    return v;
+}
+std::atomic<uint64_t> g_fence{0};  // the fence after the last pass's child 14
+std::atomic<uint64_t> g_gate_waits{0}, g_gate_ns{0}, g_gate_timeouts{0};
+uint64_t g_passes = 0;
+void after_child14() {
+    if (!on() || !interp::interp_on()) return;
+    g_fence.store(gx2::render_fence_issue(), std::memory_order_release);
+    if (++g_passes % 3600 == 0) {
+        const uint64_t w = g_gate_waits.exchange(0), ns = g_gate_ns.exchange(0), t = g_gate_timeouts.exchange(0);
+        LOG("[shadow] fence: over 3600 passes the cascade job waited for the render thread %llu times, %.3f ms on average, %llu timed out",
+            (unsigned long long)w, w ? ns / 1e6 / w : 0.0, (unsigned long long)t);
+    }
+}
+void job_gate() {  // the cascade job (worker), before it writes
+    const uint64_t f = g_fence.load(std::memory_order_acquire);
+    if (!f) return;
+    static thread_local uint64_t passed = 0;  // the fence this worker already waited for
+    if (f == passed) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    if (!gx2::render_fence_wait(f, 30)) g_gate_timeouts++;
+    g_gate_ns += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+    g_gate_waits++;
+    passed = f;
+}
+}  // namespace shadow_rsync
 // the cascade setup (worker thread): view r5, projection r6
 extern "C" void f_027C93A8_orig(Cpu* c);
 extern "C" void hook_027C93A8(Cpu* c) {
     using namespace interp;
+    shadow_tl::mark("cascade setup starts");
+    shadow_rsync::job_gate();  // (local) the render thread first (round 11)
     g_shadow_view_src = c->r[5];
     g_shadow_proj_src = c->r[6];
     if (g_shadow_sub) {
@@ -768,7 +1026,14 @@ extern "C" void hook_027C93A8(Cpu* c) {
         c->r[5] = slot;
         c->r[6] = slot + kShadowView;
     }
+    if (shadow_trace::on()) {  // (local) what the job reads
+        shadow_trace::g_view = shadow_trace::fnv(c->r[5], kShadowView);
+        shadow_trace::g_proj = shadow_trace::fnv(c->r[6], kShadowProj);
+        shadow_trace::g_exact = g_shadow_sub.load();
+    }
     f_027C93A8_orig(c);
+    shadow_sync::g_done.fetch_add(1, std::memory_order_release);  // (local) WWHD_SHADOW_SYNC
+    shadow_tl::mark("cascade setup ends");
 }
 // dCamera_c::Draw (024FFC18, end of camera_draw): the focus lines, drawn once per pass (not in the
 // exact pre-run, which would draw them, and take their random numbers, a second time)
@@ -1590,7 +1855,9 @@ constexpr auto kPacedBudget = std::chrono::nanoseconds(kPacedStep + std::chrono:
 // WWHD_INTERP_EVEN_PACING=0/1 wins. The interval of the frame being swapped: the step's length over
 // its planned frames (60 fps and true 60: 16.68 ms; paced 120/240 fps: over the frames this step
 // plans); 0 (frames go out as they come) at 30 fps.
-#ifdef __ANDROID__
+// (local) on by default on Switch 2 too: its 120 Hz VRR panel showed the same uneven pairs at 60 fps and true 60
+// (2026-11-23: presents 8 ms and 25 ms apart in turn), and 60 fps with even pacing felt the smoothest.
+#if defined(__ANDROID__) || defined(__SWITCH2__)
 constexpr bool kEvenPacingDefault = true;
 #else
 constexpr bool kEvenPacingDefault = false;
@@ -1746,6 +2013,40 @@ static int plan_step_40() {
     g_t40 = g_frac40.logic(n, g_exact_step);
     return n;
 }
+// (local, 120 fps) Sticky frame count: a scene whose load sits on the line between two frame counts made the plan
+// flip between them every few steps (90 and 60 fps in turn at Windfall, 2026-11-25: frames 11 and 16.7 ms apart in a
+// changing mix, seen as skipping). Fewer in-between frames are taken at once (a step must not run late); more only
+// after they have fitted for kStickySteps steps in a row (about a second), one at a time. WWHD_INTERP_STICKY_STEPS=0
+// turns it off ([dev]; other values set the steps).
+static int sticky_steps() {
+    static const int v = [] {
+        const char* e = getenv("WWHD_INTERP_STICKY_STEPS");
+        return e && *e ? std::max(0, atoi(e)) : 30;
+    }();
+    return v;
+}
+static int g_sticky_n = 0, g_sticky_up = 0;
+static uint64_t g_sticky_drops = 0, g_sticky_rises = 0;
+static int sticky_in_between(int n) {
+    const int steps = sticky_steps();
+    if (steps <= 0) return n;
+    if (g_sticky_n <= 0 || n < g_sticky_n) {  // fewer fit: at once
+        g_sticky_drops += g_sticky_n > 0 && n < g_sticky_n;
+        g_sticky_n = n;
+        g_sticky_up = 0;
+        return n;
+    }
+    if (n > g_sticky_n) {
+        if (++g_sticky_up >= steps) {  // more have fitted for a while: one more
+            g_sticky_n++;
+            g_sticky_up = 0;
+            g_sticky_rises++;
+        }
+    } else {
+        g_sticky_up = 0;
+    }
+    return g_sticky_n;
+}
 static int plan_step() {
     if (fps40()) return plan_step_40();
     g_step40 = false;
@@ -1755,8 +2056,10 @@ static int plan_step() {
         n = pacing::plan_in_between(n, kPacedBudget.count(), std::chrono::duration_cast<std::chrono::nanoseconds>(g_logic_avg).count(),
                                     std::chrono::duration_cast<std::chrono::nanoseconds>(g_hold_avg).count());
         // even frame delivery: only counts that divide the display's refreshes per step evenly
-        if (g_even_pacing && present_vsync() && display_hz() > 0)
+        if (g_even_pacing && present_vsync() && display_hz() > 0 && !g_display_vrr.load(std::memory_order_relaxed) &&
+            !uneven_90())
             n = pacing::even_in_between(n, int(std::lround(display_hz() * std::chrono::duration<double>(kPacedStep).count())));
+        n = sticky_in_between(n);  // (local, 120 fps)
         g_paced_planned += n;
     }
     if (g_exact_step) n = pacing::exact_step_holds(g_step_capacity, false, g_resume_step);
@@ -1778,13 +2081,15 @@ static void paced_step_done(int holds) {
     }
     if (g_paced_steps >= 300) {
         if (performance_reports() && g_paced_possible > 0 && n > 1)
-            LOG("[interp] paced: %.0f%% of in-between frames drawn (in-between pass %.1f ms; %.2f of %d planned per step)",
+            LOG("[interp] paced: %.0f%% of in-between frames drawn (in-between pass %.1f ms; %.2f of %d planned per step; "
+                "sticky count: %llu drops, %llu rises)",
                 100.0 * g_paced_holds / double(g_paced_possible), std::chrono::duration<double, std::milli>(g_hold_avg).count(),
-                g_paced_planned / double(g_paced_steps), n);
+                g_paced_planned / double(g_paced_steps), n, (unsigned long long)g_sticky_drops, (unsigned long long)g_sticky_rises);
         else if (performance_reports() && g_paced_possible > 0)
             LOG("[interp] paced: %.0f%% of in-between frames drawn (in-between pass %.1f ms)", 100.0 * g_paced_holds / double(g_paced_possible),
                 std::chrono::duration<double, std::milli>(g_hold_avg).count());
         g_paced_possible = g_paced_holds = g_paced_steps = g_paced_planned = 0;
+        g_sticky_drops = g_sticky_rises = 0;
     }
 }
 // end of every pass with a 60 fps mode on (phase 0: the logic pass): g_hold_next = another hold
@@ -2208,7 +2513,11 @@ struct FaderWatch {
 };
 }  // namespace
 static void fader_between_passes() { if (g_fader_trace > 0) fader_diff("between passes (painter)"); }
-extern "C" void hook_02032FE8(Cpu* c) { FaderWatch fw("child 0"); g_hold_child_cpu = c; if (!hold_skip_child(0)) f_02032FE8_orig(c); }
+extern "C" void hook_02032FE8(Cpu* c) {
+    FaderWatch fw("child 0");
+    g_hold_child_cpu = c;
+    if (!hold_skip_child(0)) f_02032FE8_orig(c);
+}
 extern "C" void hook_020357CC(Cpu* c) { FaderWatch fw("child 1"); g_hold_child_cpu = c; if (!hold_skip_child(1)) f_020357CC_orig(c); }
 extern "C" void hook_025EE048(Cpu* c) { FaderWatch fw("child 2"); g_hold_child_cpu = c; if (!hold_skip_child(2)) f_025EE048_orig(c); }
 extern "C" void hook_02756170(Cpu* c) { FaderWatch fw("child 3"); g_hold_child_cpu = c; if (!hold_skip_child(3)) f_02756170_orig(c); }
@@ -2279,6 +2588,8 @@ extern "C" void hook_02738438(Cpu* c) {
     if (hold_skip_child(9)) return;
     uint32_t o = c->r[3];
     interp::light_trace_add(" hdl[%08X %08X %08X %08X]", ld32(o + 0x10), ld32(o + 0x14), ld32(o + 0x18), ld32(o + 0x1C));
+    if (shadow_trace::on())  // (local)
+        for (int i = 0; i < 4; i++) shadow_trace::g_hdl[i] = ld32(o + 0x10 + 4 * i);
     f_02738438_orig(c);
 }
 namespace interp { void shadow_cascades_launch(); }
@@ -2287,20 +2598,39 @@ extern "C" void hook_0278FEBC(Cpu* c) {
     FaderWatch fw("child 10");
     g_hold_child_cpu = c;
     if (hold_skip_child(10)) return;
+    shadow_tl::pass_start(interp::record_pass() ? 'R' : interp::g_hold ? 'H' : 'L');  // (local) WWHD_SHADOW_TIMELINE
+    shadow_trace::pass_line();  // (local) WWHD_SHADOW_TRACE
     interp::shadow_cascades_launch();
     f_0278FEBC_orig(c);
+    shadow_tl::mark("child 10 ends");
 }
-extern "C" void hook_027199C0(Cpu* c) { FaderWatch fw("child 11"); g_hold_child_cpu = c; if (!hold_skip_child(11)) f_027199C0_orig(c); }
-extern "C" void hook_02618940(Cpu* c) { FaderWatch fw("child 12"); g_hold_child_cpu = c; if (!hold_skip_child(12)) f_02618940_orig(c); }
+extern "C" void hook_027199C0(Cpu* c) { FaderWatch fw("child 11"); g_hold_child_cpu = c; shadow_tl::mark("child 11"); if (!hold_skip_child(11)) f_027199C0_orig(c); }
+extern "C" void hook_02618940(Cpu* c) { FaderWatch fw("child 12"); g_hold_child_cpu = c; shadow_tl::mark("child 12"); if (!hold_skip_child(12)) f_02618940_orig(c); }
 // Child 13 (02728A74) advances the HD display's fader (the stage fades) on every pass it runs, so
 // they ran 2x/4x/8x too fast with frame interpolation (a 26-frame stage fade-in: 0.22 s at 120 fps
 // instead of 0.87 s). Gated (interp_fade.h fader_call): advanced once per logic step, shown at the
 // pass's fraction. Fader object: *101F86B4 (the display) +0x440.
 // debug: WWHD_INTERP_FADER=0 turns the gate off
+// (local) The Black fades mod: exits to the outside fade through light grey A0A0A0 (mDoGph_setFadeColor 025F05F8);
+// with the mod on that colour becomes black, in the HD display's fader (+8) and in l_graphics' colour fade
+// (+0x14), before the child paints them. Other colours (cutscenes) stay.
+namespace mods { bool black_fades(); }
+static void black_fades_apply() {
+    if (!mods::black_fades()) return;
+    auto fix = [](uint32_t a) {
+        if (a < 0x10000000 || a >= 0x50000000) return;
+        const uint32_t w = ld32(a);
+        if ((w & 0xFFFFFF00) == 0xA0A0A000) st32(a, w & 0xFF);
+    };
+    fix(fader_object() + 8);
+    fix(GD(0x101F4808) + 0x14);
+}
 extern "C" void hook_02728A74(Cpu* c) {
     FaderWatch fw("child 13");
     g_hold_child_cpu = c;
+    shadow_tl::mark("child 13");
     if (hold_skip_child(13)) return;
+    black_fades_apply();  // (local)
     static const bool off = getenv("WWHD_INTERP_FADER") && !atoi(getenv("WWHD_INTERP_FADER"));
     const uint32_t f = fader_object();
     if (!interp::enabled() || off || !called_from_frame_function() || f < 0x10000000 || f >= 0x50000000) {
@@ -2340,7 +2670,15 @@ extern "C" void hook_02728A74(Cpu* c) {
         }
     }
 }
-extern "C" void hook_02039834(Cpu* c) { FaderWatch fw("child 14"); g_hold_child_cpu = c; if (!hold_skip_child(14)) f_02039834_orig(c); }
+extern "C" void hook_02039834(Cpu* c) {
+    FaderWatch fw("child 14");
+    g_hold_child_cpu = c;
+    shadow_tl::mark("child 14 starts");
+    if (called_from_frame_function()) shadow_sync::pass_begins();  // (local) the pass before's cascade job is done
+    if (!hold_skip_child(14)) f_02039834_orig(c);
+    if (called_from_frame_function()) shadow_rsync::after_child14();  // (local) round 11
+    shadow_tl::mark("child 14 ends");
+}
 
 
 // logic parts of fpcM_Management / fapGm_Execute, skipped on hold passes
@@ -2483,6 +2821,9 @@ void trace_read(const char* who) {
     }
 }
 bool hold_pass() { return g_hold; }
+// (local) the frames drawn in this step (its logic pass and the in-between frames the pacing planned): 4 at 120 fps,
+// 3 or 2 when the step only fits 90 or 60 (interp_fx.cpp's frame blur)
+int step_frames() { return std::max(1, g_step_n) + 1; }
 // full (30 Hz) logic steps so far: test scenarios run on game time, so frame-time hitches (which
 // slow the frame-locked game down) don't shift the input against the game
 uint64_t logic_steps() { return g_logic_steps; }
@@ -2515,6 +2856,8 @@ bool repeat_input() {
 // debug: WWHD_SE_STATS=1 logs calls per second by frame phase every 5 s
 // debug: WWHD_SE_TRACE=path logs every start that is not suppressed: logic step, full pass (1/0),
 // wrapper index, r4 (the sound id for the seStart wrappers), caller (true60 comparisons)
+// (local) the targeting letterbox mod's camera sound (mods/targeting_letterbox.cpp): muted with the bars
+namespace mods { bool letterbox_mute_se(int fn, Cpu* c); }
 static void se_trace(int fn, Cpu* c) {
     static FILE* f = getenv("WWHD_SE_TRACE") ? fopen(getenv("WWHD_SE_TRACE"), "w") : nullptr;
     if (!f || interp::g_hold) return;
@@ -2541,13 +2884,13 @@ static void se_stat(int fn) {
         t0 = t;
     }
 }
-extern "C" void hook_0201EBA0(Cpu* c) { se_stat(0); se_trace(0, c); if (interp::g_hold) { c->r[3] = 0; return; } f_0201EBA0_orig(c); }
-extern "C" void hook_025E1988(Cpu* c) { se_stat(1); se_trace(1, c); if (interp::g_hold) { c->r[3] = 0; return; } f_025E1988_orig(c); }
-extern "C" void hook_025E19CC(Cpu* c) { se_stat(2); se_trace(2, c); if (interp::g_hold) { c->r[3] = 0; return; } f_025E19CC_orig(c); }
-extern "C" void hook_025E1A04(Cpu* c) { se_stat(3); se_trace(3, c); if (interp::g_hold) { c->r[3] = 0; return; } f_025E1A04_orig(c); }
-extern "C" void hook_025E1A40(Cpu* c) { se_stat(4); se_trace(4, c); if (interp::g_hold) { c->r[3] = 0; return; } f_025E1A40_orig(c); }
-extern "C" void hook_025E1A7C(Cpu* c) { se_stat(5); se_trace(5, c); if (interp::g_hold) { c->r[3] = 0; return; } f_025E1A7C_orig(c); }
-extern "C" void hook_025E1AA4(Cpu* c) { se_stat(6); se_trace(6, c); if (interp::g_hold) { c->r[3] = 0; return; } f_025E1AA4_orig(c); }
+extern "C" void hook_0201EBA0(Cpu* c) { se_stat(0); se_trace(0, c); if (interp::g_hold || mods::letterbox_mute_se(0, c)) { c->r[3] = 0; return; } f_0201EBA0_orig(c); }
+extern "C" void hook_025E1988(Cpu* c) { se_stat(1); se_trace(1, c); if (interp::g_hold || mods::letterbox_mute_se(1, c)) { c->r[3] = 0; return; } f_025E1988_orig(c); }
+extern "C" void hook_025E19CC(Cpu* c) { se_stat(2); se_trace(2, c); if (interp::g_hold || mods::letterbox_mute_se(2, c)) { c->r[3] = 0; return; } f_025E19CC_orig(c); }
+extern "C" void hook_025E1A04(Cpu* c) { se_stat(3); se_trace(3, c); if (interp::g_hold || mods::letterbox_mute_se(3, c)) { c->r[3] = 0; return; } f_025E1A04_orig(c); }
+extern "C" void hook_025E1A40(Cpu* c) { se_stat(4); se_trace(4, c); if (interp::g_hold || mods::letterbox_mute_se(4, c)) { c->r[3] = 0; return; } f_025E1A40_orig(c); }
+extern "C" void hook_025E1A7C(Cpu* c) { se_stat(5); se_trace(5, c); if (interp::g_hold || mods::letterbox_mute_se(5, c)) { c->r[3] = 0; return; } f_025E1A7C_orig(c); }
+extern "C" void hook_025E1AA4(Cpu* c) { se_stat(6); se_trace(6, c); if (interp::g_hold || mods::letterbox_mute_se(6, c)) { c->r[3] = 0; return; } f_025E1AA4_orig(c); }
 
 // The sound engine takes its listener from camera_draw. Feeding it the halfway camera as well as the
 // exact one makes the listener hop every frame (Doppler/panning wobble: doubled-sounding effects),

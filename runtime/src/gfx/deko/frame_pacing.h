@@ -14,6 +14,7 @@
 namespace frame_pacing {
 void start();                                    // after the device: the vblank thread and the report memory
 void on_present(DkCmdBuf cmd, uint64_t frame);  // render thread, recording the present pass (before its fence)
+void on_flip();                                  // render thread: the frame handed to the display (intervals)
 uint32_t swap_interval();                        // the swap interval the swapchain should have now
 void set_interval(uint32_t interval);            // the swapchain's interval now (for the statistics' model)
 std::string report();                            // the 5 s statistics

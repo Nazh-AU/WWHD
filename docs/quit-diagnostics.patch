@@ -1,0 +1,1143 @@
+diff --git b/SwitchPort.cmake a/SwitchPort.cmake
+index c94b92e..4394b18 100644
+--- b/SwitchPort.cmake
++++ a/SwitchPort.cmake
+@@ -247,6 +247,9 @@ macro(switch_port_executable)
+     # threads created without attributes get a large stack, newlib's C11 thrd_create results are fixed
+     # (core.cpp), and abort() logs its caller first (main.cpp)
+     target_link_options(wwhd PRIVATE -Wl,--wrap=pthread_create -Wl,--wrap=thrd_create -Wl,--wrap=abort)
++    # (local, quit to hbmenu) every libnx thread is registered (pthreads, std::threads and raw ones), so Quit can
++    # pause them all and free their stacks before it returns to the homebrew loader (core_switch.cpp)
++    target_link_options(wwhd PRIVATE -Wl,--wrap=threadCreate -Wl,--wrap=threadClose)
+     # (local, quit to hbmenu) every deko3d memory block, so Quit can destroy each one (an uncached block leaves its
+     # heap pages uncached until destroyed); and libnx's exit steps logged (gfx/deko/backend.cpp)
+     target_link_options(wwhd PRIVATE -Wl,--wrap=dkMemBlockCreate -Wl,--wrap=dkMemBlockDestroy -Wl,--wrap=__libc_fini_array)
+@@ -254,6 +257,12 @@ macro(switch_port_executable)
+     # only in the handler it registers with atexit, which the return to the loader (_exit) skips; it is recorded and
+     # run there (gfx/deko/backend.cpp)
+     target_link_options(wwhd PRIVATE -Wl,--wrap=atexit)
++    # (local, quit to hbmenu, diagnostics) libnx's aborts (deko3d's release library ends the process with
++    # diagAbortWithResult on a failed call, without a message): the result and the caller written to the log first
++    target_link_options(wwhd PRIVATE -Wl,--wrap=diagAbortWithResult)
++    # (local, quit to hbmenu, diagnostics) every svcBreak (the break that ends the process, error 2162-0002) written
++    # to crash_notes.txt with its caller first (platform/core_switch.cpp)
++    target_link_options(wwhd PRIVATE -Wl,--wrap=svcBreak)
+     # (this fork) the frame threads' hot functions together at the start of .text (tools/switch/hot_order.py, from
+     # thread sampler profiles); WWHD_HOT_ORDER=OFF links in the default order
+     option(WWHD_HOT_ORDER "Switch: link the profiled hot functions together (tools/switch/hot_sections.ld)" ON)
+diff --git b/audio_out_switch.cpp a/audio_out_switch.cpp
+index 8a0ed84..0189a02 100644
+--- b/audio_out_switch.cpp
++++ a/audio_out_switch.cpp
+@@ -58,8 +58,8 @@ bool start(void (*pull)(int16_t* out, uint32_t frames)) {
+ }  // namespace audio_switch
+ 
+ namespace audio_switch {
+-// (local, quit to hbmenu) the output stopped and audout closed at the return to the loader (quit_to_loader): its
+-// queued buffers stay locked to the audio service until then
++// (local, quit to hbmenu) the output stopped and audout closed, once its thread is paused (core_switch::
++// freeze_threads): its queued buffers stay locked to the audio service until then
+ void stop() {
+     if (!g_pull || g_stopping.exchange(true)) return;
+     audoutStopAudioOut();
+diff --git b/backend.cpp a/backend.cpp
+index 1ffaa5b..600eb54 100644
+--- b/backend.cpp
++++ a/backend.cpp
+@@ -51,7 +51,7 @@ namespace interp { int output_fps(); bool interp_on(); int fps(); void set_displ
+ #include "runtime.h"
+ #include "lockstep.h"  // (this fork, #67)
+ #include "savestate.h"  // (local fix) ss::finish_auto_save on the way out
+-#include "platform/core_switch.h"  // (local, quit to hbmenu) the log writer and the guest memory
++#include "platform/core_switch.h"  // (local, quit to hbmenu) freeze_threads, the stacks, the guest memory
+ namespace audio_switch { void stop(); }  // (local, quit to hbmenu) audio_out_switch.cpp
+ void log_crash_write(const char* text, size_t n);  // (local, quit to hbmenu) core_switch.cpp: no lock taken
+ 
+@@ -138,14 +138,113 @@ void __nx_win_exit(void);
+ void _gsvSyncExit(void);
+ void _threadReleaseExited(void);
+ void __nx_exit(Result rc, LoaderReturnFn ret) NX_NORETURN;
++void _serviceGuardCloseAll(void);  // libounce_core: every service still open (its own exit runs it after smExit)
++void smRestoreLoaderSession(void);  // platform/sm_session_switch2.c
+ void __libnx_exit(int rc) NX_NORETURN;
+ }
+-// (local, quit to hbmenu) the GPU supervisor's root (gsv) closed for good: libounce's gsvInitialize in the next
+-// program waits for as long as the previous root is still open (hbmenu on a black screen). It is closed by then;
+-// this only makes sure
+-static void quit_close_gsv() {
+-    for (int i = 0; i < 16 && gsvGetServiceSession()->session != INVALID_HANDLE && gsvGetServiceSession()->session != 0; i++)
++// (local, quit to hbmenu, diagnostics) the checks kaiHEN's loader (ounce-hbloader switch2/clean_main.cpp unloadImage)
++// makes when a program returns, made here just before the hand-back and written to our log: the loader's own record
++// (sdmc:/kaihen/nro-cleanup.txt) is replaced as soon as hbmenu starts the next program. The loader ends the process
++// ("There was a problem") when the process has more threads than at the start that it cannot find through libnx's
++// thread variables, when a running thread cannot be paused or its stack mirror undone, or past 32 parked threads
++extern "C" const char* switch_thread_name(Handle h) noexcept;  // platform/core_switch.cpp
++static u64 g_startFreeThreads = 0;
++static bool g_startFreeThreadsOk = false;
++__attribute__((constructor(102))) static void quit_record_free_threads() {
++    g_startFreeThreadsOk = R_SUCCEEDED(svcGetInfo(&g_startFreeThreads, InfoType_FreeThreadCount, CUR_PROCESS_HANDLE, 0));
++}
++static void quit_loader_precheck() {
++    char line[200];
++    auto out = [&line](const char* fmt, auto... a) {
++        const int n = snprintf(line, sizeof line, fmt, a...);
++        if (n > 0) log_crash_write(line, std::min<size_t>(size_t(n), sizeof line - 1));
++    };
++    struct Vars { u32 magic; Handle handle; u64 thread; u64 reent; u64 tls_tp; };
++    struct Start { Handle handle; bool owns; u64 stack_mem; u64 stack_mirror; };
++    auto readable = [](u64 addr, u64 size) {
++        const u64 end = addr + size;
++        while (addr < end) {
++            MemoryInfo mi{}; u32 pi = 0;
++            if (R_FAILED(svcQueryMemory(&mi, &pi, addr)) || mi.type == MemType_Unmapped || !(mi.perm & Perm_R) ||
++                mi.addr + mi.size <= addr) return false;
++            addr = mi.addr + mi.size;
++        }
++        return true;
++    };
++    const u64 ownSlot = reinterpret_cast<u64>(armGetTls()) & ~u64(0x1FF);
++    const Handle mainThread = envGetMainThreadHandle();
++    int running = 0, ended = 0, wouldFail = 0;
++    for (u64 addr = 0;;) {
++        MemoryInfo mi{}; u32 pi = 0;
++        if (R_FAILED(svcQueryMemory(&mi, &pi, addr))) break;
++        if (mi.type == MemType_ThreadLocal && (mi.perm & Perm_R))
++            for (u64 slot = mi.addr; slot + 0x200 <= mi.addr + mi.size; slot += 0x200) {
++                if (slot == ownSlot) continue;
++                Vars v; memcpy(&v, reinterpret_cast<const void*>(slot + 0x200 - sizeof v), sizeof v);
++                if (v.magic != 0x21545624 || v.handle == INVALID_HANDLE || v.handle == mainThread) continue;
++                u64 tid = 0;
++                if (R_FAILED(svcGetThreadId(&tid, v.handle))) continue;
++                s32 idx = -1;
++                const bool isRunning = R_FAILED(svcWaitSynchronization(&idx, &v.handle, 1, 0));
++                (isRunning ? running : ended)++;
++                const char* problem = nullptr;
++                Start t{};
++                MemoryInfo m{}; u32 p2 = 0;
++                if (v.thread == 0 || (v.thread & 7) || !readable(v.thread, sizeof t)) problem = "its Thread object is not readable";
++                else {
++                    memcpy(&t, reinterpret_cast<const void*>(v.thread), sizeof t);
++                    if (t.handle != v.handle) problem = "its Thread object names another handle";
++                    else if (t.stack_mirror && (R_FAILED(svcQueryMemory(&m, &p2, t.stack_mirror)) ||
++                                                m.type != MemType_MappedMemory || m.addr != t.stack_mirror))
++                        problem = "its stack mirror is not a mapping the loader can undo";
++                }
++                if (problem) wouldFail++;
++                const char* nm = switch_thread_name(v.handle);
++                out("[quit] loader check: thread \"%s\" id %llu (handle 0x%x) %s, stack mirror 0x%llx: %s%s\n",
++                    nm ? nm : "(unnamed)", (unsigned long long)tid, v.handle,
++                    isRunning ? "running: the loader parks it" : "ended: the loader releases it",
++                    (unsigned long long)t.stack_mirror, problem ? "PROBLEM: " : "ok", problem ? problem : "");
++            }
++        const u64 next = mi.addr + mi.size;
++        if (next <= addr) break;
++        addr = next;
++    }
++    u64 freeNow = 0;
++    const bool freeOk = R_SUCCEEDED(svcGetInfo(&freeNow, InfoType_FreeThreadCount, CUR_PROCESS_HANDLE, 0));
++    if (g_startFreeThreadsOk && freeOk) {
++        const long long extra = (long long)g_startFreeThreads - (long long)freeNow;
++        const long long unknown = extra - running - ended;
++        out("[quit] loader check: %lld threads more than at the start; found %d running and %d ended through libnx's "
++            "thread variables; %lld it cannot find%s\n", extra, running, ended, unknown,
++            unknown > 0 ? " (PROBLEM: the loader ends the process over those)" : "");
++    } else
++        out("[quit] loader check: free thread count unavailable (start %d, now %d)\n", g_startFreeThreadsOk, freeOk);
++    out("[quit] loader check: %d running to park (the loader allows 32)%s, %d with a problem\n", running,
++        running > 32 ? " PROBLEM: over the limit" : "", wouldFail);
++    core_switch::report_memory([](const char* l) { log_crash_write(l, strlen(l)); });  // what the next program finds
++}
++
++// (local, quit to hbmenu, diagnostics) the GPU supervisor (gsv) the next program needs: libounce's gsvInitialize asks
++// the applet manager for the process's GSV root and repeats the request for as long as it answers that the previous
++// root is still closing (0x280F3), so a root this program leaves open, or one that never finishes closing, leaves
++// hbmenu waiting on a black screen. Here: whether ours is still open (closed now if so), and then the request the
++// next program will make, tried for up to 3 s (a root it gets is closed again at once)
++static void quit_gsv_probe() {
++    char line[200];
++    auto out = [&line](const char* fmt, auto... a) {
++        const int n = snprintf(line, sizeof line, fmt, a...);
++        if (n > 0) log_crash_write(line, std::min<size_t>(size_t(n), sizeof line - 1));
++    };
++    int exits = 0;
++    while (gsvGetServiceSession()->session != INVALID_HANDLE && gsvGetServiceSession()->session != 0 && exits < 16) {
+         gsvExit();
++        exits++;
++    }
++    out("[quit] gsv: the GSV root was %s%s\n", exits ? "still open" : "closed",
++        exits ? (gsvGetServiceSession()->session ? ", and still open after 16 closes" : ", closed now") : "");
++    if (exits) out("[quit] gsv: %d close(s) were needed\n", exits);
++    // (the request the next program makes is no longer tried here: a root taken and closed again unused may itself
++    // be what the next program then waits for; 2026-11-24, the first try was given at once)
+ }
+ 
+ // (local, quit to hbmenu, stage 1) shaped as KaiKart's return to hbmenu (kaihen_platform.c __appExit): the SD card
+@@ -157,7 +256,7 @@ void __libnx_exit(int rc) {
+     __nx_win_exit();
+     quit_line("[quit] libnx exit: the GPU sync session (gsv)\n");
+     _gsvSyncExit();
+-    if (g_quitting) quit_close_gsv();
++    if (g_quitting) quit_gsv_probe();
+     quit_line("[quit] libnx exit: time service\n");
+     timeExit();
+     quit_line("[quit] libnx exit: input\n");
+@@ -171,8 +270,8 @@ void __libnx_exit(int rc) {
+     // (as libounce's own __libnx_exit: under hbloader the process outlives the program, so a session left open would
+     // stay open for the next program; hbmenu then cannot open its own). The SD card's file system and the log file are
+     // sessions of their own and stay open
+-    // the services this program opens, closed one at a time with a line before each, so a hang shows which one (an
+-    // exit of a service that is not open does nothing)
++    // (diagnostics) the services this program opens, closed one at a time with a line before each, so a hang shows
++    // which one (an exit of a service that is not open does nothing); then libounce's close of whatever is left
+     struct { const char* line; void (*exit)(void); } closes[] = {
+         {"[quit] libnx exit: closing apm (the GPU profile)\n", apmExit},
+         {"[quit] libnx exit: closing the clock sessions (clkrst, the stats line's clocks)\n", close_clock_sessions},
+@@ -193,7 +292,13 @@ void __libnx_exit(int rc) {
+         c.exit();
+     }
+     // fs stays open while anything can still write to the card (the log, its writer thread): closing it there hung
+-    // (2026-11-24)
++    // (2026-11-24). WWHD_QUIT_CLOSEALL=1 ([dev]): libounce's close of every service still open (fs too), after the log
++    // file is closed
++    const char* closeAllSetting = getenv("WWHD_QUIT_CLOSEALL");
++    const bool closeAll = closeAllSetting && *closeAllSetting == '1';
++    quit_line(closeAll ? "[quit] libnx exit: services closed but fs; the rest (fs too) after the log ends (WWHD_QUIT_CLOSEALL=1)\n"
++                       : "[quit] libnx exit: services closed but fs; fs and the SD card are closed after the log ends\n");
++    if (g_quitting) quit_loader_precheck();
+     quit_line("[quit] libnx exit: closing the SD card and fs, then handing back to the loader (the log ends here)\n");
+     if (g_quitting)
+         if (const int fd = fileno(stderr); fd >= 0) close(fd);  // (the log file: nothing writes to the card after this)
+@@ -202,6 +307,7 @@ void __libnx_exit(int rc) {
+     // launch's fsInitialize failed and libnx aborted before the log opened (error 2162-0002 after 8 or 9 quits)
+     fsdevUnmountAll();
+     fsExit();
++    if (closeAll) _serviceGuardCloseAll();
+     __nx_exit(rc, envGetExitFuncPtr());
+ }
+ 
+@@ -1450,9 +1556,16 @@ void submit_commands(const char* why) {
+     if (g_traceFrame) trace_event("submit (%s)", why);
+ }
+ 
++void quit_test_at_boot();  // (local, quit to hbmenu, a test) below
+ bool quit_park_requested();             // (local, quit to hbmenu) below: the render thread ends at its next idle wait
+ [[noreturn]] void quit_render_exit();   // or between two frames (swap)
+ void copy_thread_quit();                // memory.cpp
++// (local, quit to hbmenu, a test) WWHD_QUIT_TEST_BOOT=<point>: the return to the loader at a point of the deko3d
++// start-up (init): dev after the device and queue, blocks after the memory blocks and shaders, swap after the
++// swapchain and frame pacing; =1 (main.cpp) comes after all of it (the shader workers, input), =mem before it
++inline void quit_test_point(const char* point) {
++    if (const char* e = getenv("WWHD_QUIT_TEST_BOOT"); e && !strcmp(e, point)) quit_test_at_boot();
++}
+ namespace {
+ 
+ // (this fork, #67) lockstep frame hashes (lockstep.h): a tagged frame's shown picture (the GamePad's in GamePad play,
+@@ -1717,7 +1830,7 @@ void check_hitch(uint64_t now) {
+ 
+ // (local, quit to hbmenu) the render thread parks here, between frames, when Quit returns to the homebrew loader
+ // (quit_to_loader): no swapchain image is held and no deko3d call is in progress, so the queue, the swapchain
+-// and the device can go; it ends there (quit_render_exit) and never runs again
++// and the device can go; it is paused there (core_switch::freeze_threads) and never runs again
+ std::atomic<bool> g_quitPark{false}, g_quitParked{false};
+ 
+ void swap() {
+@@ -1847,13 +1960,16 @@ void init() {
+     LOG("[dk] zcull: %s (WWHD_DK_ZCULL=0 turns it off: without the invalidate before depth-biased draws, ground "
+         "decals such as Outset's grass lost whole 4x8-pixel tiles; gfx/gl's driver never uses zcull)",
+         R.zcull ? "ON (queue)" : "off, as gfx/gl");
++    quit_test_point("dev");
+     memory_init();
+     load_shaders();
+     text_self_test();
++    quit_test_point("blocks");
+     poll_operation_mode();
+     window_wanted(g_winW, g_winH);  // the first swapchain at the current mode's size
+     init_swapchain();
+     frame_pacing::start();  // (this fork, #23)
++    quit_test_point("swap");
+     shaders_init(shader_cache_progress);  // the game shaders' worker and caches (dk_shaders.h)
+     log_heap("after the deko3d setup");
+     input::init();
+@@ -1898,9 +2014,8 @@ void poll_display_rate() {
+ }
+ #endif
+ 
+-// (local, quit to hbmenu) Quit returns to the homebrew loader, which shows hbmenu, instead of closing the title
+-// (run_main_loop: whenever a loader started the program; WWHD_QUIT_LOADER=0 closes the title instead). The loader
+-// starts the next program in this same process. Here: the render thread parks between
++// (local, quit to hbmenu) WWHD_QUIT_LOADER=1: Quit returns to the homebrew loader, which shows hbmenu, instead of
++// closing the title. The loader starts the next program in this same process. Here: the render thread parks between
+ // frames, the GPU finishes, the swapchain, memory blocks, queue and device go (the swapchain gives the window's
+ // buffers back; the device closes nvdrv), audout and the other services close, and _exit returns to the loader
+ // through libnx's own exit (__libnx_exit above) without the C++ destructors. The loader itself deals with the
+@@ -1908,10 +2023,10 @@ void poll_display_rate() {
+ // render thread does not park: the caller closes the title instead
+ bool quit_to_loader(bool park_render = true) {
+     if (kDebugLib) {  // the debug library stops on the memory blocks still allocated when the device goes
+-        LOG("[quit] no return to the loader with the deko3d debug library; closing instead");
++        LOG("[quit] WWHD_QUIT_LOADER: not with the deko3d debug library; closing instead");
+         return false;
+     }
+-    LOG("[quit] returning to the homebrew loader: the game's threads end first");
++    LOG("[quit] returning to the homebrew loader (WWHD_QUIT_LOADER=1): the game's threads end first");
+     // (stage 2) the loader parks at most 32 threads a program leaves running over the whole session and ends the
+     // process past that, so no thread is left running: first each guest thread (and the alarm and AX frame service
+     // threads) ends itself (threads.cpp quit_guest_threads) while the render thread still serves them (a game thread
+@@ -1970,6 +2085,58 @@ bool quit_to_loader(bool park_render = true) {
+     }
+     mark("[quit] nvdrv: %d close(s) needed%s\n", nvCloses,
+          serviceIsActive(nvGetServiceSession()) ? ", STILL OPEN after 16" : ", closed");
++    // (diagnostics) what hbmenu does first on Switch 2: a framebuffer on the default window. framebufferCreate failed
++    // here with 0x2559 (BadGfxInit: libounce's CPU window did not open, its own result not given), so its steps
++    // (libounce switch2/display/cpu_window.c _cpuwinOpenGpu, _cpuwinOpenAddressSpace, cpuwinOpen) are made one by one
++    // with their results, and undone again. The first that fails is what this program leaves broken for hbmenu
++    {
++        Result r = 0;
++        bool gsvOk = false, nvOk = false, syncOk = false, gpuOk = false, evOk = false, clientOk = false, asOk = false;
++        GsvSync sync{};
++        GsvGpu gpu{};
++        Event slotEvent{};
++        u8 client = 0;
++        u32 asFd = 0;
++        u64 permitted = 0;
++        u32 vm = 0;
++        auto step = [&](const char* name, Result rc) {
++            mark("[quit] hbmenu's display steps: %s rc 0x%X%s\n", name, rc, R_FAILED(rc) ? "  <-- FAILS" : "");
++            r = rc;
++            return R_SUCCEEDED(rc);
++        };
++        if ((gsvOk = step("gsvInitialize (GSV root)", gsvInitialize())) &&
++            (nvOk = step("nvInitialize", nvInitialize())) &&
++            (syncOk = step("gsvOpenSync", gsvOpenSync(&sync))) &&
++            step("gsvRegisterFrame (mode 2)", gsvRegisterFrame(2, &permitted)) &&
++            (gpuOk = step("gsvOpenGpu", gsvOpenGpu(&gpu))) &&
++            (evOk = step("gsvGpuCreateSlotEvent", gsvGpuCreateSlotEvent(&gpu, 0, &slotEvent, false))) &&
++            step("gsvGpuOpenWorker", gsvGpuOpenWorker(&gpu, 0, &slotEvent)) &&
++            (clientOk = step("gsvGpuRegisterClient", gsvGpuRegisterClient(&gpu, 0x006266786e62696cull, &client))) &&
++            step("gsvGpuCreateVm", gsvGpuCreateVm(&gpu, &vm))) {
++            GsvGpuVaRange user[4];
++            u32 userCount = 0;
++            GsvGpuVaRange gsvRange;
++            if (step("gsvGpuGetVmUserRanges", gsvGpuGetVmUserRanges(&gpu, vm, user, &userCount)) &&
++                step("gsvGpuGetVmGsvRange", gsvGpuGetVmGsvRange(&gpu, vm, &gsvRange)) &&
++                step("gsvRegisterVm", gsvRegisterVm(vm)) &&
++                (asOk = step("nvOpen /dev/nvhost-as-gpu", nvOpen(&asFd, "/dev/nvhost-as-gpu")))) {
++                struct { u32 version; u32 vm_id; u64 reserved; u64 user_first; u64 user_end; u64 reserved2; } arg =
++                    {5, vm, 0, 0x08000000ull, 0xc000000000ull, 0};
++                step("address space import (nvhost-as-gpu)", nvIoctl(asFd, 0x40284109, &arg));
++            }
++        }
++        Vi2Layer* layer = nullptr;
++        step("nwindowGetVi2Layer (the default window's layer)", nwindowGetVi2Layer(nwindowGetDefault(), &layer));
++        if (asOk) nvClose(asFd);
++        if (clientOk) gsvGpuReleaseClient(&gpu, client);
++        if (syncOk) gsvSyncClose(&sync);
++        if (evOk) eventClose(&slotEvent);
++        if (gpuOk) gsvGpuClose(&gpu);
++        if (nvOk) nvExit();
++        if (gsvOk) gsvExit();
++        (void)r;
++        mark("%s", "[quit] hbmenu's display steps: done, undone again\n");
++    }
+     audio_switch::stop();
+     plExit();
+     psmExit();
+@@ -2019,10 +2186,18 @@ void run_main_loop() {
+     // ("There was a problem, and the software needed to close"). A normal exit asks the system to close
+     // it (ISelfController::Exit, command 0, as libnx's own application exit does) and then waits: the
+     // system ends the process itself, and shows nothing. svcExitProcess stays as the fallback.
+-    // (local, quit to hbmenu) started by a homebrew loader (hbmenu, kaiHEN's ounce-hbloader): Quit returns to it, and
+-    // it shows hbmenu again (quit_to_loader; returns only if it could not). Started as a title of its own (an NSO,
+-    // no loader to return to), or with WWHD_QUIT_LOADER=0: the system closes it as below
+-    if (const char* e = getenv("WWHD_QUIT_LOADER"); !envIsNso() && !(e && *e == '0')) quit_to_loader();
++    // (local, stage 5 test) WWHD_QUIT_RESTART=1: restart the title instead of closing it. The system ends this
++    // process completely (its threads, the guest memory, every handle) and starts the title again: under the
++    // Hyrule Warriors takeover that is the homebrew loader, which shows hbmenu if R is held as it starts.
++    if (const char* e = getenv("WWHD_QUIT_LOADER"); e && *e == '1') quit_to_loader();  // (returns only if it could not)
++    if (const char* e = getenv("WWHD_QUIT_RESTART"); e && *e == '1') {
++        LOG("[quit] restarting the title (appletRestartProgram; WWHD_QUIT_RESTART=1): hold R for hbmenu");
++        log_flush();
++        static const char arg[] = "wwhd quit";
++        const Result rc = appletRestartProgram(arg, sizeof arg);
++        // (on success the system ends this process; otherwise close it as below)
++        LOG("[quit] restart failed: appletRestartProgram rc 0x%x; closing instead", rc);
++    }
+     LOG("[quit] asking the system to close the game (ISelfController::Exit)");
+     log_flush();
+     fflush(stderr);
+@@ -2034,6 +2209,10 @@ void run_main_loop() {
+ 
+ }  // namespace
+ 
++// (local, quit to hbmenu, a test) WWHD_QUIT_TEST_BOOT=1 (main.cpp): the same return to the loader at start-up,
++// before the game's threads exist (no render thread yet: nothing to park); =early: before the guest memory and
++// the renderer too (no GPU objects yet: those steps are skipped). If hbmenu comes up from here but not
++// from a game in progress, what trips it is left by the running game (its threads, the most likely)
+ // (local, quit to hbmenu) the render thread ends when the quit asks it to park: at its idle wait for commands
+ // (gx2_core.cpp render_thread_main) or between frames (swap), holding no deko3d object in use either way
+ bool quit_park_requested() { return g_quitPark.load(std::memory_order_acquire); }
+@@ -2043,6 +2222,11 @@ void quit_render_exit() {
+     for (;;) svcSleepThread(1'000'000'000ll);
+ }
+ 
++void quit_test_at_boot() {
++    LOG("[quit] test (WWHD_QUIT_TEST_BOOT): returning to the loader before the game starts");
++    quit_to_loader(false);
++}
++
+ const DkShader* shader(ShaderId id) { return g_shaderOk[id] ? &g_shaders[id] : nullptr; }
+ 
+ }  // namespace gfxdk
+diff --git b/core.cpp a/core.cpp
+index 9101490..70e653a 100644
+--- b/core.cpp
++++ a/core.cpp
+@@ -103,6 +103,9 @@ extern "C" void ppc_single_failed(uint32_t at, double v) {
+             (unsigned long long)f64_as_u64(v));
+ }
+ 
++#ifdef __SWITCH__
++extern "C" void switch_crash_note(const char* text) noexcept;  // (local, diagnostics) platform/core_switch.cpp
++#endif
+ void fatal(const char* fmt, ...) {
+     char message[4096];
+     va_list ap;
+@@ -110,6 +113,13 @@ void fatal(const char* fmt, ...) {
+     vsnprintf(message, sizeof message, fmt, ap);
+     va_end(ap);
+     exception_report::record(message);
++#ifdef __SWITCH__
++    {  // (local, diagnostics) a closed file of its own: the log's last lines can be lost (core_switch.cpp)
++        char note[4200];
++        snprintf(note, sizeof note, "[fatal] %s\n", message);
++        switch_crash_note(note);
++    }
++#endif
+     LOG("FATAL: %s", message); // file and crash ring, not just stderr
+     log_flush();  // (this fork) the Switch's log is buffered (platform/core_switch.cpp)
+     abort();
+diff --git b/core_switch.cpp a/core_switch.cpp
+index 6212cc1..9b54d0a 100644
+--- b/core_switch.cpp
++++ a/core_switch.cpp
+@@ -6,6 +6,8 @@
+ 
+ #include <switch.h>
+ #include <unistd.h>
++#include <fcntl.h>
++#include <sys/stat.h>
+ 
+ #include <algorithm>
+ #include <cstdio>
+@@ -68,7 +70,19 @@ static void log_writer_start() {
+     });
+ }
+ 
++// (local, quit to hbmenu, diagnostics) while on, every log line is also written to crash_notes.txt at once (a closed
++// file: it survives the crash that loses the session log's last 250 ms). The watchdog turns it on for the title
++// screen's load (gx2_core.cpp), where the 8th launch dies
++extern "C" void switch_crash_note(const char* text) noexcept;
++static std::atomic<bool> g_logMirror{false};
++extern "C" void switch_log_mirror(bool on) noexcept { g_logMirror.store(on, std::memory_order_relaxed); }
++
+ static void log_sink(const char* line, size_t n) {
++    if (g_logMirror.load(std::memory_order_relaxed)) {
++        char m[300];
++        snprintf(m, sizeof m, "  log: %.*s\n", int(n < 280 ? n : 280), line);
++        switch_crash_note(m);
++    }
+     {
+         std::lock_guard<std::mutex> lk(g_pending_mutex);
+         if (g_log_pending.size() + n + 1 <= kLogPendingMax) {
+@@ -86,6 +100,38 @@ __attribute__((constructor(101))) static void log_sink_install() { log_set_sink(
+ // later lines go straight to the file (log_crash_write)
+ void core_switch::stop_log_writer() { g_logWriterStop.store(true, std::memory_order_release); }
+ 
++// (local, quit to hbmenu, diagnostics) thread names by handle (host::set_thread_name), for the quit's report of the
++// threads still running
++namespace {
++Mutex g_namesMutex;
++struct NamedThread {
++    Handle handle;
++    char name[64];
++};
++NamedThread g_names[160];
++int g_nameCount = 0;
++}  // namespace
++static void name_handle(Handle h, const char* name) noexcept {
++    mutexLock(&g_namesMutex);
++    int i = 0;
++    while (i < g_nameCount && g_names[i].handle != h) i++;
++    if (i == g_nameCount && g_nameCount < 160) g_nameCount++;
++    if (i < 160) {
++        g_names[i].handle = h;
++        snprintf(g_names[i].name, sizeof g_names[i].name, "%s", name ? name : "");
++    }
++    mutexUnlock(&g_namesMutex);
++}
++extern "C" void switch_name_thread(const char* name) noexcept { name_handle(threadGetCurHandle(), name); }
++extern "C" const char* switch_thread_name(Handle h) noexcept {
++    const char* r = nullptr;
++    mutexLock(&g_namesMutex);
++    for (int i = 0; i < g_nameCount; i++)
++        if (g_names[i].handle == h) r = g_names[i].name;
++    mutexUnlock(&g_namesMutex);
++    return r;
++}
++
+ // From the CPU exception handler (main_switch.cpp): the pending lines and then text, written straight to the
+ // files' descriptors. Nothing waits for a lock: the thread that crashed may hold the log's or stdio's.
+ void log_crash_write(const char* text, size_t n) {
+@@ -101,6 +147,63 @@ void log_crash_write(const char* text, size_t n) {
+     }
+ }
+ 
++// (local, quit to hbmenu, diagnostics) crash_notes.txt: each note is opened, written and closed at once. A crash
++// that takes the loader down loses the session log's last second (its file grew but the data never reached the SD
++// card: the 8th-launch crash's log ended in junk), while a closed file keeps it. Kept under 64 KiB.
++extern "C" void switch_crash_note(const char* text) noexcept {
++    static const char* const kPath = "sdmc:/switch/wwhd/crash_notes.txt";
++    struct stat st;
++    const bool big = stat(kPath, &st) == 0 && st.st_size > (64 << 10);
++    const int fd = open(kPath, O_WRONLY | O_CREAT | (big ? O_TRUNC : O_APPEND), 0644);
++    if (fd < 0) return;
++    (void)!write(fd, text, strlen(text));
++    close(fd);
++}
++
++// (local, quit to hbmenu, diagnostics) every diagAbortWithResult (link: --wrap=diagAbortWithResult): deko3d's release
++// library and libnx's own start-up end the process through it without a word; the result (module-description, as
++// the console shows it) and the caller's offset in the ELF (addr2line) are written to the log first
++extern "C" void __real_diagAbortWithResult(Result res) NX_NORETURN;
++extern "C" void __wrap_diagAbortWithResult(Result res) {
++    const uintptr_t caller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
++    const uintptr_t base = host::executable_base();
++    char line[200];
++    const int n = snprintf(line, sizeof line,
++                           "[abort] diagAbortWithResult 0x%x (error %04u-%04u), called from 0x%lx (ELF offset 0x%lx)\n",
++                           res, 2000 + R_MODULE(res), R_DESCRIPTION(res), (unsigned long)caller,
++                           (unsigned long)(caller - base));
++    if (n > 0) {
++        switch_crash_note(line);
++        log_crash_write(line, size_t(n) < sizeof line ? size_t(n) : sizeof line - 1);
++    }
++    __real_diagAbortWithResult(res);
++}
++
++// (local, quit to hbmenu, diagnostics) every svcBreak, whoever calls it (libnx, deko3d, newlib, our code): the break
++// that ends a process (error 2162-0002 on the console) is written to crash_notes.txt first, with its caller. The link
++// wraps it (cmake/SwitchPort.cmake); a break flagged notification-only returns and is noted too
++extern "C" Result __real_svcBreak(u32 reason, uintptr_t address, uintptr_t size);
++extern "C" Result __wrap_svcBreak(u32 reason, uintptr_t address, uintptr_t size) {
++    const uintptr_t caller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
++    const uintptr_t base = host::executable_base();
++    char line[300];
++    int n = snprintf(line, sizeof line, "[svcBreak] reason 0x%x, address 0x%lx, size 0x%lx, called from 0x%lx (ELF offset 0x%lx)",
++                     reason, (unsigned long)address, (unsigned long)size, (unsigned long)caller,
++                     (unsigned long)(caller - base));
++    if (!(reason & 0x80000000u) && address && size == sizeof(Result) && n > 0 && n < int(sizeof line)) {
++        const Result res = *reinterpret_cast<const Result*>(address);
++        n += snprintf(line + n, sizeof line - n, "; result 0x%x (error %04u-%04u)", res, 2000 + R_MODULE(res),
++                      R_DESCRIPTION(res));
++    }
++    if (n > 0 && n < int(sizeof line) - 1) {
++        line[n++] = '\n';
++        line[n] = 0;
++        switch_crash_note(line);
++        if (!(reason & 0x80000000u)) log_crash_write(line, size_t(n));
++    }
++    return __real_svcBreak(reason, address, size);
++}
++
+ // the heap malloc has never grown into, in MiB (libnx's heap end against malloc's break; no lock).
+ // Freed blocks inside the used part come on top of it.
+ extern "C" char* fake_heap_end;
+@@ -122,14 +225,60 @@ extern "C" int __syscall_thread_detach(struct __pthread_t*) { return 0; }
+ // (WWHD_GL_THREAD) that way, and that thread runs the GLSL compiler, which needs far more.
+ // The link wraps pthread_create (CMakeLists.txt) so such threads get 4 MiB.
+ extern "C" int __real_pthread_create(pthread_t*, const pthread_attr_t*, void* (*)(void*), void*);
++// (local, quit to hbmenu, diagnostics) each pthread names itself after its start routine and stack size until
++// host::set_thread_name gives it a real name: the quit's loader check then says which thread is still running
++namespace {
++struct PthreadStart {
++    void* (*fn)(void*);
++    void* arg;
++    size_t stack;
++};
++void* pthread_named_start(void* p) {
++    const PthreadStart s = *static_cast<PthreadStart*>(p);
++    delete static_cast<PthreadStart*>(p);
++    // std::thread's start routine is libstdc++'s own: its argument's first word (the state's vtable, in the
++    // program's image) says which std::thread it is
++    uintptr_t obj = 0;
++    MemoryInfo mi{};
++    u32 pi = 0;
++    if (s.arg && (reinterpret_cast<uintptr_t>(s.arg) & 7) == 0 &&
++        R_SUCCEEDED(svcQueryMemory(&mi, &pi, reinterpret_cast<uintptr_t>(s.arg))) && (mi.perm & Perm_R) &&
++        reinterpret_cast<uintptr_t>(s.arg) + 8 <= mi.addr + mi.size) {
++        const uintptr_t w = *static_cast<const uintptr_t*>(s.arg);
++        if (w >= 0x8000000 && w < 0x10000000) obj = w;
++        // a std::thread of a plain function: the function pointer follows the vtable pointer
++        if (obj && reinterpret_cast<uintptr_t>(s.arg) + 16 <= mi.addr + mi.size) {
++            const uintptr_t f = static_cast<const uintptr_t*>(s.arg)[1];
++            if (f >= 0x8000000 && f < 0x10000000) {
++                char nm[64];
++                snprintf(nm, sizeof nm, "std::thread fn 0x%lx stk 0x%zx", (unsigned long)f, s.stack);
++                switch_name_thread(nm);
++                return s.fn(s.arg);
++            }
++        }
++    }
++    char nm[64];
++    snprintf(nm, sizeof nm, "pthread fn %p obj 0x%lx stk 0x%zx", reinterpret_cast<void*>(s.fn), (unsigned long)obj,
++             s.stack);
++    switch_name_thread(nm);
++    return s.fn(s.arg);
++}
++int create_named(pthread_t* thread, const pthread_attr_t* attr, void* (*fn)(void*), void* arg, size_t stack) {
++    auto* s = new (std::nothrow) PthreadStart{fn, arg, stack};
++    if (!s) return __real_pthread_create(thread, attr, fn, arg);
++    const int r = __real_pthread_create(thread, attr, pthread_named_start, s);
++    if (r) delete s;
++    return r;
++}
++}  // namespace
+ extern "C" int __wrap_pthread_create(pthread_t* thread, const pthread_attr_t* attr, void* (*fn)(void*), void* arg) {
+     size_t size = 0;
+-    if (attr && pthread_attr_getstacksize(attr, &size) == 0 && size) return __real_pthread_create(thread, attr, fn, arg);
++    if (attr && pthread_attr_getstacksize(attr, &size) == 0 && size) return create_named(thread, attr, fn, arg, size);
+     pthread_attr_t big;
+     if (attr) big = *attr;
+     else pthread_attr_init(&big);
+     pthread_attr_setstacksize(&big, 4 << 20);
+-    int r = __real_pthread_create(thread, &big, fn, arg);
++    int r = create_named(thread, &big, fn, arg, 4 << 20);
+     if (!attr) pthread_attr_destroy(&big);
+     if (r) {
+         // (local) whether newlib's heap refused the stack (thread_heap_switch.h counts failed allocations)
+@@ -150,6 +299,192 @@ extern "C" int __wrap_thrd_create(void* thread, int (*fn)(void*), void* arg) {
+     return r == 4 ? 0 : (r ? r : 2);
+ }
+ 
++// (local, quit to hbmenu) every libnx thread, registered as it is created (the link wraps threadCreate and
++// threadClose, cmake/SwitchPort.cmake): pthreads and std::threads come through libnx's threadCreate too. A
++// fixed table under a libnx mutex: no allocation, and the lock is taken before the thread exists, so a thread
++// is never created unregistered once Quit holds it (freeze_threads)
++namespace {
++constexpr int kMaxThreads = 256;
++Mutex g_threadsMutex;
++Thread* g_threads[kMaxThreads];
++int g_threadCount = 0;
++int g_threadsUntracked = 0;
++}  // namespace
++extern "C" Result __real_threadCreate(Thread*, ThreadFunc, void*, void*, size_t, int, int);
++extern "C" Result __wrap_threadCreate(Thread* t, ThreadFunc entry, void* arg, void* stack_mem, size_t stack_sz, int prio,
++                                      int cpuid) {
++    mutexLock(&g_threadsMutex);
++    const Result rc = __real_threadCreate(t, entry, arg, stack_mem, stack_sz, prio, cpuid);
++    if (R_SUCCEEDED(rc)) {
++        char nm[64];  // (diagnostics) replaced by the pthread start's name or host::set_thread_name
++        snprintf(nm, sizeof nm, "thread fn %p stk 0x%zx", reinterpret_cast<void*>(entry), stack_sz);
++        name_handle(t->handle, nm);
++        if (g_threadCount < kMaxThreads) g_threads[g_threadCount++] = t;
++        else g_threadsUntracked++;
++    } else {  // (local, diagnostics) a refused thread (out of handles or memory) in crash_notes.txt at once
++        char line[200];
++        snprintf(line, sizeof line, "[thread] threadCreate failed: rc 0x%x (error %04u-%04u), fn %p, stack 0x%zx, prio %d, core %d\n",
++                 rc, 2000 + R_MODULE(rc), R_DESCRIPTION(rc), reinterpret_cast<void*>(entry), stack_sz, prio, cpuid);
++        switch_crash_note(line);
++    }
++    mutexUnlock(&g_threadsMutex);
++    return rc;
++}
++extern "C" Result __real_threadClose(Thread*);
++extern "C" Result __wrap_threadClose(Thread* t) {
++    mutexLock(&g_threadsMutex);
++    for (int i = 0; i < g_threadCount; i++)
++        if (g_threads[i] == t) {
++            g_threads[i] = g_threads[--g_threadCount];
++            break;
++        }
++    const Result rc = __real_threadClose(t);
++    mutexUnlock(&g_threadsMutex);
++    return rc;
++}
++extern "C" void __malloc_lock(struct _reent*);
++
++namespace {
++struct Refused { Handle handle; Result rc; };
++Refused g_refused[kMaxThreads];
++int g_refusedCount = 0;
++}  // namespace
++
++int core_switch::freeze_threads(uint32_t keep) {
++    LOG("[quit] freezing %d threads (%d untracked)", g_threadCount, g_threadsUntracked);
++    log_flush();
++    // both locks are kept: Horizon hands a released mutex to the thread waiting for it, which may be paused
++    mutexLock(&g_threadsMutex);
++    __malloc_lock(_REENT);
++    const Handle self = threadGetCurHandle();
++    int paused = 0;
++    for (int i = 0; i < g_threadCount; i++) {
++        const Handle h = g_threads[i]->handle;
++        if (h == self || h == keep) continue;
++        const Result rc = svcSetThreadActivity(h, ThreadActivity_Paused);
++        if (R_SUCCEEDED(rc)) paused++;
++        else if (g_refusedCount < kMaxThreads) g_refused[g_refusedCount++] = {h, rc};  // (report_freeze)
++    }
++    svcSleepThread(20'000'000);  // a thread running on another core stops there at its next kernel entry
++    return paused;
++}
++
++void core_switch::report_freeze(void (*out)(const char*)) {
++    char line[160];
++    for (int i = 0; i < g_refusedCount; i++) {
++        // the thread's state: svcWaitSynchronization on a thread handle returns at once when it has ended
++        s32 idx = 0;
++        const Result w = svcWaitSynchronization(&idx, &g_refused[i].handle, 1, 0);
++        snprintf(line, sizeof line, "[quit] thread handle 0x%X refused the pause: rc 0x%X (%s)\n", g_refused[i].handle,
++                 g_refused[i].rc, R_SUCCEEDED(w) ? "it has ended" : "STILL RUNNING");
++        out(line);
++    }
++}
++
++// (diagnostics) the whole address space outside the heap: every mapping the process still has, with its type,
++// permission and attributes. The loader unmaps the program's own image (code at 0x8000000) and loads the next one;
++// an attribute left on the image, or a mapping left behind elsewhere, is what the next program can trip on
++void core_switch::report_memory(void (*out)(const char*)) {
++    u64 heapBase = 0, heapSize = 0;
++    svcGetInfo(&heapBase, InfoType_HeapRegionAddress, CUR_PROCESS_HANDLE, 0);
++    svcGetInfo(&heapSize, InfoType_HeapRegionSize, CUR_PROCESS_HANDLE, 0);
++    char line[200];
++    int shown = 0, blocks = 0;
++    u64 addr = 0;
++    for (int guard = 0; guard < 8192; guard++) {
++        MemoryInfo mi{};
++        u32 pi = 0;
++        if (R_FAILED(svcQueryMemory(&mi, &pi, addr)) || mi.size == 0) break;
++        const bool inHeap = mi.addr >= heapBase && mi.addr < heapBase + heapSize;
++        const bool plainHeap = mi.type == MemType_Heap && mi.perm == Perm_Rw && mi.attr == 0;
++        if (mi.type != MemType_Unmapped && !(inHeap && plainHeap) && mi.type != 0x10 /* inaccessible: the end */) {
++            blocks++;
++            if (shown++ < 80) {
++                snprintf(line, sizeof line, "[quit] map %#llx +%#llx: type 0x%X perm 0x%X attr 0x%X ipc %u device %u%s\n",
++                         (unsigned long long)mi.addr, (unsigned long long)mi.size, mi.type, mi.perm, mi.attr,
++                         mi.ipc_refcount, mi.device_refcount, inHeap ? " (heap region)" : "");
++                out(line);
++            }
++        }
++        const u64 next = mi.addr + mi.size;
++        if (next <= addr) break;
++        addr = next;
++    }
++    snprintf(line, sizeof line, "[quit] map: %d mappings besides plain heap and unmapped space\n", blocks);
++    out(line);
++}
++
++void core_switch::report_heap(void (*out)(const char*)) {
++    u64 base = 0, size = 0;
++    svcGetInfo(&base, InfoType_HeapRegionAddress, CUR_PROCESS_HANDLE, 0);
++    svcGetInfo(&size, InfoType_HeapRegionSize, CUR_PROCESS_HANDLE, 0);
++    char line[200];
++    int shown = 0, odd = 0;
++    u64 heapBytes = 0;
++    for (u64 addr = base; addr < base + size;) {
++        MemoryInfo mi{};
++        u32 pi = 0;
++        if (R_FAILED(svcQueryMemory(&mi, &pi, addr)) || mi.size == 0) break;
++        if (mi.type == MemType_Heap && mi.perm == Perm_Rw && mi.attr == 0) heapBytes += mi.size;
++        else if (mi.type != MemType_Unmapped) {
++            odd++;
++            if (shown++ < 24) {
++                snprintf(line, sizeof line, "[quit] heap region %#llx +%#llx: type 0x%X perm 0x%X attr 0x%X (ipc %u, device %u)\n",
++                         (unsigned long long)mi.addr, (unsigned long long)mi.size, mi.type, mi.perm, mi.attr,
++                         mi.ipc_refcount, mi.device_refcount);
++                out(line);
++            }
++        }
++        if (mi.addr + mi.size <= addr) break;
++        addr = mi.addr + mi.size;
++    }
++    snprintf(line, sizeof line, "[quit] heap region %#llx +%#llx: %llu MiB plain heap, %d other parts\n",
++             (unsigned long long)base, (unsigned long long)size, (unsigned long long)(heapBytes >> 20), odd);
++    out(line);
++}
++
++// (each stack was mapped whole: the stack, its TLS and newlib's reent, rounded up to a page; the size is read back
++// from the mapping itself, not worked out from the Thread's fields, which leave the TLS and reent out)
++namespace {
++struct StackFailure { void* mirror; void* mem; u64 size; Result rc; };
++StackFailure g_stackFailures[16];
++int g_stackFailureCount = 0, g_stacksSkipped = 0;
++}  // namespace
++
++int core_switch::release_thread_stacks() {
++    const Handle self = threadGetCurHandle();
++    int n = 0;
++    for (int i = 0; i < g_threadCount; i++) {
++        Thread* const t = g_threads[i];
++        if (t->handle == self || !t->stack_mirror || t->stack_mirror == t->stack_mem) {
++            g_stacksSkipped++;
++            continue;
++        }
++        MemoryInfo mi{};
++        u32 pi = 0;
++        const uintptr_t mirror = reinterpret_cast<uintptr_t>(t->stack_mirror);
++        Result rc = svcQueryMemory(&mi, &pi, mirror);
++        const u64 size = R_SUCCEEDED(rc) ? mi.addr + mi.size - mirror : 0;
++        if (R_SUCCEEDED(rc)) rc = svcUnmapMemory(t->stack_mirror, t->stack_mem, size);
++        if (R_SUCCEEDED(rc)) n++;
++        else if (g_stackFailureCount < 16) g_stackFailures[g_stackFailureCount++] = {t->stack_mirror, t->stack_mem, size, rc};
++    }
++    return n;
++}
++
++void core_switch::report_stacks(void (*out)(const char*)) {
++    char line[200];
++    snprintf(line, sizeof line, "[quit] stacks: %d skipped (no mirror), %d failed to unmap\n", g_stacksSkipped,
++             g_stackFailureCount);
++    out(line);
++    for (int i = 0; i < g_stackFailureCount; i++) {
++        const StackFailure& f = g_stackFailures[i];
++        snprintf(line, sizeof line, "[quit] stack mirror %p of %p (+%#llx) not unmapped: rc 0x%X\n", f.mirror, f.mem,
++                 (unsigned long long)f.size, f.rc);
++        out(line);
++    }
++}
++
+ // ---------------------------------------------------------------- guest memory
+ // Horizon commits every mapping, so only the guest ranges the game and the runtime use are backed:
+ // heap pages are aliased into a reserved 4 GiB window (code-memory region, read/write). Everything the
+diff --git b/core_switch.h a/core_switch.h
+index ca58e3e..a36c6c0 100644
+--- b/core_switch.h
++++ a/core_switch.h
+@@ -8,8 +8,23 @@
+ namespace core_switch {
+ void init_memory();  // mem::init(): back the guest ranges in a reserved 4 GiB code-memory window
+ 
+-// (local, quit to hbmenu) the return to the homebrew loader (gfx/deko/backend.cpp quit_to_loader):
+-// release_guest_memory gives the guest window's memory back as it was, for the loader's next program
++// (local, quit to hbmenu) the way back to the homebrew loader (gfx/deko/backend.cpp quit_to_loader). In order:
++// freeze_threads pauses every libnx thread but the caller and `keep`, and keeps the thread registry's lock and
++// newlib's heap lock for good (no paused thread can hold either; the loader's next program has its own);
++// release_thread_stacks unmaps every registered thread's stack mirror (a mapped stack would leave its heap pages
++// locked for the next program), so every thread must be paused or ended by then; release_guest_memory gives
++// the guest window's memory back as it was. Nothing may log after freeze_threads (the log writer is paused).
++// Returns the number of threads paused / stacks unmapped.
++int freeze_threads(uint32_t keep);  // keep: a thread handle (libnx Handle)
++int release_thread_stacks();
+ void release_guest_memory();
++// (local, quit to hbmenu, diagnostics) after freeze_threads, without LOG: each line handed to `out`.
++// report_freeze: the threads that refused the pause (handle, result); report_heap: every part of the heap
++// region that is not plain read/write heap memory (another permission, an attribute such as uncached or
++// device-shared, or another state), which the next program would fault on
++void report_freeze(void (*out)(const char* line));
++void report_heap(void (*out)(const char* line));
++void report_memory(void (*out)(const char* line));  // every mapping outside the plain heap
++void report_stacks(void (*out)(const char* line));  // release_thread_stacks' skips and failures
+ void stop_log_writer();  // (local, quit to hbmenu) the log's writer thread ends; later lines go straight to the file
+ }  // namespace core_switch
+diff --git b/gx2_core.cpp a/gx2_core.cpp
+index 885faa0..9ca2707 100644
+--- b/gx2_core.cpp
++++ a/gx2_core.cpp
+@@ -17,6 +17,7 @@
+ #include <algorithm>
+ #include <atomic>
+ #include <chrono>
++#include <ctime>
+ #include <cstdlib>
+ #include <cstring>
+ #include <atomic>
+@@ -1534,17 +1535,81 @@ static void ready_flip_before_resume() {
+ // pause (the app in the background, a debugger) logs it too, at most 6 times.
+ // Idea from SwitchWakerHD (thanks @Pulpparty / @depende3000).
+ static std::atomic<uint64_t> g_watch_swaps{0};
++#ifdef __SWITCH__
++extern "C" void switch_crash_note(const char* text) noexcept;  // platform/core_switch.cpp
++extern "C" void switch_log_mirror(bool on) noexcept;            // platform/core_switch.cpp
++#endif
++// (local, diagnostics) the title screen's load, where the 8th launch dies: swaps 150 to 450 get a beat every 50 ms and
++// every log line mirrored to crash_notes.txt
++static constexpr uint64_t kWatchFineFrom = 150, kWatchFineTo = 450;
++// (local, quit to hbmenu, diagnostics) a line in crash_notes.txt (a closed file: it survives a crash that the session
++// log's last second does not): the render thread's step, the GPU fences, the swaps
++static void watch_note(const char* what, uint64_t swaps, double stalledS) {
++#ifdef __SWITCH__
++    const char* stage = gx2::g_render_stage.load(std::memory_order_relaxed);
++    char line[400];
++    snprintf(line, sizeof line,
++             "%8.1f s  %s: swap %llu, no frame for %.2f s; render thread %s, step \"%s\", command 0x%02X, %llu commands; "
++             "game syncs issued %llu, done %llu\n",
++             double(steady_ns()) / 1e9, what, (unsigned long long)swaps, stalledS,
++             g_progress.idle.load(std::memory_order_relaxed) ? "waiting for commands" : "executing", stage ? stage : "-",
++             unsigned(g_progress.op.load(std::memory_order_relaxed)),
++             (unsigned long long)g_progress.commands.load(std::memory_order_relaxed), (unsigned long long)g_fence_issued,
++             (unsigned long long)g_fence_done);
++    switch_crash_note(line);
++#else
++    (void)what, (void)swaps, (void)stalledS;
++#endif
++}
+ static void watchdog_thread() {
+     host::set_thread_name("watchdog");
++#ifdef __SWITCH__
++    {
++        time_t t = time(nullptr);
++        char line[96];
++        strftime(line, sizeof line, "--- launch %Y-%m-%d %H:%M:%S ---\n", localtime(&t));
++        switch_crash_note(line);
++    }
++    auto nextBeat = std::chrono::steady_clock::now() + std::chrono::seconds(1);
++    int stallNotes = 0;
++#endif
+     uint64_t lastSwaps = g_watch_swaps.load();
+     auto lastChange = std::chrono::steady_clock::now();
+     auto nextReport = lastChange + std::chrono::seconds(3);
+     int reports = 0;
+     for (;;) {
+-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+-        if (threads::quitting()) return;  // (local, quit to hbmenu) nothing left running for the loader to park
++        {
++            const uint64_t w = g_watch_swaps.load(std::memory_order_relaxed);
++            const bool fine = w >= kWatchFineFrom && w < kWatchFineTo;
++#ifdef __SWITCH__
++            switch_log_mirror(fine && !threads::quitting());
++#endif
++            std::this_thread::sleep_for(std::chrono::milliseconds(fine ? 50 : 250));
++        }
++        if (threads::quitting()) {
++#ifdef __SWITCH__
++            switch_log_mirror(false);
++#endif
++            return;  // (local, quit to hbmenu) nothing left running for the loader to park
++        }
+         const auto now = std::chrono::steady_clock::now();
+         const uint64_t swaps = g_watch_swaps.load(std::memory_order_relaxed);
++#ifdef __SWITCH__
++        {  // (local, diagnostics) crash_notes.txt: a heartbeat every second; every 250 ms of a stall over 0.5 s
++            const double stalled = std::chrono::duration<double>(now - lastChange).count();
++            if (swaps == lastSwaps && stalled >= 0.5 && stallNotes < 60) {
++                stallNotes++;
++                watch_note("STALL", swaps, stalled);
++            } else if (now >= nextBeat) {
++                // every 250 ms from swap 150 (the title screen's load, where the 8th launch dies), else every second
++                nextBeat = now + (swaps >= kWatchFineFrom && swaps < kWatchFineTo ? std::chrono::milliseconds(50)
++                                  : swaps >= kWatchFineFrom                       ? std::chrono::milliseconds(250)
++                                                                                  : std::chrono::milliseconds(1000));
++                watch_note("alive", swaps, swaps == lastSwaps ? stalled : 0.0);
++            }
++            if (swaps != lastSwaps) stallNotes = 0;
++        }
++#endif
+         if (swaps != lastSwaps) {
+             if (reports) LOG("[watchdog] frames again after %.1f s", std::chrono::duration<double>(now - lastChange).count());
+             lastSwaps = swaps;
+diff --git b/host.h a/host.h
+index b48c5eb..04d80cc 100644
+--- b/host.h
++++ a/host.h
+@@ -61,6 +61,9 @@ template<class Fn> void with_autorelease_pool(Fn&& fn) {
+  }, &call);
+ }
+ inline thread_local std::string thread_label;
++#ifdef __SWITCH__
++extern "C" void switch_name_thread(const char* name) noexcept;  // platform/core_switch.cpp
++#endif
+ // Diagnostic only, and called first thing in thread entry functions where an
+ // escaping exception would terminate the process: never throws, and the OS name
+ // is set without heap allocation (an exhausted allocator only loses the label).
+@@ -77,7 +80,7 @@ inline void set_thread_name(const char* name) noexcept {
+   text[n]=0; f(GetCurrentThread(),text);
+  }
+ #elif defined(__SWITCH__)
+- (void)name;  // (Horizon has no thread names to set)
++ switch_name_thread(name);  // (local, quit to hbmenu, diagnostics) platform/core_switch.cpp
+ #else
+  char text[16]; snprintf(text,sizeof text,"%s",name); // Linux limit: 15 bytes + NUL.
+  pthread_setname_np(pthread_self(),text);
+diff --git b/main.cpp a/main.cpp
+index 3140ddd..67f61e6 100644
+--- b/main.cpp
++++ a/main.cpp
+@@ -32,6 +32,7 @@
+ #include <thread>
+ #ifdef __SWITCH__
+ #include "platform/main_switch.h"  // (this fork)
++namespace gfxdk { void quit_test_at_boot(); }  // (local, quit to hbmenu, a test) gfx/deko/backend.cpp
+ #endif
+ #include <utility>
+ #include <vector>
+@@ -481,6 +482,9 @@ extern "C" void synthetic_game_frame(Cpu*, PpcFunc);
+ int main(int argc, char** argv) {
+ #ifdef __SWITCH__
+     main_switch::start();  // (this fork) session log, debug server, boot lines, saved settings
++    // (local, quit to hbmenu, a test) WWHD_QUIT_TEST_BOOT=early: the return to the loader right after the log
++    // and settings, before the guest memory and the renderer (gfx/deko/backend.cpp)
++    if (const char* e = getenv("WWHD_QUIT_TEST_BOOT"); e && !strcmp(e, "early")) gfxdk::quit_test_at_boot();
+ #else
+     enter_data_folder(argc, argv);  // before anything reads a relative path (the Switch's folder: main_switch)
+ #endif
+@@ -840,6 +844,12 @@ int main(int argc, char** argv) {
+ #endif
+     if (warm_shaders) shaderprebuild::bind_setup_live_caches();
+     if (!warm_shaders && !pending_shader_warm && !own_shader_caches) shaderprebuild::activate(config::game_dir, shader_renderer);
++#ifdef __SWITCH__
++    // (local, quit to hbmenu, a test) WWHD_QUIT_TEST_BOOT=mem: the return to the loader after the guest memory, the
++    // game's code and its heaps, but before the renderer (the GPU, its shader workers, audio): =early returns cleanly
++    // and =1 (after the renderer) does not, so this tells which half leaves what hbmenu trips on
++    if (const char* e = getenv("WWHD_QUIT_TEST_BOOT"); e && !strcmp(e, "mem")) gfxdk::quit_test_at_boot();
++#endif
+     render::init();
+     if (warm_shaders && render::active() != render::requested()) {
+         // the requested renderer could not start (e.g. no MoltenVK) and the game fell back:
+@@ -862,6 +872,10 @@ int main(int argc, char** argv) {
+         if (warm_shaders) return warm_result;
+         if (warm_result) fprintf(stderr, "[shaders] Preparation incomplete; continuing with exact on-demand compilation.\n");
+     }
++#ifdef __SWITCH__
++    // (local, quit to hbmenu, a test) the return to the loader before the game's threads start (gfx/deko/backend.cpp)
++    if (const char* e = getenv("WWHD_QUIT_TEST_BOOT"); e && *e == '1') gfxdk::quit_test_at_boot();
++#endif
+     static LoadedModule mod = m;
+     static uint32_t args = argv_arr;
+     std::thread([] {
+diff --git b/main_switch.cpp a/main_switch.cpp
+index 861b51d..48faf82 100644
+--- b/main_switch.cpp
++++ a/main_switch.cpp
+@@ -44,6 +44,7 @@
+ // the function (the ELF of the same build). When the handler returns, libnx raises svcBreak and
+ // Atmosphere writes its crash report as before.
+ void log_crash_write(const char* text, size_t n);  // core.cpp
++extern "C" void switch_crash_note(const char* text) noexcept;  // (local, diagnostics) core_switch.cpp: a closed file
+ extern "C" {
+ alignas(16) u8 __nx_exception_stack[0x10000];
+ u64 __nx_exception_stack_size = sizeof(__nx_exception_stack);
+@@ -129,6 +130,7 @@ static void crash_report(const char* kind, uint64_t pc, uint64_t lr, uint64_t sp
+             (unsigned long long)f.count, f.size, f.align, f.err, (void*)f.brk, (void*)fake_heap_end);
+     put("[crash] build %s %s; symbols: addr2line -f -C -e wwhd.elf <offset> with the ELF of this build\n", __DATE__, __TIME__);
+     put("[crash] toolchain: %s\n", switch_toolchain::info());
++    switch_crash_note(buf);  // (local, diagnostics) first: the session log's last second can be lost in a crash
+     log_crash_write(buf, n);
+ }
+ void __libnx_exception_handler(ThreadExceptionDump* ctx) {
+@@ -320,6 +322,15 @@ void main_switch::start() {
+     host::place_thread(0);
+     LOG("[boot] code at %p (for crash reports)", (void*)host::executable_base());
+     LOG("[boot] toolchain: %s", switch_toolchain::info());  // which ELF the crash addresses fit (switch_toolchain.h)
++    {  // (local, quit to hbmenu, diagnostics) what one launch after another leaves behind: the process's memory in use
++       // and the fs session's handle (its index climbs when handles leak). Only svcGetInfo: the title's NPDM may not
++       // allow other SVCs (an svcCreateEvent here ended the process at once)
++        u64 used = 0, total = 0;
++        svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
++        svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
++        LOG("[boot] launch resources: memory in use %llu MiB of %llu MiB; fs session handle 0x%x",
++            (unsigned long long)(used >> 20), (unsigned long long)(total >> 20), fsGetServiceSession()->session);
++    }
+     {  // (this fork) the cores the process may use: 0x7 (0-2) from the usual NPDM, 0xF when the forwarder allows core 3
+         u64 mask = 0;
+         svcGetInfo(&mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0);
+diff --git b/sm_session_switch2.c a/sm_session_switch2.c
+index 10cfe60..d4b8b60 100644
+--- b/sm_session_switch2.c
++++ a/sm_session_switch2.c
+@@ -1,6 +1,22 @@
+ #include <switch.h>
+ #include <stdio.h>
+ 
++// (local, quit to hbmenu, diagnostics) launch steps before the session log exists, written to
++// sdmc:/switch/wwhd/boot_steps.txt (replaced each launch, closed after every line so a crash keeps it): a launch that
++// dies before the log opens shows the last step it reached and how long each took
++static u64 g_bootTick0 = 0;
++static bool g_bootFileStarted = false;
++static void boot_step(const char* what, Result rc)
++{
++	const u64 ms = armTicksToNs(armGetSystemTick() - g_bootTick0) / 1000000;
++	FILE* f = fopen("sdmc:/switch/wwhd/boot_steps.txt", g_bootFileStarted ? "a" : "w");
++	g_bootFileStarted = true;
++	if (!f)
++		return;
++	fprintf(f, "%6llu ms  %s rc 0x%x\n", (unsigned long long)ms, what, rc);
++	fclose(f);
++}
++
+ extern u32 __nx_applet_type;
+ extern void __libnx_init_time(void);
+ extern void __libnx_init_cwd(void);
+@@ -8,13 +24,53 @@ extern bool __libnx_hosversion_is_set(void);
+ extern void __nx_win_init(void) __attribute__((weak));
+ extern void userAppInit(void) __attribute__((weak));
+ 
++// (local, quit to hbmenu) the loader's sm session, which libounce's smInitialize took and this replaces: libounce
++// closes the session it holds at exit (the loader's, in every other program), so smRestoreLoaderSession gives it back
++// before smExit; the session opened here is closed then too
++static Service g_loaderSm;
++static bool g_smReplaced = false;
++
++void smRestoreLoaderSession(void)
++{
++	if (!g_smReplaced)
++		return;
++	serviceClose(smGetServiceSession());
++	*smGetServiceSession() = g_loaderSm;
++	g_smReplaced = false;
++}
++
++static void replaceSmSession(void)
++{
++	if (smGetServiceOverride(smEncodeName("sm:")) == INVALID_HANDLE)
++		return;
++	g_loaderSm = *smGetServiceSession();
++
++	Handle port;
++	if (R_FAILED(svcConnectToNamedPort(&port, "sm:")))
++		return;
++
++	Service fresh;
++	serviceCreate(&fresh, port);
++	u64 pidPlaceholder = 0;
++	if (R_FAILED(serviceDispatchIn(&fresh, 0, pidPlaceholder, .in_send_pid = true)))
++	{
++		serviceClose(&fresh);
++		return;
++	}
++
++	*smGetServiceSession() = fresh;
++	g_smReplaced = true;
++}
++
+ void __appInit(void)
+ {
+ 	Result rc = smInitialize();
+ 	if (R_FAILED(rc))
+ 		diagAbortWithResult(MAKERESULT(Module_Libnx, LibnxError_InitFail_SM));
+-	// (local, quit to hbmenu) the loader's own sm session is kept, as KaiKart and Dusklight keep it: kaiHEN's loader
+-	// gives each program a session of its own on HEN's SM proxy (ounce-hbloader prepareConfig), which it may close at exit
++	// (local, quit to hbmenu, stage 1) the loader's own sm session is kept, as KaiKart and Dusklight keep it: kaiHEN's
++	// loader gives each program a session of its own on HEN's SM proxy (ounce-hbloader prepareConfig), which it may
++	// close at exit. replaceSmSession is no longer called
++	(void)replaceSmSession;
+ 
+ 	if (!__libnx_hosversion_is_set() && R_SUCCEEDED(setsysInitialize()))
+ 	{
+@@ -43,11 +99,17 @@ void __appInit(void)
+ 	rc = fsInitialize();
+ 	if (R_FAILED(rc))
+ 		diagAbortWithResult(MAKERESULT(Module_Libnx, LibnxError_InitFail_FS));
+-	fsdevMountSdmc();
++	const u64 tick0 = armGetSystemTick();
++	const Result mountRc = fsdevMountSdmc();
+ 	__libnx_init_cwd();
++	g_bootTick0 = tick0;
++	boot_step("sm, setsys, applet, hid, time, fs open; SD card mounted", mountRc);
+ 
++	boot_step("display init (vi2/gsv) starting", 0);
+ 	if (__nx_win_init)
+ 		__nx_win_init();
++	boot_step("display init done", 0);
+ 	if (userAppInit)
+ 		userAppInit();
++	boot_step("userAppInit done; main() next (the session log opens there)", 0);
+ }

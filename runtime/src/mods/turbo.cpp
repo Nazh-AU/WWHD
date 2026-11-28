@@ -62,8 +62,12 @@ int env_i(const char* n, int d) {
     const char* e = getenv(n);
     return e ? atoi(e) : d;
 }
-const int kDoorExtra = env_i("WWHD_MOD_DOOR_EXTRA", 3);    // 4 logic steps per frame
-const int kSceneExtra = env_i("WWHD_MOD_SCENE_EXTRA", 3);  // 4 transition steps per frame
+// (local) the extra steps follow the menu's speed (2x: one extra step, 4x: three); WWHD_MOD_DOOR_EXTRA and
+// WWHD_MOD_SCENE_EXTRA still override it for tests when the environment has them at startup
+const int kDoorExtraEnv = env_i("WWHD_MOD_DOOR_EXTRA", -1);
+const int kSceneExtraEnv = env_i("WWHD_MOD_SCENE_EXTRA", -1);
+int door_extra() { return kDoorExtraEnv >= 0 ? kDoorExtraEnv : int(quick_doors_speed()) - 1; }
+int scene_extra() { return kSceneExtraEnv >= 0 ? kSceneExtraEnv : int(fast_scenes_speed()) - 1; }
 // debug: WWHD_MOD_DOOR_DELETE=1 runs process deletion in the extra steps too (the behaviour before
 // the fix of issue #61, for A/B runs: it can delete a process whose packets are still listed)
 const StepParts kDoorStep = [] {
@@ -224,7 +228,8 @@ void after_execute(Cpu* c, uint32_t execute_fn) {
         uint32_t pad = ld32(kPadPtr);
         uint32_t saved[sizeof kTrigWords / sizeof *kTrigWords];
         bool cleared = false;
-        for (int i = 0; i < kDoorExtra && door; i++) {
+        const int doorExtra = door_extra();
+        for (int i = 0; i < doorExtra && door; i++) {
             if (const WeatherEffect* w = kDoorWeatherWait ? weather_teardown() : nullptr) {
                 trace("extra steps wait: %s packet tearing down (phase %u)", w->name, ld8(kEnvLight + w->phase_off));
                 break;
@@ -254,7 +259,8 @@ void after_execute(Cpu* c, uint32_t execute_fn) {
     }
     // fast scene changes: transition machinery only
     if (fast_scenes()) {
-        for (int i = 0; i < kSceneExtra && overlap_active(); i++) {
+        const int sceneExtra = scene_extra();
+        for (int i = 0; i < sceneExtra && overlap_active(); i++) {
             uint32_t ovl_req = ld32(kOverlap);
             uint32_t task = ovl_req ? ld32(ovl_req + kOvlpTask) : 0;
             if (task) call(c, f_025DF940, task);  // the overlap process: fade timers

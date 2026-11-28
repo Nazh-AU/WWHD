@@ -127,13 +127,20 @@ void writer() {
         "make_sd.py --shaders)", kPath, seen.size());
     uint64_t written = 0;
     for (;;) {
-        std::this_thread::sleep_for(std::chrono::seconds(2));
+        // every 2 s, in steps the quit can end (local, quit to hbmenu): at the quit the queue is written once more
+        // and the thread ends, so the loader has nothing of it to park
+        bool last = false;
+        for (int i = 0; i < 20 && !(last = threads::quitting()); i++)
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
         std::vector<std::vector<uint8_t>> batch;
         {
             std::lock_guard<std::mutex> lk(g_mutex);
             batch.swap(g_queue);
         }
-        if (batch.empty()) continue;
+        if (batch.empty()) {
+            if (last) return;
+            continue;
+        }
         std::vector<uint8_t> out;
         for (auto& d : batch) {
             if (!seen.insert(hash_data(d)).second) continue;
@@ -151,13 +158,15 @@ void writer() {
             memcpy(out.data() + at + 5, &size, 4);
             written++;
         }
-        if (out.empty()) continue;
-        if (FILE* f = fopen(kPath, "ab")) {
-            fwrite(out.data(), 1, out.size(), f);
-            fclose(f);
+        if (!out.empty()) {
+            if (FILE* f = fopen(kPath, "ab")) {
+                fwrite(out.data(), 1, out.size(), f);
+                fclose(f);
+            }
+            if (written / 500 != (written - batch.size()) / 500)
+                LOG("[dk] shader manifest: %llu variants recorded this session", (unsigned long long)written);
         }
-        if (written / 500 != (written - batch.size()) / 500)
-            LOG("[dk] shader manifest: %llu variants recorded this session", (unsigned long long)written);
+        if (last) return;
     }
 }
 

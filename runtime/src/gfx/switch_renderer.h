@@ -38,6 +38,12 @@ void set_fxaa_hud_marks(bool on);
 // option, off by default
 bool fsr();
 void set_fsr(bool on);
+// (local) Night mode: the present pass warms the picture and cuts blue light, at night_strength percent (10..100, in
+// steps of 10 in the menu); any thread, from the next frame. Saved (switchNightMode, switchNightStrength)
+bool night_mode();
+void set_night_mode(bool on);
+int night_strength();
+void set_night_strength(int percent);
 // (issue #145) the vertex copy thread's spin for the next job before it sleeps, in microseconds (test; not saved)
 int async_copy_spin_us();
 void set_async_copy_spin_us(int us);

@@ -522,6 +522,7 @@ PromptStyle prompt_style(const Mapping& m, PadFamily family) {
         case Mapping::Prompts::kGameCube: s.face = FaceStyle::kGameCube; break;
         case Mapping::Prompts::kKeyboard: break;
         case Mapping::Prompts::kOriginal: break;
+        case Mapping::Prompts::kDark: break;  // (local) set below, whatever the bindings
         }
     }
     if (s.face == FaceStyle::kOriginal || s.face == FaceStyle::kGameCube) s.buttons = {0, 1, 2, 3};
@@ -538,6 +539,17 @@ PromptStyle prompt_style(const Mapping& m, PadFamily family) {
     case Mapping::ShoulderNames::kNintendo: break;
     case Mapping::ShoulderNames::kNumbered: s.shoulders = ShoulderStyle::kNumbered; break;
     case Mapping::ShoulderNames::kXbox: s.shoulders = ShoulderStyle::kXbox; break;
+    }
+    // (local) Dark: the tinted (Xbox) path, every face the same dark grey; the game's A/B/X/Y in their own spots,
+    // its shoulder names and its word colours
+    if (m.prompts == Mapping::Prompts::kDark) {
+        s.face = FaceStyle::kXbox;
+        s.dark = true;
+        s.colours = true;
+        s.text_colours = false;
+        s.positions = false;
+        s.buttons = s.spots = {0, 1, 2, 3};
+        if (m.shoulder_names == Mapping::ShoulderNames::kAuto) s.shoulders = ShoulderStyle::kOriginal;
     }
     if (m.prompts == Mapping::Prompts::kKeyboard) {
         s.face = FaceStyle::kKeyboard;
@@ -556,6 +568,7 @@ const char* prompts_label(Mapping::Prompts p) {
     case Mapping::Prompts::kPlayStation: return "PlayStation";
     case Mapping::Prompts::kGameCube: return "GameCube";
     case Mapping::Prompts::kKeyboard: return "Keyboard / mouse";
+    case Mapping::Prompts::kDark: return "Dark";
     }
     return "?";
 }
@@ -1256,7 +1269,7 @@ std::string to_json(const Mapping& m) {
         o += a + 1 < kActionCount ? ",\n" : "\n";
     }
     // button prompts: written only when not the default, as face_layout
-    static const char* const kPromptIds[] = {"auto", "original", "xbox", "playstation", "gamecube", "keyboard"};
+    static const char* const kPromptIds[] = {"auto", "original", "xbox", "playstation", "gamecube", "keyboard", "dark"};
     static const char* const kShoulderIds[] = {"auto", "nintendo", "numbered", "xbox"};
     std::string prompts;
     if (m.prompts != Mapping::Prompts::kAuto)
@@ -1416,6 +1429,7 @@ bool from_json(const std::string& text, Mapping& out, std::string* error) {
             else if (p->s == "playstation") m.prompts = Mapping::Prompts::kPlayStation;
             else if (p->s == "gamecube") m.prompts = Mapping::Prompts::kGameCube;
             else if (p->s == "keyboard") m.prompts = Mapping::Prompts::kKeyboard;
+            else if (p->s == "dark") m.prompts = Mapping::Prompts::kDark;
             else if (p->s != "auto") warn += "unknown button_prompts \"" + p->s + "\"; ";
         }
         if (const Json* n = op->get("shoulder_names"); n && n->type == Json::Str) {

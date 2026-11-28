@@ -866,6 +866,8 @@ int main(int argc, char** argv) {
     static uint32_t args = argv_arr;
     std::thread([] {
         threads::run_main(mod, 1, args);
+        // (local, quit to hbmenu) ended by the quit (threads::quit_guest_threads): the quit goes on on the main thread
+        if (threads::quitting()) return;
         LOG("[boot] game main thread returned");
         std::exit(0);
     }).detach();

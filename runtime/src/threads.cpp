@@ -111,6 +111,7 @@ struct HostThread {
     std::atomic<bool> initialized{false};
     std::atomic<bool> started{false};
     std::atomic<bool> exited{false};
+    std::atomic<bool> gone{false};  // (local, quit to hbmenu) ended where it stood at the quit (quit_exit_here)
     uint32_t exit_value = 0;
     uint32_t entry = 0, argc = 0, argv = 0;
     uint32_t core = 1;  // emulated core this thread is bound to (for OSGetCoreId)
@@ -163,6 +164,24 @@ static std::mutex g_threads_mutex;
 static std::unordered_map<uint32_t, HostThread*> g_threads;  // by guest OSThread*
 static thread_local HostThread* t_self = nullptr;
 static thread_local Cpu* t_cpu = nullptr;
+
+// (local, quit to hbmenu) the return to kaiHEN's loader: it parks at most 32 threads a program leaves running and
+// ends the process past that ("There was a problem"; ounce-hbloader clean_main.cpp MaxParkedThreads), while threads
+// that ended cost it nothing. A game in progress has 25 or more guest threads, so at the quit (quit_guest_threads)
+// each guest thread ends itself where the runtime next sees it: waiting in park_wait, waiting for its core in
+// core_acquire, at the freeze gate, or in ppc_preempt while it runs. It ends with svcExitThread, holding no lock of
+// the runtime (each of those places gives up its own first), and the loader releases what is left of it
+static std::atomic<bool> g_quit_threads{false};
+static std::atomic<bool> g_quit_host{false};  // (local, quit to hbmenu) quit_host_threads: the scheduler tick ends
+static thread_local bool t_can_quit = false;  // a guest thread in thread_main (not a service thread)
+static inline bool quit_now() { return t_can_quit && g_quit_threads.load(std::memory_order_relaxed); }
+[[noreturn]] static void quit_exit_here(HostThread* t) {
+    if (t) t->gone.store(true, std::memory_order_release);
+#ifdef __SWITCH__
+    svcExitThread();
+#endif
+    for (;;) std::this_thread::sleep_for(std::chrono::hours(1));
+}
 static uint32_t g_sda_base, g_sda2_base;
 static uint16_t g_next_id = 1;
 
@@ -214,6 +233,7 @@ static void mem_watch_thread();
 
 static void core_acquire(HostThread* t) {
     if (!g_sched_on || t->holds_core) return;
+    if (quit_now() && t == t_self) quit_exit_here(t);  // (local, quit to hbmenu) holds nothing here
     mainprof::Mark main_mark(&t->cpu, "core wait");
     static std::once_flag tick;
     std::call_once(tick, [] {
@@ -232,6 +252,12 @@ static void core_acquire(HostThread* t) {
     t->ready_since = start;
     bool warned = false;
     while (k.owner || best_ready(k) != t) {
+        if (quit_now() && t == t_self) {  // (local, quit to hbmenu) out of the core's queue, then ended
+            for (auto it = k.ready.begin(); it != k.ready.end(); ++it)
+                if (*it == t) { k.ready.erase(it); if (queued) g_tick.ready_delta(-1); break; }
+            lk.unlock();
+            quit_exit_here(t);
+        }
         t->sched_cv.wait_for(lk, std::chrono::seconds(2));
         if (!warned && std::chrono::steady_clock::now() - start > std::chrono::seconds(10)) {
             warned = true;
@@ -298,6 +324,10 @@ namespace threads { static std::string thread_name(HostThread* t); }
 
 extern "C" void ppc_preempt(Cpu* c) {
     HostThread* t = (HostThread*)c->thread;
+    if (__builtin_expect(g_quit_threads.load(std::memory_order_relaxed), 0) && t && t == t_self && t_can_quit) {
+        if (t->holds_core) core_release(t);  // (local, quit to hbmenu) the core given up, then ended
+        quit_exit_here(t);
+    }
     if (__builtin_expect(g_entry_parks.load(std::memory_order_relaxed) != 0, 0) && t) try_entry_park(t, c);
     if (!t || !t->holds_core || t->irq_off) return;
     {
@@ -385,6 +415,7 @@ static void sched_tick_thread() {
         // wakes below are only flushed here
         std::this_thread::sleep_for(kSlice);
         flush_deferred_wakes();
+        if (g_quit_host.load(std::memory_order_relaxed)) return;  // (local, quit to hbmenu)
         ++tick_wakes;
         if (tick_stats && std::chrono::steady_clock::now() - tick_start >= std::chrono::seconds(5)) {
             auto now = std::chrono::steady_clock::now();
@@ -553,7 +584,11 @@ static const void* freeze_owner_tag(){return t_self?static_cast<const void*>(t_s
 
 static void park_gate(HostThread* t) {
     std::unique_lock<std::mutex> l(g_frz_m);
-    while (g_frozen && t != g_frz_owner) g_frz_cv.wait(l);
+    while (g_frozen && t != g_frz_owner && !g_quit_threads.load(std::memory_order_relaxed)) g_frz_cv.wait(l);
+    if (quit_now() && t == t_self) {  // (local, quit to hbmenu) park_wait calls this with its own lock given up
+        l.unlock();
+        quit_exit_here(t);
+    }
     t->wst.store(kRunning);
 }
 
@@ -591,8 +626,17 @@ static bool park_wait(std::unique_lock<std::mutex>& lk, std::condition_variable&
                 cv.wait_for(lk, rate > 1 ? std::min(left, std::chrono::nanoseconds(1000000)) : left, pred);
             } else if (simulation_deadline) {
                 cv.wait_until(lk, *deadline, [&] { return pred() || game_clock::shifted(); });
-            } else cv.wait_until(lk, *deadline, pred);
-        } else cv.wait(lk, pred);
+            } else {
+                // (local, quit to hbmenu) in steps of 250 ms at most, so a long wait sees the quit
+                while (!pred() && !g_quit_threads.load(std::memory_order_relaxed) &&
+                       std::chrono::steady_clock::now() < *deadline)
+                    cv.wait_until(lk, std::min(*deadline, std::chrono::steady_clock::now() + std::chrono::milliseconds(250)));
+            }
+        } else {
+            // (local, quit to hbmenu) woken every 250 ms to see the quit (nothing else changes: the predicate decides)
+            while (!pred() && !g_quit_threads.load(std::memory_order_relaxed))
+                cv.wait_for(lk, std::chrono::milliseconds(250));
+        }
         lk.unlock();
         if (t) park_gate(t);
         threads::block_end();
@@ -851,6 +895,7 @@ static bool boosted_thread(const std::string& name) {
 static void* thread_main(void* p) {
     HostThread* ht = (HostThread*)p;
     t_self = ht;
+    t_can_quit = true;  // (local, quit to hbmenu) a guest thread: it may end itself at the quit
     t_cpu = &ht->cpu;
     t_is_main_thread = ht->is_main;
     ht->cpu.main_thread = ht->is_main;
@@ -1017,6 +1062,49 @@ void init(const LoadedModule& m) {
         int s = atoi(e);
         std::thread([s] { thread_dump_loop(s); }).detach();
     }
+}
+
+// (local, quit to hbmenu) asks every guest thread to end itself (see g_quit_threads) and waits up to timeout_ms for
+// them; the number still running is returned, and each one still running is logged through `out` (name, wait)
+bool quitting() { return g_quit_threads.load(std::memory_order_relaxed); }
+void quit_host_threads() { g_quit_host.store(true); }
+void service_ended() {
+    if (t_self) t_self->gone.store(true, std::memory_order_release);
+}
+int quit_guest_threads(int timeout_ms, void (*out)(const char* line)) {
+    g_quit_threads.store(true);
+    {
+        std::lock_guard<std::mutex> l(g_frz_m);
+    }
+    g_frz_cv.notify_all();
+    auto wake_and_count = [] {
+        int n = 0;
+        std::lock_guard<std::mutex> lk(g_threads_mutex);
+        for (auto& [g, t] : g_threads) {
+            if (!t->started || t->exited.load() || t->gone.load()) continue;
+            n++;
+            t->cpu.preempt = 1;  // a running thread enters ppc_preempt soon
+            t->sched_cv.notify_all();
+        }
+        return n;
+    };
+    int left = wake_and_count();
+    for (int waited = 0; left > 0 && waited < timeout_ms; waited += 10) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        left = wake_and_count();
+    }
+    if (out) {
+        std::lock_guard<std::mutex> lk(g_threads_mutex);
+        for (auto& [g, t] : g_threads) {
+            if (!t->started || t->exited.load() || t->gone.load()) continue;
+            char line[160];
+            snprintf(line, sizeof line, "[quit] guest thread still running: \"%s\" (wait kind %d, holds core %d, irq off %d)\n",
+                     mem::read_cstr(ld32(t->guest + osthread::kName)).c_str(), int(t->wait_kind), int(t->holds_core),
+                     t->irq_off);
+            out(line);
+        }
+    }
+    return left;
 }
 
 void run_main(const LoadedModule& m, int argc, uint32_t argv) {
@@ -1726,7 +1814,9 @@ static void alarm_thread() {
     host::set_thread_name("alarm");
     std::unique_lock<std::mutex> lk(g_alarm_mutex);
     for (;;) {
-        if (g_alarm_queue.empty()) { g_alarm_cv.wait(lk); continue; }
+        // (local, quit to hbmenu) ends at the quit (quit_guest_threads), between two callbacks; it looks every 250 ms
+        if (g_quit_threads.load(std::memory_order_relaxed)) { threads::service_ended(); return; }
+        if (g_alarm_queue.empty()) { g_alarm_cv.wait_for(lk, std::chrono::milliseconds(250)); continue; }
         auto it = g_alarm_queue.begin();
         // Cancelled/replaced deadlines are not pending guest waits. Do not keep
         // the scheduler polling until a stale deadline that can never fire.

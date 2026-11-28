@@ -77,7 +77,7 @@ inline void set_thread_name(const char* name) noexcept {
   text[n]=0; f(GetCurrentThread(),text);
  }
 #elif defined(__SWITCH__)
- (void)name;
+ (void)name;  // (Horizon has no thread names to set)
 #else
  char text[16]; snprintf(text,sizeof text,"%s",name); // Linux limit: 15 bytes + NUL.
  pthread_setname_np(pthread_self(),text);

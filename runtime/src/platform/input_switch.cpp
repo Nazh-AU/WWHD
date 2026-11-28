@@ -285,6 +285,10 @@ void stop_rumble() {
 bool has_rumble() { return true; }
 
 void init() {
+    // (local) the saved controls (button style, ...), once: the Switch never read controls.json back,
+    // so every choice made in Controls was lost at the next start
+    static bool loaded = false;
+    if (!loaded) { loaded = true; input_map::load_startup(); }
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     hidInitializeTouchScreen();  // the GamePad's touch screen while its picture is shown (gfxsw::gamepad_view)
     LOG("[input] Switch controller acts as %s", g_pro.load() ? "Pro Controller" : "GamePad");

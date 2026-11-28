@@ -48,6 +48,17 @@ bool quick_doors();
 void set_quick_doors(bool on);
 bool fast_scenes();
 void set_fast_scenes(bool on);
+// (local) how fast quick doors and fast scene changes run: 2 or 4 times (default 4, the original speed)
+unsigned quick_doors_speed();
+void set_quick_doors_speed(unsigned times);
+unsigned fast_scenes_speed();
+// (local) exits to the outside fade through black instead of light grey (interp.cpp, child 13)
+bool black_fades();
+void set_black_fades(bool on);
+// (local) the frame blur (interp_fx.cpp, 02732D3C) drawn fully transparent
+bool no_frame_blur();
+void set_no_frame_blur(bool on);
+void set_fast_scenes_speed(unsigned times);
 
 // Optional enemy targeting assistance. Off preserves the game's targeting unchanged.
 bool extended_lock_on();

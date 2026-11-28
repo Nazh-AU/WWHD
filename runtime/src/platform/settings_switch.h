@@ -49,6 +49,8 @@ constexpr const char* kKeyAmbientOcclusion = "switchAmbientOcclusion";  // "1" o
 constexpr const char* kKeyAnisoLevel = "switchAnisoLevel";  // anisotropic filtering: 1 (off, the default), 2, 4, 8, 16
 constexpr const char* kKeyAniso = "switchAniso";  // the old on/off key: read only when switchAnisoLevel is absent ("1" = 16x), never written
 constexpr const char* kKeyFxaa = "switchFxaa";                   // gfxsw::fxaa (issue #21), off by default
+constexpr const char* kKeyNightMode = "switchNightMode";  // (local) Night mode on ("1") or off (gfxsw::night_mode)
+constexpr const char* kKeyNightStrength = "switchNightStrength";  // (local) its strength in percent, 10..100
 constexpr const char* kKeyFsr = "switchFsr";  // FSR 1 in the present pass (gfxsw::fsr), a developer option, off by default
 constexpr const char* kKeyBloom = "switchBloom";                 // gfxsw::bloom
 constexpr const char* kKeyDistanceBlur = "switchDistanceBlur";  // gfxsw::distance_blur
@@ -60,10 +62,14 @@ constexpr const char* kKeyGamepadPip = "switchGamepadPip";  // the GamePad pictu
 // Debug: the network debug server (debug_switch.h) and the main thread's runtime-call sampler (threads.cpp),
 // both off by default and read at the next start, before anything else (main.cpp)
 constexpr const char* kKeyDebugServer = "switchDebugServer";
+constexpr const char* kKeyDevSaves = "switchDevSaves";  // (local) the Dev tab's "Dev saves" list shown ("1") or folded ("0")
 constexpr const char* kKeyDevOptions = "switchDevOptions";  // "Show developer options" (Dev tab): the Dev tab; off by default
 constexpr const char* kKeyMainSampler = "switchMainSampler";
 // Debug: draws wait for their shaders (shader_wait_switch.h, #49): 0 off (the default) .. 3 always
 constexpr const char* kKeyShaderWait = "switchShaderWait";
+// (local) the Switch tab's frame rate: "30", "40", "60", "120", "240" (frame interpolation at that rate; 30 off) or
+// "true60"; applied at start unless WWHD_INTERP, WWHD_INTERP_FPS or WWHD_TRUE60 is set
+constexpr const char* kKeyFrameRate = "switchFrameRate";
 // per mode: <key>.handheld / <key>.docked
 constexpr const char* kKeyResScale = "switchResScale";
 constexpr const char* kKeyDynamicRes = "switchDynamicRes";

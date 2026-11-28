@@ -1609,6 +1609,18 @@ std::vector<Timed> parse_timed(const char* var) {
 
 }  // namespace
 
+// (local fix) the host loop's exit (gfx/deko/backend.cpp): an auto save's file is written on its own thread
+// (g_auto_writing); the process must not end halfway through it. The file goes to a .tmp and is renamed
+// over the save, so the old save survives an interrupted write either way; this keeps the new one too.
+void finish_auto_save() {
+    for (int i = 0; i < 300 && g_auto_writing.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if (g_auto_writing.load()) {
+        LOG("[savestate] exit: an auto save was still being written after 3 s; not waited for");
+        return;
+    }
+    if (g_auto_writer.thread.joinable()) g_auto_writer.thread.join();
+}
+
 uint32_t snap_ld32(uint32_t ea) {
     if (!g_check) return ld32(ea);
     uint32_t base = ea & ~(kChunk - 1);
@@ -1652,10 +1664,11 @@ SlotInfo full_slot_info(int slot) {
     return info;
 }
 
-SlotInfo portable_slot_info(int slot) {
+// (local) any portable state file: the slots' and the Dev tab's dev saves (file_info)
+SlotInfo portable_file_info(const std::string& path) {
     SlotInfo info;
     info.portable = true;
-    info.path = slot_path(slot, pstate::kExtension);
+    info.path = path;
     std::string text, why;
     if (!read_text(info.path, text, why)) {
         info.used = why != "empty";
@@ -1680,8 +1693,11 @@ SlotInfo portable_slot_info(int slot) {
     }
     return info;
 }
+SlotInfo portable_slot_info(int slot) { return portable_file_info(slot_path(slot, pstate::kExtension)); }
 
 }  // namespace
+
+SlotInfo file_info(const std::string& path) { return portable_file_info(path); }
 
 SlotInfo slot_info(int slot) {
     if (is_auto(slot)) return full_slot_info(slot);
@@ -1694,6 +1710,17 @@ SlotInfo slot_info(int slot) {
         info.older_bytes = (uint64_t)st.st_size;
     }
     return info;
+}
+
+// (local) the Saves tab's Delete: both files of a manual slot (1..5), the full state and the portable one. A state
+// saved with other dev settings can fail to load; this clears it from the menu.
+bool delete_slot(int slot) {
+    if (slot < 1 || slot > kSlots) return false;
+    bool any = false;
+    for (const char* ext : {"bin", pstate::kExtension})
+        if (remove(slot_path(slot, ext).c_str()) == 0) any = true;
+    if (any) message("Slot %d deleted", slot);
+    return any;
 }
 
 void request_save_full(int slot) {

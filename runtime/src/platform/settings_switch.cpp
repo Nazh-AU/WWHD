@@ -34,6 +34,7 @@
 #include <string>
 
 #include "gfx/switch_renderer.h"
+#include "interp.h"
 #include "input.h"
 #include "overlay/hostui.h"
 #include "screen_mode.h"
@@ -311,9 +312,26 @@ void apply_at_start() {
         if (hostui::get(kKeyAmbientOcclusion, v) && !v.empty()) gfxsw::set_skip_ao(v == "0");
         if (hostui::get(kKeyFxaa, v) && !v.empty()) gfxsw::set_fxaa(v == "1");
         if (hostui::get(kKeyFsr, v) && !v.empty()) gfxsw::set_fsr(v == "1");
+        if (hostui::get(kKeyNightStrength, v) && !v.empty()) gfxsw::set_night_strength(atoi(v.c_str()));  // (local)
+        if (hostui::get(kKeyNightMode, v) && !v.empty()) gfxsw::set_night_mode(v == "1");
         if (hostui::get(kKeyBloom, v) && !v.empty()) gfxsw::set_bloom(v == "1");
         if (hostui::get(kKeyDistanceBlur, v) && !v.empty()) gfxsw::set_distance_blur(v == "1");
         if (hostui::get(kKeyShaderWait, v) && !v.empty()) shader_wait::set_mode(atoi(v.c_str()));
+    }
+    // (local) the Switch tab's saved frame rate; an environment setting ([dev]) wins
+    {
+        std::string v;
+        if (getenv("WWHD_INTERP") || getenv("WWHD_INTERP_FPS") || getenv("WWHD_TRUE60")) {
+            if (hostui::get(kKeyFrameRate, v) && !v.empty())
+                LOG("[interp] saved frame rate %s not applied: set in [dev] (WWHD_INTERP / WWHD_INTERP_FPS / WWHD_TRUE60)", v.c_str());
+        } else if (hostui::get(kKeyFrameRate, v) && !v.empty()) {
+            if (v == "true60") interp::set_mode(2);
+            else if (const int f = atoi(v.c_str()); f > 30) {
+                interp::set_fps(f);
+                interp::set_mode(1);
+            } else interp::set_mode(0);
+            LOG("[interp] frame rate from settings.ini: %s", interp::mode_name());
+        }
     }
 }
 

@@ -27,7 +27,7 @@ const Texts kEnglish = {
     "are not touched.",
     "Play now",
     "The console prepares the most common graphics first behind a loading screen (about 20 minutes; B there to play "
-    "at once). Prepare graphics stays in the settings menu: hold Minus (-) in the game, Picture tab.",
+    "at once). Prepare graphics stays in the settings menu: hold Minus (-) in the game, Video tab.",
 
     "SwitchWakerHD: new in this version",
     "Prepare graphics: the console can now prepare the graphics of the whole game at once, so that places you have "
@@ -37,7 +37,7 @@ const Texts kEnglish = {
     "faster.",
     "Later",
     "This message does not show again. Prepare graphics stays in the settings menu: hold Minus (-) in the game, "
-    "Picture tab.",
+    "Video tab.",
 
     "SwitchWakerHD: the game's files were not found",
     "SwitchWakerHD needs your own copy of the game in %s/ (the folders code/, content/ and meta/), as "
@@ -626,7 +626,7 @@ const MenuTexts kMenuEnglish = {
     .gyroStick = " The right stick is pushed: the game ignores the gyro until it is released.",
     .menuHeading = "Menu",
     .menuNote = "Minus held half a second opens this menu (a short Minus goes to the game); B or Minus closes it.\n"
-        "L / R change tabs.",
+        "L / R change tabs; Plus goes to Quit Game.",
     // Dev tab: what a player sees before ticking the box
     .devWarn = "Tests and diagnostics for developers. Nothing here is needed to play.",
     .devShow = "Show developer options",
@@ -796,7 +796,7 @@ const MenuTexts kMenuSpanish = {
     .menuHeading = "Menú",
     .menuNote = "Mantener Menos medio segundo abre este menú (una pulsación corta de Menos va al juego); B o Menos lo "
         "cierran.\n"
-        "L / R cambian de pestaña.",
+        "L / R cambian de pestaña; Más va a Salir del juego.",
     // Dev tab: what a player sees before ticking the box
     .devWarn = "Pruebas y diagnósticos para desarrolladores. Nada de aquí hace falta para jugar.",
     .devShow = "Mostrar opciones de desarrollador",
@@ -967,7 +967,7 @@ const MenuTexts kMenuFrench = {
     .menuHeading = "Menu",
     .menuNote = "Maintenir Moins une demi-seconde ouvre ce menu (un appui court sur Moins va au jeu) ; B ou Moins le "
         "ferme.\n"
-        "L / R changent d'onglet.",
+        "L / R changent d'onglet ; Plus va à Quitter le jeu.",
     // Dev tab: what a player sees before ticking the box
     .devWarn = "Tests et diagnostics pour les développeurs. Rien ici n'est nécessaire pour jouer.",
     .devShow = "Afficher les options développeur",
@@ -1139,7 +1139,7 @@ const MenuTexts kMenuGerman = {
     .menuHeading = "Menü",
     .menuNote = "Minus eine halbe Sekunde halten öffnet dieses Menü (kurz Minus geht ans Spiel); B oder Minus "
         "schließt es.\n"
-        "L / R wechseln den Reiter.",
+        "L / R wechseln den Reiter; Plus führt zu Spiel beenden.",
     // Dev tab: what a player sees before ticking the box
     .devWarn = "Tests und Diagnosen für Entwickler. Nichts hier wird zum Spielen gebraucht.",
     .devShow = "Entwickleroptionen anzeigen",
@@ -1310,7 +1310,7 @@ const MenuTexts kMenuItalian = {
     .menuHeading = "Menu",
     .menuNote = "Tenere premuto Meno per mezzo secondo apre questo menu (una pressione breve di Meno va al gioco); B "
         "o Meno lo chiude.\n"
-        "L / R cambiano scheda.",
+        "L / R cambiano scheda; Più porta a Esci dal gioco.",
     // Dev tab: what a player sees before ticking the box
     .devWarn = "Test e diagnostica per sviluppatori. Niente qui serve per giocare.",
     .devShow = "Mostra le opzioni sviluppatore",
@@ -1477,7 +1477,7 @@ const MenuTexts kMenuPortuguese = {
     .menuHeading = "Menu",
     .menuNote = "Segurar Menos por meio segundo abre este menu (um toque curto em Menos vai para o jogo); B ou Menos o "
         "fecham.\n"
-        "L / R trocam de aba.",
+        "L / R trocam de aba; Mais vai para Sair do jogo.",
     // Dev tab: what a player sees before ticking the box
     .devWarn = "Testes e diagnósticos para desenvolvedores. Nada aqui é necessário para jogar.",
     .devShow = "Mostrar opções de desenvolvedor",

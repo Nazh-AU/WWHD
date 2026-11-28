@@ -33,6 +33,7 @@
 #include "../runtime.h"
 #include "host.h"
 #include "switch_toolchain.h"
+#include "thread_heap_switch.h"
 
 // CPU exceptions (a bad memory access, a jump to a bad address, abort's trap): the kernel sends them
 // to the process's entry point, which is hbloader's; hbloader passes them to the NRO's entry point
@@ -122,6 +123,10 @@ static void crash_report(const char* kind, uint64_t pc, uint64_t lr, uint64_t sp
     char* top = static_cast<char*>(sbrk(0));
     if (fake_heap_end && top && top != reinterpret_cast<char*>(-1))
         put("[crash] heap never used: %llu MiB\n", (unsigned long long)((fake_heap_end - top) >> 20));
+    // (local) failed allocations (thread_heap_switch.h): whether the heap ran out or one request was absurd
+    if (const thread_heap::Failure f = thread_heap::last_failure(); f.count)
+        put("[crash] failed allocations: %llu; the last %zu bytes (alignment %zu), errno %d, break %p, heap end %p\n",
+            (unsigned long long)f.count, f.size, f.align, f.err, (void*)f.brk, (void*)fake_heap_end);
     put("[crash] build %s %s; symbols: addr2line -f -C -e wwhd.elf <offset> with the ELF of this build\n", __DATE__, __TIME__);
     put("[crash] toolchain: %s\n", switch_toolchain::info());
     log_crash_write(buf, n);

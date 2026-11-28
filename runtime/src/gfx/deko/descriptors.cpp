@@ -52,7 +52,7 @@ std::vector<SamplerSlot> g_samplerSlots(kSamplerDescriptors);
 uint32_t g_nextSampler = kReservedSamplerIds;
 
 // anisotropic filtering level (1 off, 2, 4, 8, 16; WWHD_ANISO=1 means 16, =2/4/8/16 that level, or the settings
-// overlay's Picture tab; off by default as in gfx/vulkan; gfx/gl has none): set from the overlay's thread, taken by
+// overlay's Video tab; off by default as in gfx/vulkan; gfx/gl has none): set from the overlay's thread, taken by
 // the render thread at a frame's start
 int aniso_clamp(int n) { return n >= 16 ? 16 : n >= 8 ? 8 : n >= 4 ? 4 : n >= 2 ? 2 : 1; }
 std::atomic<int> g_anisoWanted{[] {
@@ -224,7 +224,7 @@ void descriptors_frame_start() {
     // the anisotropy option: samplers are looked up again under the new setting (their cache keys include it)
     const int aniso = g_anisoWanted.load(std::memory_order_relaxed);
     if (!g_anisoLogged || aniso != g_anisoFrame) {
-        LOG("[dk] anisotropic filtering: %dx on mipmapped linear samplers (WWHD_ANISO or the overlay's Picture tab; 1 = off, as gfx/gl); sampler LOD as gfx/gl",
+        LOG("[dk] anisotropic filtering: %dx on mipmapped linear samplers (WWHD_ANISO or the overlay's Video tab; 1 = off, as gfx/gl); sampler LOD as gfx/gl",
             aniso);
         g_anisoLogged = true;
         g_anisoFrame = aniso;

@@ -30,4 +30,9 @@ bool read_glyph(uint32_t record, Glyph& out);
 // decoder knows (RGBA8, R8, R8G8, RGBA4, BC1-BC5) or its addresses don't look right.
 bool read_texture(uint32_t texture, Bitmap& out);
 
+// (local) One page of a font sheet (the 16-byte sheet header, its GX2Texture at +0x10), as stored: texel
+// (x, y) of the page at rgba[(y * width + x) * 4], so a copy keeps the glyphs' texture coordinates.
+// For an RGBA picture sheet (sheet byte +0x0E = 0) only; false for a coverage sheet or an unknown format.
+bool read_sheet_page(uint32_t sheet, uint32_t page, Bitmap& out);
+
 }  // namespace game_glyph

@@ -43,8 +43,8 @@ struct Letter {
     int width = 0, height = 0, left = 0, advance = 0;
 };
 struct Font {
-    static constexpr int cell = 128, width = 2048, height = 896;
-    std::array<Letter, 112> letters{};
+    static constexpr int cell = 128, width = 2048, height = 1024;  // (local) 1024: a row for Dark's X icons
+    std::array<Letter, 128> letters{};
     std::vector<uint8_t> pixels;
     int cell_height = 1, nominal_width = 1, nominal_height = 1;
     bool icons = false;
@@ -251,6 +251,15 @@ void load_font(Cpu *cpu) {
                 for (int x = 0; x < glyph.bitmap.width; ++x)
                     std::memcpy(next->pixels.data() + ((y0 + y) * Font::width + x0 + x) * 4,
                                 glyph.bitmap.rgba.data() + (y * glyph.bitmap.width + x) * 4, 4);
+            // (local) Dark: the same icon as the HUD's dark buttons look on screen (cells 112-115): grey plate,
+            // darker letter, nothing white. The overlay shows its pixels as they are
+            auto dark = glyph.bitmap.rgba;
+            button_glyphs::dark_recolour(dark.data(), dark.size(), true);
+            const unsigned d = 112 + face, dx0 = (d % 16) * Font::cell, dy0 = (d / 16) * Font::cell;
+            next->letters[d] = next->letters[i];
+            for (int y = 0; y < glyph.bitmap.height; ++y)
+                std::memcpy(next->pixels.data() + ((dy0 + y) * Font::width + dx0) * 4,
+                            dark.data() + size_t(y) * glyph.bitmap.width * 4, size_t(glyph.bitmap.width) * 4);
         }
         next->icons = complete;
     }
@@ -369,6 +378,16 @@ bool button(ImDrawList *d, Box b, const char *name, bool selected, float scale, 
 void prompt(ImDrawList *d, ImVec2 center, float radius) {
     const auto look = input_map::active_prompt_style();
     const int face = look.buttons[2];
+    if (look.dark && rendered_font->icons) {  // (local) Dark: the game's own X icon, recoloured (cells 112-115)
+        const unsigned i = 112 + face;
+        const auto &g = rendered_font->letters[i];
+        const float w = radius * 2 * g.width / g.height;
+        ImVec2 uv((i % 16) * float(Font::cell) / Font::width, (i / 16) * float(Font::cell) / Font::height);
+        d->AddImage(texture->GetTexRef(), ImVec2(center.x - w * .5f, center.y - radius),
+                    ImVec2(center.x + w * .5f, center.y + radius), uv,
+                    ImVec2(uv.x + g.width / float(Font::width), uv.y + g.height / float(Font::height)), IM_COL32_WHITE);
+        return;
+    }
     if (rendered_font->icons || look.face == input_map::FaceStyle::kPlayStation || look.face == input_map::FaceStyle::kGameCube) {
         const bool shapes = look.face == input_map::FaceStyle::kPlayStation;
         const bool gamecube = look.face == input_map::FaceStyle::kGameCube;

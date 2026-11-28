@@ -92,6 +92,8 @@ std::atomic<float> g_move_hud_alpha{0.f};  // the bar's fade (climb.cpp's patter
 float g_move_hud_hold = 0.f;               // seconds the full bar stays visible
 constexpr float kRampTau = 0.15f;  // seconds; the ramp's time constant
 std::atomic<bool> g_scenes{env_on("WWHD_MOD_FAST_SCENES")};
+std::atomic<bool> g_black_fades{env_on("WWHD_MOD_BLACK_FADES")};  // (local)
+std::atomic<bool> g_no_frame_blur{env_on("WWHD_MOD_NO_FRAME_BLUR")};  // (local)
 
 // ---- the animation cadence follows the boost (daPy_lk_c::setFrameCtrl 023DE788) ----
 // The rate the game stores is the authored one: true60 only scales the advance inside
@@ -152,6 +154,16 @@ bool quick_doors() { return g_doors.load(std::memory_order_relaxed); }
 void set_quick_doors(bool on) { g_doors = on; note("quick doors", on); }
 bool fast_scenes() { return g_scenes.load(std::memory_order_relaxed); }
 void set_fast_scenes(bool on) { g_scenes = on; note("fast scene changes", on); }
+// (local) 2x or 4x: the logic steps per frame while a door event or a scene change runs (turbo.cpp)
+static std::atomic<unsigned> g_doors_speed{4}, g_scenes_speed{4};
+unsigned quick_doors_speed() { return g_doors_speed.load(std::memory_order_relaxed); }
+void set_quick_doors_speed(unsigned x) { if (x == 2 || x == 4) g_doors_speed = x; }
+unsigned fast_scenes_speed() { return g_scenes_speed.load(std::memory_order_relaxed); }
+void set_fast_scenes_speed(unsigned x) { if (x == 2 || x == 4) g_scenes_speed = x; }
+bool black_fades() { return g_black_fades.load(std::memory_order_relaxed); }
+void set_black_fades(bool on) { g_black_fades = on; note("black fades", on); }
+bool no_frame_blur() { return g_no_frame_blur.load(std::memory_order_relaxed); }
+void set_no_frame_blur(bool on) { g_no_frame_blur = on; note("no screen blur", on); }
 
 bool move_speed() { return g_move.load(std::memory_order_relaxed); }
 void set_move_speed(bool on) { g_move = on; note("run/swim speed", on); }

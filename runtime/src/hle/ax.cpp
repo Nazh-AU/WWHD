@@ -622,7 +622,9 @@ void frame_thread() {
     host::set_thread_name("AX frame");
     threads::set_service_core(0);  // the game's audio threads live on core 0
     auto next = std::chrono::steady_clock::now();
-    while (g_running) {
+    // (local, quit to hbmenu) ends at the quit (threads::quit_guest_threads), between two frames: the game's audio
+    // threads it sends messages to have ended by then
+    while (g_running && !threads::quitting()) {
         // pace frames by the device: run slightly faster/slower to keep the target queued (up to 15%
         // faster while refilling after a stall, at most 5% slower)
         double level = (double)(audio::buffered_frames() - audio::target_frames()) / audio::target_frames();
@@ -653,6 +655,7 @@ void frame_thread() {
         auto now = std::chrono::steady_clock::now();
         if (now - next > std::chrono::milliseconds(30)) next = now;  // don't try to catch up after a stall
     }
+    if (threads::quitting()) threads::service_ended();  // (local, quit to hbmenu)
 }
 
 Voice* voice(uint32_t vpb) {

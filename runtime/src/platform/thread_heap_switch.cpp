@@ -8,6 +8,7 @@
 namespace thread_heap {
 bool attach(size_t) { return false; }
 Stats stats() { return {}; }
+Failure last_failure() { return {}; }
 }  // namespace thread_heap
 #else
 
@@ -16,6 +17,7 @@ Stats stats() { return {}; }
 #include <cstdlib>
 #include <cstring>
 #include <reent.h>
+#include <unistd.h>
 
 extern "C" {
 void* __real_malloc(size_t n);
@@ -53,6 +55,21 @@ Region g_regions[kMaxRegions];
 std::atomic<int> g_count{0};
 thread_local Region* t_region = nullptr;
 std::atomic<uint64_t> g_allocs{0}, g_frees{0}, g_remote{0}, g_fallbacks{0};
+// (local) failed newlib allocations (last_failure)
+std::atomic<uint64_t> g_fail_count{0};
+std::atomic<size_t> g_fail_size{0}, g_fail_align{0};
+std::atomic<int> g_fail_err{0};
+std::atomic<uintptr_t> g_fail_brk{0};
+inline void* noted(void* p, size_t n, size_t align) {
+    if (!p && n) {
+        g_fail_err = errno;
+        g_fail_size = n;
+        g_fail_align = align;
+        g_fail_brk = reinterpret_cast<uintptr_t>(sbrk(0));
+        g_fail_count.fetch_add(1, std::memory_order_relaxed);
+    }
+    return p;
+}
 
 inline Region* region_of(const void* p) {
     const uintptr_t a = reinterpret_cast<uintptr_t>(p);
@@ -170,6 +187,16 @@ bool attach(size_t bytes) {
     return true;
 }
 
+Failure last_failure() {
+    Failure f;
+    f.count = g_fail_count.load();
+    f.size = g_fail_size.load();
+    f.align = g_fail_align.load();
+    f.err = g_fail_err.load();
+    f.brk = g_fail_brk.load();
+    return f;
+}
+
 Stats stats() {
     Stats s;
     s.allocs = g_allocs.load();
@@ -190,7 +217,7 @@ using namespace thread_heap;
 extern "C" {
 void* __wrap_malloc(size_t n) {
     if (void* p = try_alloc(n, 0)) return p;
-    return __real_malloc(n);
+    return noted(__real_malloc(n), n, 0);
 }
 void __wrap_free(void* p) {
     if (!p) return;
@@ -203,23 +230,25 @@ void* __wrap_calloc(size_t n, size_t s) {
         return nullptr;
     }
     if (void* p = try_alloc(n * s, 0)) return memset(p, 0, n * s);
-    return __real_calloc(n, s);
+    return noted(__real_calloc(n, s), n * s, 0);
 }
-void* __wrap_realloc(void* p, size_t n) { return resize(p, n, false, nullptr); }
+void* __wrap_realloc(void* p, size_t n) { return noted(resize(p, n, false, nullptr), n, 0); }
 void* __wrap_memalign(size_t a, size_t n) {
     if (void* p = try_alloc(n, a)) return p;
-    return __real_memalign(a, n);
+    return noted(__real_memalign(a, n), n, a);
 }
 void* __wrap_aligned_alloc(size_t a, size_t n) {
     if (void* p = try_alloc(n, a)) return p;
-    return __real_aligned_alloc(a, n);
+    return noted(__real_aligned_alloc(a, n), n, a);
 }
 int __wrap_posix_memalign(void** out, size_t a, size_t n) {
     if (void* p = try_alloc(n, a)) {
         *out = p;
         return 0;
     }
-    return __real_posix_memalign(out, a, n);
+    const int r = __real_posix_memalign(out, a, n);
+    if (r) noted(nullptr, n, a);
+    return r;
 }
 // newlib's own calls (stdio, strdup's frees ...) of a block from a region
 void __wrap__free_r(struct _reent* re, void* p) {

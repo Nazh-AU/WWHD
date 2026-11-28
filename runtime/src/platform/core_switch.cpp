@@ -1,6 +1,8 @@
+#include <atomic>
 // SwitchWakerHD (this fork): the Switch parts of core.cpp, behind its marked hooks (core_switch.h): the
 // buffered SD-card log and its writer thread, heap statistics, libnx thread fixes and the guest memory window.
 #include "core_switch.h"
+#include "thread_heap_switch.h"
 
 #include <switch.h>
 #include <unistd.h>
@@ -10,7 +12,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <new>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../runtime.h"
@@ -23,6 +27,7 @@
 // below (under its log lock), which keeps it in a buffer that a writer thread writes out four times a
 // second. fatal() and log_flush() write it at once.
 static std::mutex g_pending_mutex;
+static std::atomic<bool> g_logWriterStop{false};  // (local, quit to hbmenu) core_switch::stop_log_writer
 static std::string g_log_pending;
 static constexpr size_t kLogPendingMax = 4 << 20;  // dropped beyond this (a flood must not eat memory; a capture
                                                    // frame's per-draw trace is ~1.5 MB)
@@ -54,6 +59,7 @@ static void log_writer_start() {
                 for (;;) {
                     svcSleepThread(250'000'000ll);
                     log_flush();
+                    if (g_logWriterStop.load(std::memory_order_acquire)) return nullptr;  // (local, quit to hbmenu)
                 }
                 return nullptr;
             }, nullptr) == 0)
@@ -75,6 +81,10 @@ static void log_sink(const char* line, size_t n) {
 // before the static initialisers that log (101 = the first priority for programs, like settings.ini's
 // reader in main_switch.cpp, which logs nothing itself); without the sink a line would reach no file
 __attribute__((constructor(101))) static void log_sink_install() { log_set_sink(log_sink); }
+
+// (local, quit to hbmenu) the log's writer thread ends (the return to the homebrew loader leaves no thread running);
+// later lines go straight to the file (log_crash_write)
+void core_switch::stop_log_writer() { g_logWriterStop.store(true, std::memory_order_release); }
 
 // From the CPU exception handler (main_switch.cpp): the pending lines and then text, written straight to the
 // files' descriptors. Nothing waits for a lock: the thread that crashed may hold the log's or stdio's.
@@ -121,7 +131,12 @@ extern "C" int __wrap_pthread_create(pthread_t* thread, const pthread_attr_t* at
     pthread_attr_setstacksize(&big, 4 << 20);
     int r = __real_pthread_create(thread, &big, fn, arg);
     if (!attr) pthread_attr_destroy(&big);
-    if (r) LOG("[boot] pthread_create with a 4 MiB stack failed (%d)", r);
+    if (r) {
+        // (local) whether newlib's heap refused the stack (thread_heap_switch.h counts failed allocations)
+        const thread_heap::Failure f = thread_heap::last_failure();
+        LOG("[boot] pthread_create with a 4 MiB stack failed (%d); failed allocations so far %llu, the last %zu bytes "
+            "(alignment %zu, errno %d)", r, (unsigned long long)f.count, f.size, f.align, f.err);
+    }
     return r;
 }
 // newlib's C11 threads define thrd_success as 4; Mesa (switch-mesa, built against newlib's <threads.h>
@@ -168,10 +183,27 @@ static u64 find_unmapped(u64 lo, u64 span, u64 size, u64 align) {
     return 0;
 }
 
+// (local, quit to hbmenu) what release_guest_memory gives back: the physical mappings (and the heap's size), or
+// the heap window's guest page 0 (locked by init_memory_heap)
+static void (*g_releasePhysical)() = nullptr;
+static void* g_heapWindowPage0 = nullptr;
+
 static bool init_memory_physical(const GuestRange* ranges, size_t n) {
     if (!envIsSyscallHinted(0x2C)) {
         LOG("[mem] no svcMapPhysicalMemory");
         return false;
+    }
+    // (local fix) the kernel maps physical memory only for a process with a system resource (the title's
+    // NPDM; 0xFA01 otherwise), which some titles have (Ocarina of Time) and others not (Hyrule Warriors).
+    // Asked first, so that the heap is not shrunk for nothing (init_memory_heap needs it whole).
+    {
+        u64 sysres = 0;
+        const Result rc = svcGetInfo(&sysres, InfoType_SystemResourceSizeTotal, CUR_PROCESS_HANDLE, 0);
+        LOG("[mem] this title's system resource: %llu KiB (rc 0x%X)", (unsigned long long)(sysres >> 10), rc);
+        if (R_SUCCEEDED(rc) && sysres == 0) {
+            LOG("[mem] no system resource: svcMapPhysicalMemory would fail (0xFA01); not tried");
+            return false;
+        }
     }
     u64 aliasAddr = 0, aliasSize = 0;
     svcGetInfo(&aliasAddr, InfoType_AliasRegionAddress, CUR_PROCESS_HANDLE, 0);
@@ -213,10 +245,14 @@ static bool init_memory_physical(const GuestRange* ranges, size_t n) {
     s_heapSize = procHeap;
     s_window = uintptr_t(window);
     static uint64_t s_heapBase = heapBase;
-    atexit([] {
+    // (local, quit to hbmenu) also run by release_guest_memory, which returns to the loader without atexit
+    g_releasePhysical = [] {
         for (const GuestRange& r : s_mapped) svcUnmapPhysicalMemory((void*)(s_window + r.start), r.size);
         void* a = nullptr;
         if (R_SUCCEEDED(svcSetHeapSize(&a, s_heapSize))) fake_heap_end = (char*)(s_heapBase + s_heapSize);
+    };
+    atexit([] {
+        if (void (*f)() = std::exchange(g_releasePhysical, nullptr)) f();
     });
     uint64_t total = 0;
     for (size_t i = 0; i < n; i++) {
@@ -225,6 +261,12 @@ static bool init_memory_physical(const GuestRange* ranges, size_t n) {
         if (R_SUCCEEDED(rc)) s_mapped.push_back(r);
         if (R_FAILED(rc)) {
             LOG("[mem] svcMapPhysicalMemory %08X (+%X) failed (0x%X)", r.start, r.size, rc);
+            // (local fix) undo: what was mapped, and the heap back to its size, for init_memory_heap
+            for (const GuestRange& m : s_mapped) svcUnmapPhysicalMemory((void*)(window + m.start), m.size);
+            s_mapped.clear();
+            g_releasePhysical = nullptr;
+            void* a = nullptr;
+            if (R_SUCCEEDED(svcSetHeapSize(&a, s_heapSize))) fake_heap_end = (char*)(heapBase + s_heapSize);
             return false;
         }
         total += r.size;
@@ -236,6 +278,56 @@ static bool init_memory_physical(const GuestRange* ranges, size_t n) {
     return true;
 }
 
+// (local fix) the last way, for a title without a system resource (Hyrule Warriors) under a loader without the
+// code-memory syscalls (kaiHEN): the guest window is the top of the heap itself. The heap is one committed,
+// read/write range, so the window costs its whole span (~3.85 GiB with the gaps between the guest ranges)
+// instead of the 1.4 GiB the ranges back; a Switch 2 title's heap (~7.3 GiB) leaves enough for the rest
+// (~1.1 GiB in a long session). malloc's break never reaches it: fake_heap_end ends below the window.
+// Addresses past the last range are past the heap's end, unmapped, and fault as with the other ways.
+static bool init_memory_heap(const GuestRange* ranges, size_t n) {
+    uint64_t span = 0, backed = 0;
+    for (size_t i = 0; i < n; i++) {
+        span = std::max<uint64_t>(span, uint64_t(ranges[i].start) + ranges[i].size);
+        backed += ranges[i].size;
+    }
+    span = (span + 0x1FFFFF) & ~0x1FFFFFull;
+    char* const top = static_cast<char*>(sbrk(0));
+    if (!fake_heap_end || !top || top == reinterpret_cast<char*>(-1)) {
+        LOG("[mem] heap window: the heap's break is unknown");
+        return false;
+    }
+    constexpr uint64_t kKeep = 1536ull << 20;  // left for the renderer, the shader caches and the game's host side
+    const uint64_t avail = uint64_t(fake_heap_end - top);
+    if (avail < span + kKeep + 0x200000) {
+        LOG("[mem] heap window: %llu MiB of heap left, %llu MiB needed (window %llu + %llu kept)",
+            (unsigned long long)(avail >> 20), (unsigned long long)((span + kKeep) >> 20),
+            (unsigned long long)(span >> 20), (unsigned long long)(kKeep >> 20));
+        return false;
+    }
+    const uintptr_t window = (uintptr_t(fake_heap_end) - span) & ~uintptr_t(0x1FFFFF);
+    fake_heap_end = reinterpret_cast<char*>(window);
+    // the heap may hold what the program before this one (hbmenu) left there: the guest ranges start zeroed,
+    // as mapped memory does
+    for (size_t i = 0; i < n; i++) memset(reinterpret_cast<void*>(window + ranges[i].start), 0, ranges[i].size);
+    // a guest null pointer faults as with the other ways (there the first 64 KiB are not mapped)
+    if (const Result rc = svcSetMemoryPermission(reinterpret_cast<void*>(window), 0x10000, Perm_None); R_FAILED(rc))
+        LOG("[mem] heap window: guest page 0 left writable (svcSetMemoryPermission 0x%X)", rc);
+    else
+        g_heapWindowPage0 = reinterpret_cast<void*>(window);
+    ppc_mem_base_var = reinterpret_cast<uint8_t*>(window);
+    LOG("[mem] guest window at %p (top of the heap: no code-memory syscalls, no system resource), %llu MiB of "
+        "heap for it, %llu MiB of that the guest ranges", reinterpret_cast<void*>(window),
+        (unsigned long long)(span >> 20), (unsigned long long)(backed >> 20));
+    log_heap("after the guest memory");
+    return true;
+}
+
+void core_switch::release_guest_memory() {
+    if (void (*f)() = std::exchange(g_releasePhysical, nullptr)) f();
+    if (void* p = std::exchange(g_heapWindowPage0, nullptr)) svcSetMemoryPermission(p, 0x10000, Perm_Rw);
+    // (the code-memory window, the third way, is not used under kaiHEN: it stays as it is)
+}
+
 void core_switch::init_memory() {
     if (!envIsSyscallHinted(0x77) || !envIsSyscallHinted(0x73)) {
         GuestRange ranges[std::size(kGuestRanges) + 1];
@@ -243,6 +335,7 @@ void core_switch::init_memory() {
         for (const auto& r : kGuestRanges) ranges[n++] = r;
         if (const guestbuiltin::Region mods = guestbuiltin::memory(); mods.size) ranges[n++] = {mods.start, mods.size};
         if (init_memory_physical(ranges, n)) return;
+        if (init_memory_heap(ranges, n)) return;  // (local fix) titles without a system resource
         fatal("guest memory needs svcMapProcessCodeMemory/svcSetProcessMemoryPermission or svcMapPhysicalMemory (run from "
               "hbmenu over a game, not the album applet)");
     }

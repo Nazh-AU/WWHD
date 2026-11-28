@@ -8,6 +8,7 @@ layout(std140, binding = 0) uniform Present {
     vec4 grade;    // exposure, contrast, saturation, gamma
     ivec4 encode;  // x: encode as sRGB; y: the picture's image has an sRGB format (sampling decoded it);
                    // z: FSR 1: 1 EASU upscale (the picture is smaller than the window), 2 RCAS sharpening (same size)
+                   // w: (local) Night mode's strength in percent, 0 off
 };
 vec3 srgb_encode(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
 vec4 srgb_encode(vec4 c) { return mix(c * 12.92, 1.055 * pow(c, vec4(1.0 / 2.4)) - 0.055, step(vec4(0.0031308), c)); }
@@ -143,5 +144,7 @@ void main() {
         c = clamp(mix(vec3(luma), c, grade.z), 0.0, 1.0);
     }
     if (grade.w != 1.0) c = pow(c, vec3(grade.w));
+    // (local) Night mode: warmer, less blue (at 100%: green 67%, blue 28%; 1.5x the first version's cut)
+    if (encode.w != 0) c *= mix(vec3(1.0), vec3(1.0, 0.67, 0.28), float(encode.w) / 100.0);
     color = vec4(c, 1.0);
 }

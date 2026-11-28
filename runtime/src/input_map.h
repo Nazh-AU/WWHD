@@ -135,7 +135,9 @@ struct Mapping {
     bool invert_camera_y = false;
     bool face_auto = false;         // Automatic face preset: follow the dominant pad's labels
     // In-game button prompts (issues #110, #141, #143; runtime/src/button_glyphs.cpp)
-    enum class Prompts : uint8_t { kAuto, kOriginal, kXbox, kPlayStation, kGameCube, kKeyboard };
+    // (local) kDark: the game's letters and layout on dark grey buttons (button_glyphs::kDarkPlate), appended so
+    // saved choices keep their numbers
+    enum class Prompts : uint8_t { kAuto, kOriginal, kXbox, kPlayStation, kGameCube, kKeyboard, kDark };
     enum class ShoulderNames : uint8_t { kAuto, kNintendo, kNumbered, kXbox };
     Prompts prompts = Prompts::kAuto;            // in-game face-button look
     ShoulderNames shoulder_names = ShoulderNames::kAuto;
@@ -254,6 +256,7 @@ struct PromptStyle {
     bool text_colours = false;    // action words in their button's colour (only with a face style)
     ShoulderStyle shoulders = ShoulderStyle::kOriginal;
     bool positions = false;       // by label's look: the HUD cluster follows the host face buttons
+    bool dark = false;            // (local) Dark: the Xbox tint path with one dark grey for every face, Nintendo layout
     std::array<int, 4> buttons = {0, 1, 2, 3};  // Wii U face -> host A/B/X/Y, or identity for GameCube art
     std::array<int, 4> spots = {0, 1, 2, 3};    // HUD cluster: Wii U face -> destination spot
     bool active() const { return face != FaceStyle::kOriginal || shoulders != ShoulderStyle::kOriginal; }

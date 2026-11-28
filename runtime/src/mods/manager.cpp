@@ -39,7 +39,7 @@ const Entry catalogue[] = {
      "Outside enemy lock, native aiming is unchanged.",
      "WWHD_MOD_QUICK_USE", quick_use, set_quick_use},
     {"quick-doors", "Quick doors", "Gameplay",
-     "Run door-opening and closing events at four times their normal speed.",
+     "Run door-opening and closing events faster: two or four times their normal speed.",
      "WWHD_MOD_QUICK_DOORS", quick_doors, set_quick_doors},
     {"move-speed", "Run/swim speed", "Gameplay",
      "Boost Link's running and swimming speed, separate multipliers, held or toggled, with a stamina "
@@ -75,8 +75,15 @@ const Entry catalogue[] = {
      "mod manager downloads from the mod catalogue and keeps installed while this is on.",
      "WWHD_STORY_SYSTEM", story_system, set_story_system, true},
     {"fast-scenes", "Fast scene changes", "Gameplay",
-     "Speed up fades and scene transitions while keeping ordinary gameplay at normal speed.",
+     "Speed up fades and scene transitions, two or four times, while keeping ordinary gameplay at normal speed.",
      "WWHD_MOD_FAST_SCENES", fast_scenes, set_fast_scenes},
+    {"black-fades", "Black fades", "Gameplay",  // (local)
+     "Leaving a building fades through black instead of the bright white fade.",
+     "WWHD_MOD_BLACK_FADES", black_fades, set_black_fades},
+    {"no-frame-blur", "No screen blur or shake", "Gameplay",  // (local)
+     "Turns off the full-screen blur and the camera shake the game adds to some hits (cutting trees, some attacks), "
+     "and the Swift Sail's blur. The controller still rumbles.",
+     "WWHD_MOD_NO_FRAME_BLUR", no_frame_blur, set_no_frame_blur},
 };
 std::string key(const Entry& entry) { return std::string("mod.")+entry.id+".enabled"; }
 bool player_preferences() { return !std::getenv("WWHD_NO_HOST_INPUT"); }
@@ -138,6 +145,13 @@ void load_saved() {
             auto n = std::strtoul(v.c_str(), &end, 10);
             if (end != v.c_str() && !*end && n <= UINT32_MAX) set_fast_forward_button(uint32_t(n));
         }
+    }
+    {  // (local) quick doors and fast scene changes: 2x or 4x
+        std::string doors, scenes;
+        if (hostui::get("mod.quick-doors.speed", doors) && (doors == "2" || doors == "4"))
+            set_quick_doors_speed(unsigned(doors[0] - '0'));
+        if (hostui::get("mod.fast-scenes.speed", scenes) && (scenes == "2" || scenes == "4"))
+            set_fast_scenes_speed(unsigned(scenes[0] - '0'));
     }
     if (!std::getenv("WWHD_MOD_FF_MUTE")) {
         std::string v;

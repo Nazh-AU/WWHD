@@ -1,94 +1,191 @@
-# OunceWakerHD
+# WWHD
 
-A recomp of The Legend of Zelda: The Wind Waker HD to the Nintendo Switch 2.
+> **The obvious elephant in the room:** I'm not a programmer or in any way a dev. These changes were made with, and
+> relied heavily on, Claude. I directed the work, tested every change, and ultimately decided what
+> stayed. Everything here has been played and tested by hand, but I could easily have butchered things I don't
+> understand without realising, so please treat it as such.
+>
+> Most of the summaries and explanations were written by Claude, because I don't fully understand what they mean
+> myself. I complained about the problems, and Claude set me to work on literal hours upon hours of testing to make
+> sure the changes didn't make things worse.
+>
+> Whilst I acknowledge the inherent hypocrisy, I do work to high standards at work and have used this like any other
+> tool to achieve those ends. If this rustles your jimmies, I understand and support your choice to close this tab.
+> *- Nazh*
 
-OunceWakerHD is a fork of [SwitchWakerHD](https://github.com/centollOS/SwitchWakerHD), itself a 
-fork of [ZeldaWWHDRecomp](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp).
+My ongoing improvements to **[OunceWakerHD](https://github.com/PalindromicBreadLoaf/OunceWakerHD)**, the Switch 2
+port of *The Legend of Zelda: The Wind Waker HD*.
 
-## Getting Started
+These are the fixes, frame rate work and personal QoL changes I've been adding while playing it on my own console, shared
+here for anyone who'd like to try them and help test.
 
-You need:
-- A legally obtained US or EU copy of the game
-- drako3d (alongside uam2, libuam2rt, and drakotools)
-- libounce
+> **All the real work belongs to the original projects.** OunceWakerHD is itself a fork of
+> [SwitchWakerHD](https://github.com/centollOS/SwitchWakerHD), which is a fork of
+> [ZeldaWWHDRecomp](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp). The recompiler, the runtime, the renderer
+> and the Switch 2 port are theirs; everything below is built on top of their work.
 
-## Building and installation
+## What's different in this fork
 
-  ```sh
-  tools/switch/build.sh --switch2
-  ```
+### Fixes
 
-  ```sh
-  cmake -S tools/switch/dksh_cache -B build/dksh_cache-uam2 -G Ninja -DCMAKE_BUILD_TYPE=Release -DDKSH_UAM2=ON
-  ninja -C build/dksh_cache-uam2 dksh_cache
-  build/dksh_cache-uam2/dksh_cache build <shadercache_gl.bin> build/shadercache_dksh.bin
-  ```
+- **Quit returns cleanly to hbmenu.** Every launch used to leave a file-system session and three clock sessions open
+  inside the homebrew loader, and around the 8th launch the console crashed (error 2162-0002). Quitting now ends
+  every game thread where it stands, stops the audio, ends the shader cache writer, the log writer and the GPU copy
+  thread, closes the GPU and clock sessions and frees the game's memory before handing back to hbmenu, so nothing is
+  left running or open. Tested over 12 launches in a row without a problem. The full investigation is in
+  [docs/quit-to-hbmenu-troubleshooting.md](docs/quit-to-hbmenu-troubleshooting.md).
+- **Closing the game no longer shows an error.** When the game isn't returning to a loader, it now asks the system to
+  close it the normal way, instead of the program ending itself. That used to show as "There was a problem, and the
+  software needed to close"; now it lands quietly on the HOME menu. On the way out, the shader caches and screenshots
+  are written, any auto save in progress is finished, and the log is written and closed.
+- **Works with more host titles, including Hyrule Warriors.** The game used to need a host title with a "system
+  resource", a memory allowance only some games have. Ocarina of Time has one; Hyrule Warriors doesn't. When the host
+  title has none, the game's memory is now set up a different way (at the top of the title's own heap, which on a
+  Switch 2 title is large enough), so it starts there too.
+- **Start-up crash fixed.** Some boots crashed straight away: the game was refused memory with gigabytes still free.
+  Every crashing boot had the shader compiler starting up at the same moment as the game's first threads, and every
+  good one had it done first. Start-up now waits for the compiler (about 0.2 seconds, at most 5).
+- **Controls settings are kept.** Choices made in the Controls tab (button style and the rest) were lost at every
+  start, because the Switch version never read them back. They now are.
+- **Auto saves finish before the game closes.** Quitting while an auto save was being written could cut it off. The
+  game now waits for it to finish (up to 3 seconds). The old save was always safe; this keeps the new one too.
+- **No shadow flicker at high frame rates.** At 120 fps, shadows flickered in some places (Beedle's rocking boat shop
+  was the worst). The game works out the next frame's shadows while the current frame is still being drawn, and the
+  drawing could read the new shadows half-written. The shadow work now waits until the drawing has passed that point,
+  and the next frame waits for the shadow work, with no cost to the frame rate.
+- **Smooth trees.** Swaying trees, and chopped trees falling, juddered at high frame rates because their movement was
+  only updated 30 times a second. Their positions are now blended for every frame drawn, like everything else.
+- **No smeared blur when chopping trees.** The game blurs the whole screen for a moment when a tree is chopped. At
+  high frame rates that blur was applied once per frame drawn instead of once per game step, so it smeared across far
+  too many frames. It now looks the same as at 30 fps.
+- **No letterbox while targeting, now working.** With "Letterbox while targeting" unticked in the Mods tab, the bars
+  stay off for any targeting (enemies, people, signs, or holding L at nothing), including when the camera is moved
+  with the right stick or you lock on mid-move. The camera's letterbox "shift" sound is muted with them. Cutscenes,
+  events, scripted cameras and minigames keep their bars.
 
-  Copy the result to `sdmc:/switch/wwhd/shadercache_dksh.bin`.
+### In-game visuals and frame rate
 
-  Put `build/switch2-dk/wwhd.nro` in `sdmc:/switch/wwhd/` along with the game files and the shader cache.
+- **Even frame pacing, on by default.** At 60 fps, frames used to arrive in uneven pairs (about 8 ms and 25 ms apart),
+  so 60 looked worse than it should. Each frame is now held until its proper time before it is shown. On by default
+  on the Switch 2.
+- **VRR on the Switch 2 screen, working.** The game now reads the screen's actual refresh rate once a second and
+  whether it is a VRR (variable refresh rate) screen, and passes both to the frame interpolation, since the old
+  Switch 1 method of finding them doesn't work on the Switch 2. On a VRR screen any number of frames per game step
+  shows evenly, which is what makes a smooth 90 possible.
+- **120 Hz for 120 fps.** The game now asks the screen for 120 Hz at 120 fps (it stayed at 60 Hz before). 40 fps also
+  runs at 120 Hz, where each frame shows for exactly 3 refreshes, so it is perfectly even.
+- **A 120, 90, 60 ladder instead of 120 or 60.** At the 120 fps setting, a heavy scene now steps down to 90 rather
+  than falling straight to 60, so busy areas keep most of their smoothness. Typical results: 120 indoors, 60 to 90
+  outdoors.
+- **Tighter gating between 60, 90 and 120.** A scene sitting on the line between two rates used to flick back and
+  forth every few frames, which felt worse than either rate held steady. The game now drops at once when a frame
+  won't make it, but only steps back up after about a second of proven headroom. The result is fewer, cleaner
+  changes and an overall smoother feel.
+- **Switch 2's native resolution in handheld.** Handheld mode gets a full 1920x1080 window, matching the Switch 2
+  screen, instead of the Switch 1's 1280x720 stretched to fit.
+- **Uses the Switch 2's extra CPU cores.** The Switch 2 gives the game two more cores (4 and 5) that nothing used. The
+  shader compiler's background jobs now run there, but only once start-up is over (running there during start-up was
+  part of what caused the start-up crash).
+- **Frame rate choice, saved.** 30, 40, 60, 120, 240 or true 60, chosen on the settings menu's Video tab and used from
+  the next start.
 
-## Options
+### Look
 
-Hold '-' for half a second while playing to open the options menu. This holds enhancements made to the recomp.
-Holding still over an option shows a description of it and whether it persists or not.
+- **Dark button style** (Controls tab > Button style > Dark): every button prompt in the dark grey of the HUD's A
+  button. That covers the prompts in dialogue (A B X Y, L R ZL ZR, the sticks, the D-pad, + and -), which are
+  recoloured from the game's own icons, the HUD's L/R/ZL/ZR plates and stick icons, and the X on the file select
+  screen.
 
-## Acknowledgements
-OunceWakerHD would not exist without these projects:
+### New in the settings menu
 
-- **[SwitchWakerHD](https://github.com/centollOS/SwitchWakerHD)**: Initial Switch port
-- **[ZeldaWWHDRecomp](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp)** (Lukas S and its
-  contributors: Sean13128, rhemfur, resadent, arcadematicas and others): the static recompiler, the
-  Cafe OS and GX2 runtime, the Metal and Vulkan renderers, the settings overlay, the mods and the
-  tools. Almost everything outside the Switch layer is theirs.
-- **[Cemu](https://github.com/cemu-project/Cemu)**: its GPU address library and shader decompiler
-  (vendored), whose GLSL the deko3d renderer compiles; parts of the OS layer follow it.
-- **[zeldaret/tww](https://github.com/zeldaret/tww)**: the GameCube decompilation the function
-  names and the 60 fps work are matched against.
-- **[devkitPro](https://devkitpro.org)**, **[libnx](https://github.com/switchbrew/libnx)**,
-  **[deko3d](https://github.com/devkitPro/deko3d)** and **[uam](https://github.com/devkitPro/uam)**
-  (fincs and the devkitPro team): the Switch toolchain, the GPU API and its shader compiler, which
-  this port runs on the console too.
-- **[nx-hbloader](https://github.com/switchbrew/nx-hbloader)**,
-  **[hacBrewPack](https://github.com/TooTallNate/hacBrewPack)** and
-  **[hactool](https://github.com/SciresM/hactool)**: the HOME-menu forwarder.
-- **[Minimap HD](https://github.com/Chironeyes/The.Wind.Waker.HD-Minimap.HD)** by @Chironeyes
-  ([GameBanana](https://gamebanana.com/mods/727687)): the Cemu mod the HD minimap is based on, through upstream's
-  `hd-minimap` code mod. Its context rules, timings and floor logic, and its frame, wind arrow and shortcut icons
-  (MIT), are his work. Thank you, @Chironeyes, for the mod and for releasing it under a licence that lets it reach
-  the Switch.
-- **[SaltyNX](https://github.com/masagrator/SaltyNX)** and
-  **[Status Monitor Overlay](https://github.com/masagrator/Status-Monitor-Overlay)** (masagrator):
-  the shared-memory block this port fills so the overlay shows its frame rate and resolutions.
+- **Video tab.** The settings menu's "picture" tab now shows as "Video".
+- **Night mode** (Video tab): a warm tint with less blue light for playing late. Its strength is on a slider in 10%
+  steps; at 100% green is cut to 67% and blue to 28%. Saved, and never applied to screenshots or debug captures.
+- **Shortcuts** (press + in the menu): a small popup with **Night** (glows gold while Night mode is on) and **Quit**
+  (press twice: the first press shows "Sure?" and stays selected). The game stays visible behind it, with no dimming.
+- **Delete** for each save state slot (Saves tab): press twice to confirm (the first press shows "Sure?" for 3
+  seconds). Handy for clearing a state that no longer loads, for example one saved with old settings.
+- **Quick doors and Fast scene changes: 2x or 4x** (Mods tab). 4x was the only speed before and could feel rushed;
+  2x is gentler.
+- **Black fades** (new mod): scene changes fade to black instead of the light grey flash the game uses when you
+  leave a building, which was harsh at night.
+- **No screen blur or shake** (new mod): turns off the game's full-screen blur effects (chopping trees, for example)
+  and the camera shake that goes with them.
+- **Dev saves** (Dev tab, with "Show developer options" ticked): ten save states of your own, separate from the five
+  normal slots. Each row shows when and where it was saved, has Save, Load and Delete (press twice), and a note
+  typed on the Switch keyboard. Stored in `sdmc:/switch/wwhd/states/dev/` (devNN.wwstate, with the note in
+  devNN.txt).
 
-Ideas and findings from other Switch ports:
+### Every change can be switched off
 
-- **[NFSMW-NX](https://github.com/StevensND/nfsmw-nx)** (Stevens): a sampling profiler turned on
-  by a file on the SD card that records what the threads did in the slow frames
-  ([docs/hitch-profiler-plan.md](docs/hitch-profiler-plan.md)), and writing SaltyNX's block from a
-  homebrew program ([docs/saltynx-plan.md](docs/saltynx-plan.md)).
-- **[renut-nx](https://github.com/ChanseyIsTheBest/renut-nx)** (ChanseyIsTheBest): core 3 through
-  the forwarder's NPDM ([docs/core3-plan.md](docs/core3-plan.md)), and the cost of calling
-  `mallinfo` on a fragmented heap. Its sister ports
-  **[bejeweled3-nx](https://github.com/ChanseyIsTheBest/bejeweled3-nx)** and
-  **[sa2-nx](https://github.com/ChanseyIsTheBest/sa2-nx)**: inlining the hottest leaf functions
-  (#63) and the profiling ideas in #64-#69.
+For comparing with and without, each change has a switch. These go at the end of `sdmc:/switch/wwhd/settings.ini`,
+under a `[dev]` line:
 
-If you enjoy this port, the projects above are where the credit belongs. Every component and its
-license: [THIRD_PARTY.md](THIRD_PARTY.md).
+| Line | What it turns off |
+|---|---|
+| `WWHD_INTERP_EVEN_PACING=0` | Even frame pacing. |
+| `WWHD_INTERP_STICKY_STEPS=0` | The tighter gating (switches back up straight away, as before). |
+| `WWHD_DK_HANDHELD_1080=0` | The full 1920x1080 handheld window (back to 1280x720). |
+| `WWHD_CORE45=0` | The shader compiler's use of cores 4 and 5. |
+| `WWHD_DK_WORKER_SYNC=0` | The start-up wait for the shader compiler (the start-up crash can come back). |
+| `WWHD_QUIT_LOADER=0` | The return to hbmenu (Quit closes the game instead). |
+| `WWHD_SHADOW_RSYNC=0` / `WWHD_SHADOW_SYNC=0` | The two halves of the shadow flicker fix. |
 
-Note that while the port to Switch 2 was done by a human, the initial Switch port (and the initial recomp)
-were entirely written by AI. I don't condone AI use (and I do feel the result would be much better done by
-a human), but I just needed a test for drako3d. Maybe one day I'll come back to this and make it run better.
+More testing and developer options, and the details behind each change, are in
+[docs/local-changes.md](docs/local-changes.md).
 
-## License
+## Status
 
-- The project's code is licensed under the Mozilla Public License 2.0 ([LICENSE](LICENSE)),
-- Vendored third-party code keeps its own license (Cemu MPL-2.0, uam zlib / MIT, {fmt} MIT,
-  Dear ImGui MIT, xxHash BSD-2-Clause, metal-cpp Apache-2.0): [THIRD_PARTY.md](THIRD_PARTY.md).
-- Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
+**Testing.** It plays well on my console, but it needs more people and more hours on it. Expect bugs.
+
+Known issues:
+
+- Outdoors at 120 fps holds about 60 to 90 in handheld, depending on the spot. The limit is the CPU.
+- Spinning the camera and then targeting can pull the camera in slightly (also happens without this fork's changes).
+- With Link pressed hard against a wall, the camera can skip a little (likely the game's own camera collision).
+
+## What you need
+
+- A **Switch 2** that can run **kaiHEN**.
+- **Your own copy** of the game (USA or Europe), dumped from a disc you own.
+- A **Windows 10/11 PC**.
+
+No game files, keys or built game files are in this repository, and none will ever be shared here. You build your
+own from your own copy of the game.
+
+## Setting it up
+
+1. Download this repository (green **Code** button, then **Download ZIP**) and extract it somewhere short, like `C:\WWHD`.
+2. Run the setup script and follow its questions:
+   ```
+   powershell -ExecutionPolicy Bypass -File tools\setup\setup.ps1
+   ```
+   It installs the build tools, asks where your game files are, builds the game, and tells you what to copy to
+   your SD card.
+3. On the Switch: hold **R** while starting your kaiHEN host title, then pick it from hbmenu.
+
+If you'd rather do it by hand, the original steps are in the
+[OunceWakerHD README](https://github.com/PalindromicBreadLoaf/OunceWakerHD).
+
+## Reporting problems
+
+Open an **Issue** on this page (the **Issues** tab) and include:
+
+- what happened and what you were doing;
+- the newest log file from `sdmc:/switch/wwhd/logs/` on your SD card;
+- your frame rate setting, and whether you were handheld or docked.
+
+## Credits
+
+- **OunceWakerHD**, **SwitchWakerHD** and **ZeldaWWHDRecomp**, and everyone in their acknowledgements: the whole port.
+  See their READMEs and [THIRD_PARTY.md](THIRD_PARTY.md).
+- This fork's changes were made by **[Nazh](https://github.com/Nazh-AU)** with help from Claude.
+
+## Licence
+
+Same as the original: the Mozilla Public License 2.0 ([LICENSE](LICENSE)). Third-party code keeps its own licence
+([THIRD_PARTY.md](THIRD_PARTY.md)).
 
 ## Disclaimer
 
-This is an independent project that does not claim to have any affiliation to Nintendo. No
-copyrighted assets are included in this repo.
+An independent fan project, not affiliated with or endorsed by Nintendo. No copyrighted game data is included.

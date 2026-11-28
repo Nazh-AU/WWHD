@@ -7,12 +7,15 @@
 #endif
 #include "button_glyph_font.h"
 #include "button_glyph_art.h"
+#include "game_glyph.h"  // (local) Dark: the dialogue icons' pages, read to recolour
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 #include <mutex>
 #include <unordered_set>
 #include <unordered_map>
@@ -69,7 +72,7 @@ uint32_t signature(const PromptStyle& s) {
     uint32_t buttons = 0;
     for (int i = 0; i < 4; ++i) buttons |= uint32_t(s.buttons[i]) << (10 + 2*i) | uint32_t(s.spots[i]) << (18 + 2*i);
     return buttons | 0x100u | (uint32_t)s.face | (s.colours ? 8u : 0u) | (uint32_t)s.shoulders << 4 |
-           (s.positions ? 0x40u : 0u) | (s.text_colours ? 0x80u : 0u);
+           (s.positions ? 0x40u : 0u) | (s.text_colours ? 0x80u : 0u) | (s.dark ? 1u << 26 : 0u);
 }
 
 PromptStyle style() {
@@ -271,6 +274,114 @@ void atlas_quad(std::vector<Held>& saved, uint32_t quad, int row, bool frame, Cp
     // picture clears it like the original icons (issue #141), a coverage shape sets it. The original
     // page and flag are restored with the rest of the authored quad afterwards.
     shared_patch::hold(saved, quad + 0x2C, 4, [coverage](uint32_t word) { return (word & ~0xFF01u) | (coverage ? 1u : 0u); });
+}
+
+// (local) Dark: the dialogue's button icons (A B X Y, L R ZL ZR, the sticks, the D-pad, + and -) drawn from a
+// recoloured copy of their icon-font page, made once per page from the game's own pixels in memory: the light
+// plate dark grey (#4C5056, keeping its shading), the dark letter white. Coloured pixels, and dark see-through
+// ones (shadows), keep their colour. The copy has the page's size, so the quads keep their texture coordinates.
+// The page's own grey levels set the mapping (its letters and plates are not the same greys on every page): of
+// its opaque grey pixels, the darkest 5% are the letters, the middle the plates. Below a third of the way from
+// letter to plate a pixel is all letter (white), above two thirds all plate (dark grey, its shading kept).
+struct DarkLevels { float letter = 0.25f, plate = 0.75f; };
+
+DarkLevels dark_levels(const uint8_t* rgba, size_t bytes) {
+    std::vector<float> greys;
+    for (size_t i = 0; i + 3 < bytes; i += 4) {
+        const int r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+        if (rgba[i + 3] >= 192 && std::max({r, g, b}) - std::min({r, g, b}) <= 40) greys.push_back(float(r + g + b) / 765.0f);
+    }
+    DarkLevels levels;
+    if (greys.size() < 64) return levels;
+    std::sort(greys.begin(), greys.end());
+    levels.letter = greys[greys.size() * 5 / 100];
+    levels.plate = greys[greys.size() * 60 / 100];
+    if (levels.plate - levels.letter < 0.15f) levels = {};
+    return levels;
+}
+
+[[maybe_unused]] void dark_texel(uint8_t* p, const DarkLevels& levels, uint32_t plate = button_glyphs::kDarkPlate, float scale = 0.70f) {
+    const int r = p[0], g = p[1], b = p[2];
+    if (std::max({r, g, b}) - std::min({r, g, b}) > 40) return;  // a coloured pixel
+    const float l = float(r + g + b) / 765.0f;
+    const float range = levels.plate - levels.letter;
+    const float lo = levels.letter + range / 3.0f, hi = levels.letter + range * 2.0f / 3.0f;
+    if (p[3] < 192 && l < lo) return;  // a soft shadow or outline: as it is
+    const float t = std::clamp((l - lo) / (hi - lo), 0.0f, 1.0f);  // 0 the letter, 1 the plate
+    // 0.70: the dialogue draws its icons lighter than the HUD draws its plates (the same #4C5056 read lighter
+    // there), so the dialogue's plates are a darker grey to look the same
+    const float shade = std::clamp(l / levels.plate, 0.85f, 1.10f) * scale;
+    for (int c = 0; c < 3; c++) {
+        const float grey = float((plate >> (24 - 8 * c)) & 255) * shade;
+        p[c] = uint8_t(std::clamp(255.0f * (1.0f - t) + grey * t, 0.0f, 255.0f));
+    }
+}
+
+struct DarkSheet { uint32_t source; uint32_t page; uint32_t sheet; };
+std::mutex g_dark_mutex;
+std::vector<DarkSheet> g_dark_sheets;
+
+bool is_dark_sheet(uint32_t sheet) {
+    if (!sheet) return false;
+    std::lock_guard lock(g_dark_mutex);
+    for (const auto& d : g_dark_sheets) if (d.sheet == sheet) return true;
+    return false;
+}
+
+uint32_t dark_sheet(uint32_t source, uint32_t page) {
+    {
+        std::lock_guard lock(g_dark_mutex);
+        for (const auto& d : g_dark_sheets) if (d.source == source && d.page == page) return d.sheet;
+    }
+    game_glyph::Bitmap page_pixels;
+    const bool ok = game_glyph::read_sheet_page(source, page, page_pixels) && page_pixels.width > 0 && page_pixels.height > 0;
+    DarkLevels levels;
+    if (ok) {
+        levels = dark_levels(page_pixels.rgba.data(), page_pixels.rgba.size());
+        // the HUD's look: every pixel multiplied by the dark grey, as the HUD tints its plates (grey plate, darker
+        // letter, nothing white). 0.81: the dialogue shows its icons lighter than the HUD shows its plates
+        constexpr uint32_t kDialoguePlate = 0x3D4046FF;  // #4C5056 x 0.81
+        for (size_t i = 0; i < page_pixels.rgba.size(); i += 4) {
+            uint8_t* p = &page_pixels.rgba[i];
+            const uint32_t rgba = button_glyphs::tint_rgb(uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3], kDialoguePlate);
+            p[0] = uint8_t(rgba >> 24); p[1] = uint8_t(rgba >> 16); p[2] = uint8_t(rgba >> 8);
+        }
+    }
+    std::lock_guard lock(g_dark_mutex);
+    for (const auto& d : g_dark_sheets) if (d.source == source && d.page == page) return d.sheet;
+    if (!ok) {
+        LOG("[prompts] dark: icon sheet %08X page %u could not be read; its dialogue icons stay as they are", source, page);
+        g_dark_sheets.push_back({source, page, 0});
+        return 0;
+    }
+    // a one-page linear RGBA8 sheet, as keycap_sheet builds its own (host storage, kept for the session)
+    const uint32_t width = uint32_t(page_pixels.width), height = uint32_t(page_pixels.height);
+    const uint32_t object = mem::host_alloc(0x100, 256), image = mem::host_alloc(width * height * 4, 256);
+    std::memset(mem::ptr(object), 0, 0x100);
+    std::memcpy(mem::ptr(object), mem::ptr(source), 16);
+    st8(object + 0x0E, 0);
+    std::memcpy(mem::ptr(image), page_pixels.rgba.data(), page_pixels.rgba.size());
+    const uint32_t texture = object + 0x10;
+    st32(texture, 5); st32(texture + 4, width); st32(texture + 8, height); st32(texture + 12, 1);
+    st32(texture + 16, 1); st32(texture + 20, 0x1A); st32(texture + 28, 1);
+    st32(texture + 32, width * height * 4); st32(texture + 36, image); st32(texture + 48, 1);
+    st32(texture + 56, height); st32(texture + 60, width);
+    st32(texture + 0x78, 1); st32(texture + 0x80, 1); st32(texture + 0x84, 0x00010203);
+    Cpu init{}; init.r[3] = texture; imp_gx2_GX2InitTextureRegs(&init);
+    g_dark_sheets.push_back({source, page, object});
+    LOG("[prompts] dark: dialogue icon sheet %08X page %u recoloured (%ux%u; greys: letters %.2f, plates %.2f)",
+        source, page, width, height, levels.letter, levels.plate);
+    return object;
+}
+
+// Point a dialogue icon's quad at the dark copy of its page (page 0 of the one-page copy).
+void dark_quad(std::vector<Held>& saved, uint32_t quad) {
+    const uint32_t source = shared_patch::authored(quad + 0x28);
+    const uint32_t page = (shared_patch::authored(quad + 0x2C) >> 8) & 0xFF;
+    const uint32_t sheet = dark_sheet(source, page);
+    if (!sheet) return;
+    patch(saved, quad + 0x28, sheet);
+    shared_patch::hold(saved, quad + 0x2C, 4, [](uint32_t word) { return word & ~0xFF00u; });
 }
 
 // A group uses four directional bindings in a cross, in the same order as the
@@ -771,6 +882,14 @@ void button_glyphs::prepare_text_box(uint32_t text_box, Cpu* cpu) {
             st8(list + 6, 0);  // the original DrawSelf rebuilds the text and its vertex buffer
             return;
         }
+        // (local) Dark: dialogue icons bound to a dark page copy of this process (a restored state can carry old ones)
+        if (look.dark && hud < 0 && letter < 0 && styled(flags) &&
+            (face >= 0 || shoulder >= 0 || button_glyphs::marked_input(flags) >= 0)) {
+            bool bound = false;
+            for (uint32_t batch = 0, n = ld32(list + 0xA0); batch < n && batch < 8; batch++)
+                bound |= is_dark_sheet(ld32(list + 0x20 + batch*0x10));
+            if (!bound) { st8(list + 6, 0); return; }
+        }
         if (look.face == FaceStyle::kKeyboard) {
             const int action = face>=0 ? input_map::kA+face : shoulder>=0 ? input_map::kL+shoulder
                              : input_glyph_action(button_glyphs::marked_input(flags));
@@ -846,7 +965,22 @@ void button_glyphs::draw_text_box(Cpu* c, PpcFunc draw) {
 extern "C" void hook_0286E9F0(Cpu* c) {
     const int face = button_glyphs::face_character(c->r[4]);
     const int shoulder = button_glyphs::shoulder_character(c->r[4]);
-    const int extra = style().face == FaceStyle::kKeyboard ? button_glyphs::input_character(c->r[4]) : -1;
+    // (local) Dark marks the other input icons too (sticks, D-pad, + and -), to recolour them in dialogue
+    const int extra = style().face == FaceStyle::kKeyboard || style().dark ? button_glyphs::input_character(c->r[4]) : -1;
+    if (style().dark && c->r[4] >= 0xE000 && c->r[4] < 0xE100) {  // WWHD_DARK_TRACE=1: each icon character once
+        static const bool trace = getenv("WWHD_DARK_TRACE") && *getenv("WWHD_DARK_TRACE") == '1';
+        if (trace) {
+            static std::mutex mu;
+            static std::vector<uint32_t> seen;
+            std::lock_guard lk(mu);
+            const uint32_t code = c->r[4];
+            if (seen.size() < 200 && std::find(seen.begin(), seen.end(), code) == seen.end()) {
+                seen.push_back(code);
+                const bool known = face >= 0 || shoulder >= 0 || extra >= 0;
+                LOG("[prompts] dark: text icon U+%04X printed (%s)", code, known ? "a button, recoloured in dialogue" : "not a known button, left as is");
+            }
+        }
+    }
     const bool cstick = button_glyphs::cstick_character(c->r[4]) && style().face == FaceStyle::kGameCube;
     const bool start = button_glyphs::start_character(c->r[4]) && style().face == FaceStyle::kGameCube;
     const uint32_t list = face >= 0 || shoulder >= 0 || cstick || start || extra >= 0 ? ld32(c->r[3] + 0x2C) : 0;
@@ -1049,6 +1183,18 @@ extern "C" void hook_028F7C7C(Cpu* c) {
         const int shoulder = button_glyphs::marked_shoulder(ld8(quad + 0x2F));
         const bool cstick = button_glyphs::marked_cstick(ld8(quad + 0x2F));
         const bool start = button_glyphs::marked_start(ld8(quad + 0x2F));
+        // (local) Dark: a button icon in a dialogue (not a HUD letter or caption) comes from the dark copy of its page
+        if (look.dark && hud_face < 0 && hud_shoulder < 0 &&
+            (face >= 0 || shoulder >= 0 || cstick || button_glyphs::marked_input(ld8(quad + 0x2F)) >= 0)) {
+            if (mark) set_flag_byte(quad + 0x2F, button_glyphs::rendered(ld8(quad + 0x2F), active));
+            dark_quad(saved, quad);
+            continue;
+        }
+        // (local) Dark: the HUD shoulder plates turn dark grey (hook_02874D54), so every letter of their caption
+        // ("L", "ZR") is drawn white, as the face letters are
+        if (look.dark && hud_shoulder >= 0)
+            for (uint32_t offset : {0x10u, 0x14u})
+                shared_patch::hold(saved, quad + offset, 4, [](uint32_t rgba) { return rgba | 0xFFFFFF00u; });
         // Action words take their button's prompt colour, independently of icon colours; with
         // text colours off they keep the game's own.
         if (hud_action >= 0 && look.text_colours &&
@@ -1071,7 +1217,7 @@ extern "C" void hook_028F7C7C(Cpu* c) {
         if (face < 0 && shoulder < 0 && !cstick && !start) continue;
         if (mark) set_flag_byte(quad + 0x2F, button_glyphs::rendered(ld8(quad + 0x2F), active));
         if (face >= 0 && hud_face < 0) {  // dialog/icon-font glyphs; HUD letters keep their ink
-            if (look.face == FaceStyle::kXbox && look.colours) {
+            if (look.face == FaceStyle::kXbox && look.colours && !look.dark) {  // (local) Dark: dark_quad above
                 tint_word(saved, quad + 0x10, look.buttons[face]);
                 tint_word(saved, quad + 0x14, look.buttons[face]);
             } else if (shape_ready) {
@@ -1117,6 +1263,31 @@ extern "C" void hook_02874D54(Cpu* c) {
         shared_patch::release(held);
         return;
     }
+    // (local) Dark: the other HUD button pictures too: the L/R/ZL/ZR plates and the stick icons. WWHD_DARK_TRACE=1
+    // logs each picture name drawn here once, to find any button picture this list misses (the D-pad, ...).
+    if (look.dark) {
+        const std::string_view name = pane_name(picture);
+        static const bool trace = getenv("WWHD_DARK_TRACE") && *getenv("WWHD_DARK_TRACE") == '1';
+        if (trace) {
+            static std::mutex mu;
+            static std::vector<std::string> seen;
+            std::lock_guard lk(mu);
+            if (seen.size() < 400 && std::find(seen.begin(), seen.end(), name) == seen.end()) {
+                seen.emplace_back(name);
+                LOG("[prompts] dark: picture %.*s drawn (%s)", int(name.size()), name.data(), face >= 0 ? "a face button, tinted" : "not tinted");
+            }
+        }
+        constexpr std::string_view others[] = {"P_L_00", "P_R_00", "P_ZL_00", "P_ZR_00", "P_LStick_00", "P_RStick_00"};
+        if (face < 0 && std::find(std::begin(others), std::end(others), name) != std::end(others)) {
+            std::vector<shared_patch::Held> held;
+            for (uint32_t i = 0; i < 4; i++)
+                shared_patch::hold(held, picture + 0xA8 + 4 * i, 4,
+                                   [](uint32_t rgba) { return button_glyphs::tint_rgb(rgba, button_glyphs::kDarkPlate); });
+            f_02874D54_orig(c);
+            shared_patch::release(held);
+            return;
+        }
+    }
     if (face < 0 || (look.face != FaceStyle::kXbox && look.face != FaceStyle::kGameCube) ||
         (look.face == FaceStyle::kXbox && !look.colours)) return f_02874D54_orig(c);
     // Through shared_patch: in "play on GamePad" mode the item screen draws these pictures on two
@@ -1128,9 +1299,10 @@ extern "C" void hook_02874D54(Cpu* c) {
             shared_patch::hold(held, picture + 0xA8 + 4 * i, 4, [](uint32_t rgba) { return rgba & 0xFFFFFF00u; });
     } else if (look.face == FaceStyle::kXbox) {
         const int button = look.buttons[face];
+        const bool dark = look.dark;  // (local) Dark: one grey for every plate
         for (uint32_t i = 0; i < 4; i++)
-            shared_patch::hold(held, picture + 0xA8 + 4 * i, 4, [button](uint32_t rgba) {
-                return button_glyphs::tint(rgba, button);
+            shared_patch::hold(held, picture + 0xA8 + 4 * i, 4, [button, dark](uint32_t rgba) {
+                return dark ? button_glyphs::tint_rgb(rgba, button_glyphs::kDarkPlate) : button_glyphs::tint(rgba, button);
             });
     }
     f_02874D54_orig(c);
@@ -1141,4 +1313,18 @@ namespace button_glyphs {
 // A loaded save state brings back text boxes cached at addresses that may already be in the
 // one-shot rebuild set: forget it, so each is rebuilt (and marked) again when first drawn.
 void ss_reset() { forget_rebuilt(); }
+// (local) Dark: recolour RGBA button pictures in place (the light plate to `plate`, the dark letter white), for
+// pictures drawn outside the game's text, such as the file select screen's Quit button (file_select_quit.cpp)
+void dark_recolour(uint8_t* rgba, size_t bytes, bool as_shown) {
+    // the HUD's look: multiplied by the HUD's dark grey. as_shown: for a picture drawn as its pixels are (the
+    // settings overlay), the colours the game's own drawing makes of them on screen (about gamma 2.2, x 0.87)
+    for (size_t i = 0; i + 3 < bytes; i += 4) {
+        uint8_t* p = rgba + i;
+        for (int c = 0; c < 3; c++) {
+            float v = float(p[c]) * float((kDarkPlate >> (24 - 8 * c)) & 255) / 255.0f;
+            if (as_shown) v = 255.0f * std::pow(v / 255.0f, 1.0f / 2.2f) * 0.87f;
+            p[c] = uint8_t(std::clamp(v, 0.0f, 255.0f));
+        }
+    }
+}
 }  // namespace button_glyphs

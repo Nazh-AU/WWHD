@@ -28,6 +28,24 @@ inline std::atomic<bool>& wanted() {
 // true when background work goes to core 3 now
 inline bool core3() { return allowed() && wanted().load(std::memory_order_relaxed); }
 
+// (local, Batch 2) Switch 2: the process may also have cores 4 and 5 (core mask 0x3f under kaiHEN), which nothing
+// used. With them the shader compiler's background jobs go there, and compiles a draw waits for may use them too.
+// WWHD_CORE45=0 (settings.ini [dev]) keeps the old placement (core 3 or 0).
+inline bool allowed45() {
+    static const bool a = [] {
+        u64 mask = 0;
+        return R_SUCCEEDED(svcGetInfo(&mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0)) && (mask & 0x30) == 0x30;
+    }();
+    return a;
+}
+inline bool core45() {
+    static const bool w = [] {
+        const char* e = getenv("WWHD_CORE45");
+        return !(e && *e && atoi(e) == 0);
+    }();
+    return w && allowed45();
+}
+
 // The game's threads of emulated cores 0 and 2 (WorkerMgr, update_ubo, resource and audio threads) on host cores 0, 2
 // and 3 instead of 0 and 2, where the render thread and the host service threads preempt them; the main thread, alone
 // on core 1, waits for their jobs (docs/guest-core3-plan.md: +1.9% fps at the Outset village with PGO). On when the

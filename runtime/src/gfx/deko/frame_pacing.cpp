@@ -154,6 +154,12 @@ void start() {
     g_cpu = static_cast<volatile uint8_t*>(dkMemBlockGetCpuAddr(g_block));
     g_gpu = dkMemBlockGetGpuAddr(g_block);
     memset(const_cast<uint8_t*>(g_cpu), 0, 16);
+#ifdef __SWITCH2__
+    // (local, Batch 2) Switch 2: the vi service refuses these displays (rc 0xE401 in every log) and VI2 has no vsync
+    // event; the refresh rate comes from VI2 instead (backend.cpp poll_display_rate)
+    LOG("[dk] pacing: no vblank statistics on Switch 2 (no vsync event); the virtual vsync stays on the steady clock");
+    return;
+#endif
     static ViDisplay display;
     static Event vsync;
     // the default display first; the panel's and the TV's by name if the system refuses it. Measured handheld:
@@ -194,6 +200,11 @@ void start() {
 
 void on_present(DkCmdBuf cmd, uint64_t frame) {
     if (g_block) dkCmdBufReportValue(cmd, uint32_t(frame), g_gpu);
+}
+
+// (local, 120 fps) the present intervals counted where the frame is handed to the display (dkQueuePresentImage),
+// not where its present pass is recorded: a frame held for even delivery (backend.cpp) goes out later
+void on_flip() {
     const uint64_t t = now_ns();
     if (g_p.lastNs) {
         const double ms = double(t - g_p.lastNs) / 1e6;

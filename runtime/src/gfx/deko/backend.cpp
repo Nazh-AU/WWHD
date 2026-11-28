@@ -15,7 +15,8 @@ extern "C" char* fake_heap_end;  // libnx: the end of the heap malloc grows into
 #include "dk_surfaces.h"
 #include "dk_sync.h"
 #include "frame_pacing.h"  // (this fork, #23) vblank statistics and pacing modes
-namespace interp { int output_fps(); bool interp_on(); }
+#include "../../interp_pacing.h"  // (local, 120 fps) even frame delivery (EvenSchedule)
+namespace interp { int output_fps(); bool interp_on(); int fps(); void set_display_hz(int hz); void set_display_vrr(bool on); }
 #include "../../platform/background_shaders_switch.h"  // (this fork) the counter's shader line
 #include "../../platform/thread_sampler.h"  // (this fork) the sampler's hitch mode
 #include "../../platform/saltynx_switch.h"  // (this fork) the overlays' frame rate
@@ -50,6 +51,162 @@ namespace interp { int output_fps(); bool interp_on(); }
 #include "platform/settings_switch.h"
 #include "runtime.h"
 #include "lockstep.h"  // (this fork, #67)
+#include "savestate.h"  // (local fix) ss::finish_auto_save on the way out
+#include "platform/core_switch.h"  // (local, quit to hbmenu) the log writer and the guest memory
+namespace audio_switch { void stop(); }  // (local, quit to hbmenu) audio_out_switch.cpp
+void log_crash_write(const char* text, size_t n);  // (local, quit to hbmenu) core_switch.cpp: no lock taken
+
+// (local, quit to hbmenu) every deko3d memory block alive, registered as it is created (the link wraps
+// dkMemBlockCreate and dkMemBlockDestroy, cmake/SwitchPort.cmake): Quit destroys each before the device. A block
+// made CPU-uncached keeps its heap pages uncached until it is destroyed, and the next program (hbmenu) faults on them
+namespace {
+Mutex g_memBlocksMutex;
+std::vector<DkMemBlock>* g_memBlocks = nullptr;  // (allocated on first use: no static destructor)
+bool g_quitting = false;  // set just before the return to the loader: libnx's exit steps are logged (quit_line)
+}  // namespace
+extern "C" DkMemBlock __real_dkMemBlockCreate(const DkMemBlockMaker* maker);
+extern "C" DkMemBlock __wrap_dkMemBlockCreate(const DkMemBlockMaker* maker) {
+    mutexLock(&g_memBlocksMutex);
+    const DkMemBlock b = __real_dkMemBlockCreate(maker);
+    if (b) {
+        if (!g_memBlocks) g_memBlocks = new std::vector<DkMemBlock>();
+        g_memBlocks->push_back(b);
+    }
+    mutexUnlock(&g_memBlocksMutex);
+    return b;
+}
+extern "C" void __real_dkMemBlockDestroy(DkMemBlock b);
+extern "C" void __wrap_dkMemBlockDestroy(DkMemBlock b) {
+    mutexLock(&g_memBlocksMutex);
+    if (g_memBlocks)
+        for (size_t i = 0; i < g_memBlocks->size(); i++)
+            if ((*g_memBlocks)[i] == b) {
+                (*g_memBlocks)[i] = g_memBlocks->back();
+                g_memBlocks->pop_back();
+                break;
+            }
+    __real_dkMemBlockDestroy(b);
+    mutexUnlock(&g_memBlocksMutex);
+}
+// (local, quit to hbmenu) deko3d's process-wide GPU session (libdrako3d dk_device.o: the GSV GPU session, its worker,
+// client, sync session and an nv reference) is closed only by the handler it registers with atexit when the first
+// device is created (nvLibAtExit); destroying the device just drops a count. The return to the loader goes out through
+// _exit, which runs no atexit handler, so the session stayed open and hbmenu could not open its own (gsvOpenGpu
+// 0x200F3: a black screen, 2026-11-24). The handlers registered while the device and queue are made are kept here
+// (link: --wrap=atexit, cmake/SwitchPort.cmake) and run by quit_to_loader once the device is destroyed
+namespace {
+bool g_inDkCreate = false;
+void (*g_dkAtExit[4])(void) = {};
+int g_dkAtExitCount = 0;
+}  // namespace
+// (local, quit to hbmenu) the clock sessions of the stats line's "clocks:" (clock_report below): one clkrst session per
+// module (CPU, GPU, memory). They were never closed, and clkrstExit closes only the service's own session: under
+// hbloader the process outlives the program, so 3 sessions stayed open per launch, and the 8th launch died opening
+// them at its first stats line (error 2162-0002, 2026-11-24). Closed in __libnx_exit, before clkrstExit
+namespace {
+uint64_t g_heldFrames = 0, g_heldLate = 0;  // (local, 120 fps) frames held for even delivery, and of those the ones a
+                                            // next present pushed out late (present(); the 5 s pacing line)
+ClkrstSession g_clockSessions[3];
+int g_clockSessionsOpen = 0;
+void close_clock_sessions() {
+    while (g_clockSessionsOpen > 0) clkrstCloseSession(&g_clockSessions[--g_clockSessionsOpen]);
+}
+}  // namespace
+extern "C" int __real_atexit(void (*f)(void));
+extern "C" int __wrap_atexit(void (*f)(void)) {
+    if (g_inDkCreate && g_dkAtExitCount < 4) g_dkAtExit[g_dkAtExitCount++] = f;
+    return __real_atexit(f);
+}
+// (local, quit to hbmenu) libnx's exit runs the destructor functions (the default window's teardown may be one of
+// them) and then userAppExit, before it closes its services and the SD card: each step is written to the log, so a
+// crash there shows where (the crash handler can still write until the SD card is closed)
+static void quit_line(const char* text) {
+    if (g_quitting) log_crash_write(text, strlen(text));
+}
+extern "C" void __real___libc_fini_array(void);
+extern "C" void __wrap___libc_fini_array(void) {
+    quit_line("[quit] libnx exit: running the destructor functions\n");
+    __real___libc_fini_array();
+    quit_line("[quit] libnx exit: destructor functions done\n");
+}
+// (local, quit to hbmenu) libounce's own exit (init_malloc.o: __libnx_exit, then __appExit), step by step and
+// in the same calls, but with the SD card closed last, so every step but the jump to the loader is logged.
+// libounce_core: __appExit = userAppExit, __nx_gpu_exit (none here), __nx_win_exit (the Switch 2 display layer),
+// fsdevUnmountAll, fsExit, timeExit, hidExit, appletExit, smExit; then __libnx_exit: _serviceGuardCloseAll (every
+// service still open), _gsvSyncExit (the GPU sync session), _threadReleaseExited (stacks of ended threads), and
+// __nx_exit to the loader. Both are weak there;
+// this replaces them for every exit of the program
+extern "C" {
+void __nx_win_exit(void);
+void _gsvSyncExit(void);
+void _threadReleaseExited(void);
+void __nx_exit(Result rc, LoaderReturnFn ret) NX_NORETURN;
+void __libnx_exit(int rc) NX_NORETURN;
+}
+// (local, quit to hbmenu) the GPU supervisor's root (gsv) closed for good: libounce's gsvInitialize in the next
+// program waits for as long as the previous root is still open (hbmenu on a black screen). It is closed by then;
+// this only makes sure
+static void quit_close_gsv() {
+    for (int i = 0; i < 16 && gsvGetServiceSession()->session != INVALID_HANDLE && gsvGetServiceSession()->session != 0; i++)
+        gsvExit();
+}
+
+// (local, quit to hbmenu, stage 1) shaped as KaiKart's return to hbmenu (kaihen_platform.c __appExit): the SD card
+// stays mounted (unmounting it with other threads still around crashed there; hbmenu opens its own file system
+// session), the loader's sm session is closed as it was given (no swap, sm_session_switch2.c), and nothing else is
+// force-closed. The log stays open to the last step, so a log that ends before "handing back" shows the step
+void __libnx_exit(int rc) {
+    quit_line("[quit] libnx exit: the display layer (vi2)\n");
+    __nx_win_exit();
+    quit_line("[quit] libnx exit: the GPU sync session (gsv)\n");
+    _gsvSyncExit();
+    if (g_quitting) quit_close_gsv();
+    quit_line("[quit] libnx exit: time service\n");
+    timeExit();
+    quit_line("[quit] libnx exit: input\n");
+    hidExit();
+    quit_line("[quit] libnx exit: applet\n");
+    appletExit();
+    quit_line("[quit] libnx exit: stacks of ended threads\n");
+    _threadReleaseExited();
+    quit_line("[quit] libnx exit: sm (the SD card stays mounted)\n");
+    smExit();
+    // (as libounce's own __libnx_exit: under hbloader the process outlives the program, so a session left open would
+    // stay open for the next program; hbmenu then cannot open its own). The SD card's file system and the log file are
+    // sessions of their own and stay open
+    // the services this program opens, closed one at a time with a line before each, so a hang shows which one (an
+    // exit of a service that is not open does nothing)
+    struct { const char* line; void (*exit)(void); } closes[] = {
+        {"[quit] libnx exit: closing apm (the GPU profile)\n", apmExit},
+        {"[quit] libnx exit: closing the clock sessions (clkrst, the stats line's clocks)\n", close_clock_sessions},
+        {"[quit] libnx exit: closing clkrst (clock overrides)\n", clkrstExit},
+        {"[quit] libnx exit: closing pcv (clock overrides)\n", pcvExit},
+        {"[quit] libnx exit: closing setsys\n", setsysExit},
+        {"[quit] libnx exit: closing set\n", setExit},
+        {"[quit] libnx exit: closing audout\n", audoutExit},
+        {"[quit] libnx exit: closing lbl\n", lblExit},
+        {"[quit] libnx exit: closing caps:sc\n", capsscExit},
+        {"[quit] libnx exit: closing vi\n", viExit},
+        {"[quit] libnx exit: closing nvfence\n", nvFenceExit},
+        {"[quit] libnx exit: closing nvmap\n", nvMapExit},
+        {"[quit] libnx exit: closing nvdrv\n", nvExit},
+    };
+    for (const auto& c : closes) {
+        quit_line(c.line);
+        c.exit();
+    }
+    // fs stays open while anything can still write to the card (the log, its writer thread): closing it there hung
+    // (2026-11-24)
+    quit_line("[quit] libnx exit: closing the SD card and fs, then handing back to the loader (the log ends here)\n");
+    if (g_quitting)
+        if (const int fd = fileno(stderr); fd >= 0) close(fd);  // (the log file: nothing writes to the card after this)
+    // (2026-11-24) the SD card and fs closed, now that every thread has ended: under hbloader the process outlives
+    // the program, so a file system session left open stayed open for good, one more per launch, until a later
+    // launch's fsInitialize failed and libnx aborted before the log opened (error 2162-0002 after 8 or 9 quits)
+    fsdevUnmountAll();
+    fsExit();
+    __nx_exit(rc, envGetExitFuncPtr());
+}
 
 // the renderer's own shaders, compiled by uam at build time (CMakeLists.txt, gfx/deko/shaders)
 #include "depth_fsh_dksh.h"
@@ -79,9 +236,12 @@ std::atomic<int> g_opMode{-1};
 // 1920x1080) forces that size in both modes, for A/B tests in handheld. The game renders its picture at the
 // internal resolution of the mode's picture profile (settings_switch.h; docked 1.5x = 1920x1080 by default, lower
 // while dynamic resolution needs it): the present pass scales it into the window.
+// (local, Batch 2) on Switch 2 the handheld screen is 1920x1080 too, so handheld also gets a 1920x1080 window
+// (the 1.5x picture shown 1:1); WWHD_DK_HANDHELD_1080=0 keeps the Switch 1 handheld 1280x720.
 struct WindowConfig {
     int mode = 1;  // 0 always 1280x720, 1 by the operation mode, 2 forced
     uint32_t w = 0, h = 0;
+    bool handheld1080 = false;
 };
 const WindowConfig& window_config() {
     static const WindowConfig c = [] {
@@ -97,8 +257,16 @@ const WindowConfig& window_config() {
         }
         if (c.mode != 2)
             if (const char* e = getenv("WWHD_DK_DOCKED_1080"); e && *e == '0') c.mode = 0;
+#ifdef __SWITCH2__
+        if (c.mode == 1) {
+            const char* e = getenv("WWHD_DK_HANDHELD_1080");
+            c.handheld1080 = !(e && *e == '0');
+        }
+#endif
         if (c.mode == 2)
             LOG("[dk] window: %ux%u in both modes (WWHD_DK_WINDOW); the game's 1280x720 picture is scaled into it", c.w, c.h);
+        else if (c.mode == 1 && c.handheld1080)
+            LOG("[dk] window: 1920x1080 docked and handheld (Switch 2 screen; WWHD_DK_HANDHELD_1080=0: handheld 1280x720)");
         else if (c.mode == 1)
             LOG("[dk] window: docked 1920x1080, handheld 1280x720, the swapchain recreated when the mode changes; the game's "
                 "1280x720 picture is scaled into it (WWHD_DK_DOCKED_1080=0: 1280x720 always, the old path)");
@@ -115,7 +283,7 @@ void window_wanted(uint32_t& w, uint32_t& h) {
         h = c.h;
         return;
     }
-    const bool big = c.mode == 1 && g_opMode.load(std::memory_order_relaxed) == 1;
+    const bool big = c.mode == 1 && (c.handheld1080 || g_opMode.load(std::memory_order_relaxed) == 1);
     w = big ? 1920 : 1280;
     h = big ? 1080 : 720;
 }
@@ -231,6 +399,15 @@ void init_swapchain() {
     }
     init_image(g_depth, g_depthMem, DkImageFormat_Z24S8, DkImageFlags_UsageRender | DkImageFlags_HwCompression,
                "present pass depth buffer (Z24S8)");
+#ifdef __SWITCH2__
+    // (local, Batch 2) the window's own size to the images' (it stayed 1280x720 with 1920x1080 images, leaving the
+    // compositor to scale); both modes the same, as the swapchain is recreated when the size changes.
+    // WWHD_DK_MODE_DIMS=0 leaves the window's size to libounce, as before
+    if (const char* e = getenv("WWHD_DK_MODE_DIMS"); !(e && *e == '0')) {
+        const Result mrc = nwindowSetModeDimensions(nwindowGetDefault(), g_winW, g_winH, g_winW, g_winH);
+        if (R_FAILED(mrc)) LOG("[dk] window: nwindowSetModeDimensions %ux%u: rc 0x%X", g_winW, g_winH, mrc);
+    }
+#endif
     DkSwapchainMaker m;
     dkSwapchainMakerDefaults(&m, R.device, nwindowGetDefault(), images, kSwapImages);
     LOG("[dk] creating the swapchain on the default window");
@@ -517,6 +694,9 @@ struct PresentUbo {  // present_fsh.glsl, std140
 std::atomic<int> g_padRect[4] = {0, 0, 0, 0};
 std::atomic<bool> g_gamepadView{true};  // the GamePad picture (the controller acts as the GamePad by default)
 std::atomic<bool> g_fsr{false};  // FSR 1's EASU for a picture smaller than the window (gfxsw::fsr)
+// (local) Night mode (gfxsw::night_mode): a warm tint with less blue in the present pass, its strength in percent
+std::atomic<bool> g_nightOn{false};
+std::atomic<int> g_nightStrength{50};
 std::atomic<bool> g_gamepadPip{false};  // the GamePad picture in a corner of the TV's (gfxsw::gamepad_pip)
 // FSR's taps expect values in 0..1 and the exposure after them (present_fsh.glsl): UNORM and sRGB pictures only.
 // (FormatInfo::FLOAT is the type the shader sees: UNORM, SNORM and float formats alike)
@@ -564,7 +744,9 @@ bool draw_picture(const PresentSource& src, bool capture, bool corner = false) {
             fsr == 1 ? "EASU upscale" : fsr == 2 ? "RCAS sharpening" : "not applied", pad ? "GamePad" : "TV", src.pw, src.ph,
             unorm ? "" : ", not UNORM", w, h);
     }
-    PresentUbo p{{g.exposure, g.contrast, g.saturation, g.gamma}, {encode ? 1 : 0, src.srgb ? 1 : 0, fsr, 0}};
+    // (local) encode.w: Night mode's strength in percent (0: off; never in captures, so debug pictures keep the game's colours)
+    const int night = !capture && g_nightOn.load(std::memory_order_relaxed) ? g_nightStrength.load(std::memory_order_relaxed) : 0;
+    PresentUbo p{{g.exposure, g.contrast, g.saturation, g.gamma}, {encode ? 1 : 0, src.srgb ? 1 : 0, fsr, night}};
     memcpy(u.cpu, &p, sizeof p);
     static int encoded = -1;
     if (!pad && int(encode) * 2 + int(src.srgb) != encoded) {
@@ -595,7 +777,7 @@ bool draw_picture(const PresentSource& src, bool capture, bool corner = false) {
 // (8.0.0+) or pcv; nothing if the game may use neither.
 std::string clock_report() {
     static int state = 0;  // 0: not tried, 1: clkrst, 2: pcv, -1: unavailable
-    static ClkrstSession sessions[3];
+    ClkrstSession* const sessions = g_clockSessions;  // (local, quit to hbmenu) closed at quit: close_clock_sessions
     static const PcvModuleId ids[3] = {PcvModuleId_CpuBus, PcvModuleId_GPU, PcvModuleId_EMC};
     static const PcvModule modules[3] = {PcvModule_CpuBus, PcvModule_GPU, PcvModule_EMC};
     if (state == 0) {
@@ -603,8 +785,12 @@ std::string clock_report() {
         if (hosversionAtLeast(8, 0, 0)) {
             if (R_SUCCEEDED(clkrstInitialize())) {
                 bool ok = true;
-                for (int i = 0; i < 3 && ok; i++) ok = R_SUCCEEDED(clkrstOpenSession(&sessions[i], ids[i], 3));
+                for (int i = 0; i < 3 && ok; i++) {
+                    ok = R_SUCCEEDED(clkrstOpenSession(&sessions[i], ids[i], 3));
+                    if (ok) g_clockSessionsOpen = i + 1;
+                }
                 if (ok) state = 1;
+                else close_clock_sessions();
             }
         } else if (R_SUCCEEDED(pcvInitialize()))
             state = 2;
@@ -835,6 +1021,7 @@ struct GpuPasses {
     void collect() {  // the previous sampled frame's results
         if (marks.size() < 2) {
             marks.clear();
+            drawMarks.clear();
             return;
         }
         std::vector<uint64_t> t(marks.size());
@@ -844,6 +1031,7 @@ struct GpuPasses {
             if (!t[i] || (i && t[i] < t[i - 1])) {
                 incomplete++;
                 marks.clear();
+                drawMarks.clear();
                 return;
             }
         }
@@ -861,6 +1049,7 @@ struct GpuPasses {
         collected++;
         frames++;
         marks.clear();
+        collect_draws(k);  // (local, 120 fps)
     }
     // begin_commands of `frame`, before anything of the frame is recorded
     void frame_start(uint64_t frame) {
@@ -879,10 +1068,11 @@ struct GpuPasses {
         dkQueueFlush(R.queue);
     }
     void mark(const char* kind, const Surface* color, const Surface* depth) {
-        if (marks.size() >= kSlots) {
+        drawPass = false;  // (local, 120 fps) a new pass: per-draw timing only if it is a color-only draw pass
+        if (marks.size() >= kDrawSlot0) {
             if (!fullLogged) {
                 fullLogged = true;
-                LOG("[dk] GPU passes: more than %u marks in frame %llu; the rest of it is not timed", kSlots,
+                LOG("[dk] GPU passes: more than %u marks in frame %llu; the rest of it is not timed", kDrawSlot0,
                     (unsigned long long)R.frame + 1);
             }
             return;
@@ -899,10 +1089,102 @@ struct GpuPasses {
         memset(query_memory().cpu + size_t(slot) * 16, 0, 16);
         dkCmdBufReportCounter(R.cmd, DkCounter_Timestamp, query_memory().gpu + DkGpuAddr(slot) * 16);
         marks.push_back({slot, label, R.drawCount, now_ns()});
+        // (local, 120 fps) a draw pass into color targets without a depth buffer (full-screen effects: the sea's
+        // and sky's passes among them) is timed draw by draw, from this mark on
+        if (gpu_draw_timing() && !strcmp(kind, "draw") && color && !depth && draw_slot_mark(label, 0, 0, 0, 0, true))
+            drawPass = true;
+    }
+    // (local, 120 fps) per-draw GPU time in color-only draw passes of the sampled frames (upper half of the query
+    // slots): a timestamp after each draw; a draw's time is the gap to the mark before it. Approximate where the
+    // GPU overlaps draws, but a draw that costs milliseconds stands out. Reported every 5 s ('[dk] GPU draws')
+    static constexpr uint32_t kDrawSlot0 = kSlots / 2;
+    // the per-draw timing is a diagnostic: off unless WWHD_DK_GPU_DRAWS=1 ([dev]); the passes are timed either way
+    static bool gpu_draw_timing() {
+        static const bool on = [] { const char* e = getenv("WWHD_DK_GPU_DRAWS"); return e && atoi(e) != 0; }();
+        return on;
+    }
+    struct DrawMark {
+        uint32_t slot;
+        bool start;  // the pass's start (no draw)
+        uint32_t ps, vs, count, instances;
+        std::string pass;
+    };
+    std::vector<DrawMark> drawMarks;
+    bool drawPass = false, drawFullLogged = false;
+    struct DrawTotal {
+        double ms = 0;
+        uint64_t draws = 0, vertices = 0;
+    };
+    std::unordered_map<std::string, DrawTotal> drawTotals;  // by "pass | ps vs"
+    uint64_t drawFrames = 0;
+    bool draw_slot_mark(const std::string& pass, uint32_t ps, uint32_t vs, uint32_t count, uint32_t instances, bool start) {
+        const uint32_t slot = kDrawSlot0 + uint32_t(drawMarks.size());
+        if (slot >= kSlots) {
+            if (!drawFullLogged) {
+                drawFullLogged = true;
+                LOG("[dk] GPU draws: more than %u timed draws in frame %llu; the rest are not timed", kSlots - kDrawSlot0,
+                    (unsigned long long)R.frame + 1);
+            }
+            return false;
+        }
+        memset(query_memory().cpu + size_t(slot) * 16, 0, 16);
+        dkCmdBufReportCounter(R.cmd, DkCounter_Timestamp, query_memory().gpu + DkGpuAddr(slot) * 16);
+        drawMarks.push_back({slot, start, ps, vs, count, instances, pass});
+        return true;
+    }
+    void draw_mark(uint32_t ps, uint32_t vs, uint32_t count, uint32_t instances) {
+        if (!drawPass || marks.empty()) return;
+        if (!draw_slot_mark(marks.back().label, ps, vs, count, instances, false)) drawPass = false;
+    }
+    void collect_draws(double k) {
+        int64_t prev = -1;
+        for (const DrawMark& d : drawMarks) {
+            const uint64_t t = timestamp(d.slot);
+            if (!t) break;  // not written (the frame's timestamps were incomplete): the rest is skipped
+            if (!d.start && prev >= 0 && t >= uint64_t(prev)) {
+                char key[160];
+                snprintf(key, sizeof key, "%s | ps %08X vs %08X", d.pass.c_str(), d.ps, d.vs);
+                DrawTotal& x = drawTotals[key];
+                x.ms += double(t - uint64_t(prev)) * k;
+                x.draws++;
+                x.vertices += uint64_t(d.count) * std::max<uint32_t>(d.instances, 1);
+            }
+            prev = int64_t(t);
+        }
+        drawMarks.clear();
+        drawFrames++;
+    }
+    std::string draw_report() {
+        if (!drawFrames || drawTotals.empty()) {
+            drawFrames = 0;
+            return "";
+        }
+        std::vector<std::pair<double, std::string>> v;
+        double sum = 0;
+        for (auto& [key, t] : drawTotals) {
+            v.push_back({t.ms / double(drawFrames), key});
+            sum += t.ms;
+        }
+        std::sort(v.rbegin(), v.rend());
+        char head[160];
+        snprintf(head, sizeof head, "%.1f ms a frame in color-only passes, %zu kinds of draws (%llu sampled frames); costliest:",
+                 sum / double(drawFrames), drawTotals.size(), (unsigned long long)drawFrames);
+        std::string out = head;
+        for (size_t i = 0; i < v.size() && i < 8; i++) {
+            const DrawTotal& t = drawTotals[v[i].second];
+            char item[256];
+            snprintf(item, sizeof item, " %s%s %.2f ms (%.1f draws, %.0f vertices)", i ? ";" : "", v[i].second.c_str(),
+                     v[i].first, double(t.draws) / double(drawFrames), double(t.vertices) / double(drawFrames));
+            out += item;
+        }
+        drawTotals.clear();
+        drawFrames = 0;
+        return out;
     }
     void frame_end() {  // present, before the frame's fence
         if (!g_gpuPassSampling) return;
         mark("frame end", nullptr, nullptr);
+        drawPass = false;
         g_gpuPassSampling = false;
     }
     std::string report() {
@@ -963,6 +1245,7 @@ struct CoreIdle {
     std::atomic<uint64_t> idle{0}, at{0};  // the core's idle ticks, and when they were read (system ticks)
 };
 CoreIdle g_coreIdle[3];
+std::atomic<bool> g_samplerStop{false};  // (local, quit to hbmenu) the samplers end: quit_to_loader
 void core_sampler_start() {
     static Thread threads[3];
     for (int core = 0; core < 3; core++) {
@@ -976,7 +1259,10 @@ void core_sampler_start() {
                         c.idle.store(idle, std::memory_order_relaxed);
                         c.at.store(armGetSystemTick(), std::memory_order_release);
                     }
-                    svcSleepThread(1'000'000'000ll);
+                    for (int i = 0; i < 10; i++) {  // a second, in steps the quit can end
+                        if (g_samplerStop.load(std::memory_order_acquire)) return;
+                        svcSleepThread(100'000'000ll);
+                    }
                 }
             },
             reinterpret_cast<void*>(uintptr_t(core)), nullptr, 0x4000, 0x20, core);
@@ -1121,8 +1407,11 @@ void frame_stats() {
         }
         R.perf = {};  // (swap() takes the hitch base after present)
     }
-    LOG("[dk] pacing: %s", frame_pacing::report().c_str());  // (this fork, #23)
+    LOG("[dk] pacing: %s; held for even delivery %llu, of them out late %llu", frame_pacing::report().c_str(),
+        (unsigned long long)g_heldFrames, (unsigned long long)g_heldLate);  // (this fork, #23; local, 120 fps)
+    g_heldFrames = g_heldLate = 0;
     if (std::string passes = gpuPasses.report(); !passes.empty()) LOG("[dk] GPU passes: %s", passes.c_str());
+    if (std::string draws = gpuPasses.draw_report(); !draws.empty()) LOG("[dk] GPU draws: %s", draws.c_str());  // (local, 120 fps)
     if (std::string sync = sync_report(frames); !sync.empty()) LOG("[dk] GPU sync %s", sync.c_str());
     {  // (issue #145) the vertex copies on the copy thread
         const AsyncCopyStats a = async_copy_stats_take();
@@ -1201,6 +1490,10 @@ bool fxaa_pass(const SurfaceImage& src, const SurfaceImage& dst, bool linear) {
 void gpu_pass_mark(const char* kind, const Surface* color, const Surface* depth) {
     if (g_gpuPassSampling) gpuPasses.mark(kind, color, depth);
 }
+// (local, 120 fps) after each draw (draw.cpp): timed in sampled frames inside color-only draw passes
+void gpu_draw_mark(uint32_t psAddr, uint32_t vsAddr, uint32_t count, uint32_t instances) {
+    if (g_gpuPassSampling) gpuPasses.draw_mark(psAddr, vsAddr, count, instances);
+}
 
 // The frame's commands start here (dk.h): at the first GX2 command that records after a present, or at the
 // present itself when none did
@@ -1268,6 +1561,9 @@ void submit_commands(const char* why) {
     if (g_traceFrame) trace_event("submit (%s)", why);
 }
 
+bool quit_park_requested();             // (local, quit to hbmenu) below: the render thread ends at its next idle wait
+[[noreturn]] void quit_render_exit();   // or between two frames (swap)
+void copy_thread_quit();                // memory.cpp
 namespace {
 
 // (this fork, #67) lockstep frame hashes (lockstep.h): a tagged frame's shown picture (the GamePad's in GamePad play,
@@ -1301,7 +1597,45 @@ void lockstep_present(Surface* picture, bool held) {
 }
 
 // GX2 swap: the present pass into the next swapchain image
+// (local, 120 fps) even frame delivery (interp_pacing.h EvenSchedule; gx2_core.cpp sends each swap's intended frame
+// interval, interp.cpp frame_interval_ns: the step's length over its planned frames). deko3d had none of it, so
+// frames went to the display as soon as they were recorded: at 60 fps the in-between frame 8 ms after the logic
+// frame, then a 25 ms gap (2026-11-24, every 5 s line of a 120 fps test: half the presents under 12 ms, half 22-30).
+// Now a frame ready early is submitted to the GPU at once but handed to the display (dkQueuePresentImage) only at
+// its time: the render thread goes on with the next frame's commands, and gx2_core.cpp presents it when it is
+// due (render::present_due / service_present, checked while idle and before each draw). A frame still held when
+// the next frame's present comes goes out then. Never held longer than one interval (EvenSchedule)
+int64_t steady_now_ns() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+interp::pacing::EvenSchedule g_even;
+uint32_t g_nextIntervalNs = 0;  // the interval of the swap being executed (set_present_interval)
+struct HeldFlip {
+    bool pending = false;
+    int slot = 0;
+    int64_t due = 0;
+} g_held;
+void flip_now(int slot, int64_t due) {
+    {
+        Stage stage("deko3d: present");
+        check_queue("the present", R.frame);
+        dkQueuePresentImage(R.queue, g_swapchain, slot);
+    }
+    frame_pacing::on_flip();
+    if (due) g_even.presented(due, steady_now_ns());
+}
+void flip_held(bool late) {
+    if (!g_held.pending) return;
+    g_held.pending = false;
+    if (late) g_heldLate++;
+    flip_now(g_held.slot, g_held.due);
+}
+void set_present_interval(uint32_t ns, bool) { g_nextIntervalNs = ns; }
+int64_t present_due() { return g_held.pending ? g_held.due : 0; }
+void service_present() { flip_held(false); }
+
 void present() {
+    flip_held(true);  // (local, 120 fps) a frame still held: out now, before this one takes a swapchain image
     const uint64_t frame = R.frame + 1;
     const bool capture = capturing();
     const uint64_t t0 = now_ns();
@@ -1320,27 +1654,38 @@ void present() {
         // (this fork, #23) the swap interval of the pacing mode (frame_pacing.h): 1, or the game's
         static DkSwapchain set = nullptr;
         static uint32_t interval = 1;
-        static bool hz120 = false;
+        static int rate = 0;  // (local, Batch 2) the frame rate asked of VI2 (nwindowSetFrameRates); 0: the swap interval
         const uint32_t want = frame_pacing::swap_interval();
 #ifdef __SWITCH2__
-        const bool want120 = want == 1 && interp::interp_on() && interp::output_fps() == 120;
+        // (local, Batch 2) keyed on the chosen rate (interp::fps), not output_fps: output_fps is capped by the refresh
+        // rate VI2 reports, which is 60 until the 120 Hz request is made. 120 fps: every refresh at 120 Hz. 40 fps:
+        // 120 Hz too (40 divides it: each frame 3 refreshes, even), where the panel and the TV can. 30/60 fps keep the
+        // swap interval (libounce asks for VRR by default there). 240 fps stays on swap interval 0 (frame_pacing).
+        int wantRate = 0;
+        if (want >= 1 && interp::interp_on()) {
+            const int f = interp::fps();
+            if (f == 120) wantRate = 120;
+            else if (f == 40) wantRate = 40;
+        }
 #else
-        const bool want120 = false;
+        const int wantRate = 0;
 #endif
-        if (set != g_swapchain || want != interval || want120 != hz120) {
+        if (set != g_swapchain || want != interval || wantRate != rate) {
 #ifdef __SWITCH2__
-            if (want120) {
-                const Result rc = nwindowSetFrameRates(nwindowGetDefault(), 0, 0, true);
-                LOG("[dk] frame %llu: every refresh at the highest rate: rc 0x%x", (unsigned long long)frame, rc);
+            if (wantRate) {
+                const u32 r = wantRate == 120 ? 0 : u32(wantRate);  // 0: the display's highest rate
+                const Result rc = nwindowSetFrameRates(nwindowGetDefault(), r, r, true);
+                LOG("[dk] frame %llu: %d fps asked of the display (nwindowSetFrameRates %u/%u, VRR): rc 0x%x",
+                    (unsigned long long)frame, wantRate, r, r, rc);
             } else
 #endif
             {
                 dkSwapchainSetSwapInterval(g_swapchain, want);
-                if (want != interval || want120 != hz120) LOG("[dk] frame %llu: swap interval %u", (unsigned long long)frame, want);
+                if (want != interval || wantRate != rate) LOG("[dk] frame %llu: swap interval %u", (unsigned long long)frame, want);
             }
             set = g_swapchain;
             interval = want;
-            hz120 = want120;
+            rate = wantRate;
             frame_pacing::set_interval(want);
         }
     }
@@ -1451,9 +1796,15 @@ void present() {
     stream_copies_finish();  // (issue #145) the copy thread's bytes before the GPU can read them
     dkQueueSubmitCommands(R.queue, dkCmdBufFinishList(R.cmd));
     {
-        Stage stage("deko3d: present");
-        check_queue("the present", frame);
-        dkQueuePresentImage(R.queue, g_swapchain, slot);
+        // (local, 120 fps) even frame delivery (above): held when it is ready more than 0.3 ms before its time
+        const int64_t ready = steady_now_ns();
+        const int64_t due = g_nextIntervalNs ? g_even.plan(ready, int64_t(g_nextIntervalNs)) : (g_even.reset(), 0);
+        if (due > ready + 300'000) {
+            dkQueueFlush(R.queue);  // the GPU starts on it now
+            g_held = {true, slot, due};
+            g_heldFrames++;
+        } else
+            flip_now(slot, due);
     }
     // (this fork) the frame rate for the console's overlays (SaltyNX's block; the game's picture is 720p x the scale)
     saltynx::frame(uint32_t(1280.0f * res_scale() + 0.5f), uint32_t(720.0f * res_scale() + 0.5f), g_winW, g_winH);
@@ -1519,7 +1870,13 @@ void check_hitch(uint64_t now) {
     lastRenderWait = renderWait;
 }
 
+// (local, quit to hbmenu) the render thread parks here, between frames, when Quit returns to the homebrew loader
+// (quit_to_loader): no swapchain image is held and no deko3d call is in progress, so the queue, the swapchain
+// and the device can go; it ends there (quit_render_exit) and never runs again
+std::atomic<bool> g_quitPark{false}, g_quitParked{false};
+
 void swap() {
+    if (g_quitPark.load(std::memory_order_acquire)) quit_render_exit();  // (between frames: nothing in flight)
     const uint64_t start = now_ns();
     check_hitch(start);
     if (R.frame == 120) thread_sampler::start_flagged();  // (this fork) logs/hitch_profile.flag: the hitch mode
@@ -1621,6 +1978,7 @@ void init() {
     dm.flags = DkDeviceFlags_OriginUpperLeft | DkDeviceFlags_DepthZeroToOne;
     LOG("[dk] creating the device (deko3d %s library)", kDebugLib ? "debug" : "release");
     log_flush();  // deko3d aborts when a creation fails, without returning (debug_message)
+    g_inDkCreate = true;  // (local, quit to hbmenu) deko3d's atexit handler is kept (__wrap_atexit)
     R.device = dkDeviceCreate(&dm);
     LOG("[dk] device created: flags 0x%X (origin upper left, depth 0 to 1, clip-space y up: the renderer's shaders "
         "negate y)", dm.flags);
@@ -1639,6 +1997,7 @@ void init() {
     LOG("[dk] creating the queue");
     log_flush();
     R.queue = dkQueueCreate(&qm);
+    g_inDkCreate = false;
     LOG("[dk] queue created: graphics, command memory %u KiB", qm.commandMemorySize >> 10);
     LOG("[dk] zcull: %s (WWHD_DK_ZCULL=0 turns it off: without the invalidate before depth-biased draws, ground "
         "decals such as Outset's grass lost whole 4x8-pixel tiles; gfx/gl's driver never uses zcull)",
@@ -1655,21 +2014,192 @@ void init() {
     input::init();
 }
 
+#ifdef __SWITCH2__
+// (local, Batch 2) the display's refresh rate from VI2, once a second (the Switch 1 vi vsync event that frame_pacing
+// used is refused on Switch 2): logged when it changes, and given to frame interpolation (interp::set_display_hz:
+// the drawn rate is capped to what the screen shows; 40 fps notes an uneven 60 Hz screen). WWHD_VI2_HZ=0: logged
+// only. Polled rather than waited on: libounce's default window owns the refresh-rate event.
+void poll_display_rate() {
+    static const bool feed = [] { const char* e = getenv("WWHD_VI2_HZ"); return !(e && *e == '0'); }();
+    static uint64_t next = 0;
+    static u32 lastHz = 0;
+    static int lastVrr = -1;
+    static bool failed = false;
+    const uint64_t t = now_ns();
+    if (failed || t < next) return;
+    next = t + 1'000'000'000ull;
+    Vi2Display* d = nullptr;
+    u32 hz = 0;
+    bool vrr = false;
+    Result rc = nwindowGetVi2Display(nwindowGetDefault(), &d);
+    if (R_SUCCEEDED(rc)) rc = vi2QueryDisplayRefreshRate(d, &hz, &vrr);
+    if (R_FAILED(rc)) {
+        failed = true;
+        LOG("[dk] display rate: VI2 refused the query (rc 0x%X): not read again", rc);
+        return;
+    }
+    if (hz == lastHz && int(vrr) == lastVrr) return;
+    if (lastVrr < 0) {
+        Vi2DisplayModeCapability cap{};
+        if (R_SUCCEEDED(vi2QueryDisplayModeCapability(d, &cap)))
+            LOG("[dk] display: modes 0x%llx (60 Hz %s, 120 Hz %s, VRR %s)", (unsigned long long)cap.refresh_rates,
+                cap.refresh_rates & 1 ? "yes" : "no", cap.refresh_rates & 2 ? "yes" : "no",
+                cap.refresh_rates >> 63 ? "yes" : "no");
+    }
+    LOG("[dk] display rate: %u Hz, VRR %s (VI2)%s", hz, vrr ? "on" : "off", feed ? "" : " (WWHD_VI2_HZ=0: not used)");
+    lastHz = hz;
+    lastVrr = vrr;
+    if (feed) {
+        interp::set_display_hz(int(hz));
+        interp::set_display_vrr(vrr);  // (local, 120 fps) a VRR screen shows any frame count per step evenly
+    }
+}
+#endif
+
+// (local, quit to hbmenu) Quit returns to the homebrew loader, which shows hbmenu, instead of closing the title
+// (run_main_loop: whenever a loader started the program; WWHD_QUIT_LOADER=0 closes the title instead). The loader
+// starts the next program in this same process. Here: the render thread parks between
+// frames, the GPU finishes, the swapchain, memory blocks, queue and device go (the swapchain gives the window's
+// buffers back; the device closes nvdrv), audout and the other services close, and _exit returns to the loader
+// through libnx's own exit (__libnx_exit above) without the C++ destructors. The loader itself deals with the
+// threads left behind (stage 1: they are no longer paused here). Returns false, with nothing undone, when the
+// render thread does not park: the caller closes the title instead
+bool quit_to_loader(bool park_render = true) {
+    if (kDebugLib) {  // the debug library stops on the memory blocks still allocated when the device goes
+        LOG("[quit] no return to the loader with the deko3d debug library; closing instead");
+        return false;
+    }
+    LOG("[quit] returning to the homebrew loader: the game's threads end first");
+    // (stage 2) the loader parks at most 32 threads a program leaves running over the whole session and ends the
+    // process past that, so no thread is left running: first each guest thread (and the alarm and AX frame service
+    // threads) ends itself (threads.cpp quit_guest_threads) while the render thread still serves them (a game thread
+    // waiting on a GX2 fence gives up at the quit); then the render thread ends at its idle wait, and after the GPU
+    // is gone the copy thread, the scheduler tick, the shader cache writer (at the save) and the log writer
+    {
+        const int left = threads::quit_guest_threads(2000, [](const char* l) { log_crash_write(l, strlen(l)); });
+        LOG("[quit] guest threads: %d still running after up to 2 s", left);
+    }
+    LOG("[quit] waiting for the render thread to end");
+    g_quitPark.store(true, std::memory_order_release);
+    const uint64_t until = now_ns() + 1'500'000'000ull;
+    while (park_render && !g_quitParked.load(std::memory_order_acquire) && now_ns() < until) svcSleepThread(5'000'000);
+    if (park_render && !g_quitParked.load(std::memory_order_acquire)) {
+        LOG("[quit] the render thread did not end within 1.5 s; closing instead");
+        return false;
+    }
+    if (R.queue) dkQueueWaitIdle(R.queue);  // (no GPU objects yet in the early start-up test)
+    // (stage 1) the other threads keep running: kaiHEN's loader parks the ones a program leaves running (pauses
+    // them for good and unmaps their stacks itself) and releases the ones that ended. Pausing them here, or
+    // unmapping their stacks, made its own steps fail (ounce-hbloader clean_main.cpp unloadImage)
+    LOG("[quit] render thread parked, GPU idle; releasing the GPU, audio and services");
+    // from here each step is written straight to the log file (log_crash_write), so a log that ends early shows
+    // the step that failed
+    char line[160];
+    auto mark = [&line](const char* fmt, auto... a) {
+        const int n = snprintf(line, sizeof line, fmt, a...);
+        if (n > 0) log_crash_write(line, std::min<size_t>(size_t(n), sizeof line - 1));
+    };
+    mutexLock(&g_memBlocksMutex);  // kept: no block is created or destroyed by another thread from here on
+    if (g_swapchain) dkSwapchainDestroy(g_swapchain);
+    g_swapchain = nullptr;
+    mark("%s", "[quit] swapchain destroyed (the window's buffers given back)\n");
+    size_t blocks = 0;
+    if (g_memBlocks) {
+        blocks = g_memBlocks->size();
+        for (DkMemBlock b : *g_memBlocks) __real_dkMemBlockDestroy(b);
+        g_memBlocks->clear();
+    }
+    mark("[quit] %zu memory blocks destroyed\n", blocks);
+    if (R.queue) dkQueueDestroy(R.queue);
+    R.queue = nullptr;
+    mark("%s", "[quit] queue destroyed\n");
+    if (R.device) dkDeviceDestroy(R.device);
+    R.device = nullptr;
+    mark("%s", "[quit] device destroyed\n");
+    for (int i = 0; i < g_dkAtExitCount; i++) g_dkAtExit[i]();  // deko3d's GPU session (see __wrap_atexit)
+    mark("[quit] deko3d's GPU session closed (%d atexit handler(s) of its own run)\n", g_dkAtExitCount);
+    // the GPU driver's service (nv) holds a reference to the GPU supervisor (GSV root), whose closing the next program
+    // waits for (libounce gsvInitialize: hbmenu on a black screen): nv is closed here however many times it was opened
+    // (deko3d left it open once: 2026-11-24, the GSV root still open after the device went)
+    int nvCloses = 0;
+    while (serviceIsActive(nvGetServiceSession()) && nvCloses < 16) {
+        nvExit();
+        nvCloses++;
+    }
+    mark("[quit] nvdrv: %d close(s) needed%s\n", nvCloses,
+         serviceIsActive(nvGetServiceSession()) ? ", STILL OPEN after 16" : ", closed");
+    audio_switch::stop();
+    plExit();
+    psmExit();
+    // the game's files (shader caches, saves, settings) written out and closed before the hand-back, as KaiKart does
+    // (kaihen_platform.c __appExit): a buffered file left open (the shader cache is appended to all session) lost what
+    // it had not written yet, and could leave the file cut short. Only the log stays open; a thread that still writes
+    // to a closed file gets an error, nothing more
+    g_samplerStop.store(true, std::memory_order_release);  // the core load samplers
+    copy_thread_quit();  // (stage 2) the host's own threads end too (see above)
+    threads::quit_host_threads();
+    core_switch::stop_log_writer();
+    svcSleepThread(300'000'000);  // (the log writer wakes every 250 ms, the copy thread at once, the tick every 0.5 ms)
+    mark("%s", "[quit] host threads asked to end: copy thread, scheduler tick, log writer\n");
+    fflush(nullptr);
+    int closedFiles = 0;
+    for (int fd = 3; fd < 1024; fd++)
+        if (fd != fileno(stderr) && close(fd) == 0) closedFiles++;
+    mark("[quit] files written out and closed (%d)\n", closedFiles);
+    core_switch::release_guest_memory();  // guest page 0 writable again: the loader reuses this heap for the next program
+    mark("%s", "[quit] audio and services closed, guest memory given back; returning to the loader through libnx's exit\n");
+    g_quitting = true;
+    _exit(0);
+}
+
 void run_main_loop() {
     while (appletMainLoop() && !debug_switch::quit_requested()) {
         input::update();
         poll_operation_mode();    // docked / handheld: the window size (present recreates the swapchain)
+#ifdef __SWITCH2__
+        poll_display_rate();      // (local, Batch 2) VI2's refresh rate and VRR, once a second
+#endif
         hostui::run_posted();     // the settings overlay's changes, on this thread as on the desktop hosts
         switch_settings::tick();  // CPU / GPU clock overrides set again when the system changed them
         std::this_thread::sleep_for(std::chrono::milliseconds(4));
     }
     input::stop_rumble();
     LOG("[boot] host loop ended at frame %llu", (unsigned long long)std::atomic_ref<uint64_t>(R.frame).load());
+    // (local fix) an orderly exit. std::_Exit returned to the homebrew loader inside the same process,
+    // with the game's threads still running and the guest memory (svcMapPhysicalMemory on kaiHEN) still
+    // mapped, and the loader then failed ("There was a problem"). Now: the shader caches and screenshots
+    // are written (render::shutdown, as the desktop hosts do), an auto save being written is finished,
+    // the log is written and closed, and the whole process ends as HOME > Close does: every thread, the
+    // guest memory and every handle (GPU, audio, files) go with it.
+    ::render::shutdown();
+    ::ss::finish_auto_save();
+    // (local fix, 1b) an application that simply ends its process (svcExitProcess) is shown as crashed
+    // ("There was a problem, and the software needed to close"). A normal exit asks the system to close
+    // it (ISelfController::Exit, command 0, as libnx's own application exit does) and then waits: the
+    // system ends the process itself, and shows nothing. svcExitProcess stays as the fallback.
+    // (local, quit to hbmenu) started by a homebrew loader (hbmenu, kaiHEN's ounce-hbloader): Quit returns to it, and
+    // it shows hbmenu again (quit_to_loader; returns only if it could not). Started as a title of its own (an NSO,
+    // no loader to return to), or with WWHD_QUIT_LOADER=0: the system closes it as below
+    if (const char* e = getenv("WWHD_QUIT_LOADER"); !envIsNso() && !(e && *e == '0')) quit_to_loader();
+    LOG("[quit] asking the system to close the game (ISelfController::Exit)");
+    log_flush();
     fflush(stderr);
-    std::_Exit(0);
+    fclose(stderr);
+    if (R_SUCCEEDED(serviceDispatch(appletGetServiceSession_SelfController(), 0)))
+        for (;;) svcSleepThread(1'000'000'000ll);
+    svcExitProcess();
 }
 
 }  // namespace
+
+// (local, quit to hbmenu) the render thread ends when the quit asks it to park: at its idle wait for commands
+// (gx2_core.cpp render_thread_main) or between frames (swap), holding no deko3d object in use either way
+bool quit_park_requested() { return g_quitPark.load(std::memory_order_acquire); }
+void quit_render_exit() {
+    g_quitParked.store(true, std::memory_order_release);
+    svcExitThread();
+    for (;;) svcSleepThread(1'000'000'000ll);
+}
 
 const DkShader* shader(ShaderId id) { return g_shaderOk[id] ? &g_shaders[id] : nullptr; }
 
@@ -1704,6 +2234,12 @@ void set_async_copy_spin_us(int us) {
 void set_fsr(bool on) {
     if (gfxdk::g_fsr.exchange(on) != on) LOG("[dk] present: FSR 1 %s", on ? "on" : "off");
 }
+bool night_mode() { return gfxdk::g_nightOn.load(std::memory_order_relaxed); }
+void set_night_mode(bool on) {
+    if (gfxdk::g_nightOn.exchange(on) != on) LOG("[dk] present: Night mode %s", on ? "on" : "off");
+}
+int night_strength() { return gfxdk::g_nightStrength.load(std::memory_order_relaxed); }
+void set_night_strength(int percent) { gfxdk::g_nightStrength = std::clamp(percent, 10, 100); }
 bool gamepad_pip() { return gfxdk::g_gamepadPip.load(std::memory_order_relaxed); }
 void set_gamepad_pip(bool on) {
     if (gfxdk::g_gamepadPip.exchange(on) != on) LOG("[dk] window: GamePad picture in the corner %s", on ? "on" : "off");
@@ -1846,6 +2382,9 @@ const Backend& deko3d_backend() {
             guarded("scan copy", [&] { gfxdk::copy_to_scan(cb, target); });
         };
         b.swap = gfxdk::swap;
+        b.set_present_interval = gfxdk::set_present_interval;  // (local, 120 fps) even frame delivery
+        b.present_due = gfxdk::present_due;
+        b.service_present = gfxdk::service_present;
         b.set_frame_aspect = [](float) {};
         b.target_aspect_factors = [](uint32_t, uint32_t, float& kx, float& ky) {
             kx = ky = 1.0f;

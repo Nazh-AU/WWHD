@@ -1,4 +1,5 @@
 #include <switch.h>
+#include <stdio.h>
 
 extern u32 __nx_applet_type;
 extern void __libnx_init_time(void);
@@ -7,33 +8,13 @@ extern bool __libnx_hosversion_is_set(void);
 extern void __nx_win_init(void) __attribute__((weak));
 extern void userAppInit(void) __attribute__((weak));
 
-static void replaceSmSession(void)
-{
-	if (smGetServiceOverride(smEncodeName("sm:")) == INVALID_HANDLE)
-		return;
-
-	Handle port;
-	if (R_FAILED(svcConnectToNamedPort(&port, "sm:")))
-		return;
-
-	Service fresh;
-	serviceCreate(&fresh, port);
-	u64 pidPlaceholder = 0;
-	if (R_FAILED(serviceDispatchIn(&fresh, 0, pidPlaceholder, .in_send_pid = true)))
-	{
-		serviceClose(&fresh);
-		return;
-	}
-
-	*smGetServiceSession() = fresh;
-}
-
 void __appInit(void)
 {
 	Result rc = smInitialize();
 	if (R_FAILED(rc))
 		diagAbortWithResult(MAKERESULT(Module_Libnx, LibnxError_InitFail_SM));
-	replaceSmSession();
+	// (local, quit to hbmenu) the loader's own sm session is kept, as KaiKart and Dusklight keep it: kaiHEN's loader
+	// gives each program a session of its own on HEN's SM proxy (ounce-hbloader prepareConfig), which it may close at exit
 
 	if (!__libnx_hosversion_is_set() && R_SUCCEEDED(setsysInitialize()))
 	{

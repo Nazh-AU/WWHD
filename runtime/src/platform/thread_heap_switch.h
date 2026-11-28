@@ -19,4 +19,13 @@ struct Stats {
     size_t chunksUsed = 0, chunksTotal = 0;
 };
 Stats stats();
+// (local, diagnosis of the start-up std::bad_alloc) newlib allocations that returned nothing: how many, and the
+// last one's size, alignment, errno and the heap's break then (for the crash report; no allocation to read it)
+struct Failure {
+    uint64_t count = 0;
+    size_t size = 0, align = 0;
+    int err = 0;
+    uintptr_t brk = 0;
+};
+Failure last_failure();
 }  // namespace thread_heap

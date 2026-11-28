@@ -131,6 +131,12 @@ bool g_waitForWorker = false;
 // black until the game was closed. The logos draw ~20-35 a frame; the title screen ~950, whose shaders (~250,
 // ~18 s) must not all wait: only its first 40 draws do. 0 = never.
 uint64_t g_bootWaitDraws = 40;
+// (local, Batch 2b) cores 4 and 5 only once start-up is over: the compiler's start-up (uam, glslang's built-in tables,
+// the self-test) on them, in parallel with the game creating its threads, was the one start-up crash (2026-11-23:
+// std::bad_alloc in glslang's pool allocator, a 4 MiB thread stack refused at the same moment, GBs of heap free).
+// Set when the start-up shader wait ends (shaders_draw_seen), or after the self-test when there is no such wait.
+std::atomic<bool> g_cores45Open{false};
+bool g_bootWaitAtStart = true;  // shaders_init: whether a start-up shader wait was set up
 uint64_t g_bootDraws = 0;  // in this frame
 // (this fork, #49) platform/shader_wait_switch.h: the game's main thread says when draws wait (an item shown, ...)
 std::atomic<bool> g_drawsWait{false};
@@ -346,6 +352,7 @@ struct CacheFile {
 CacheFile glFile{kGlCachePath}, localFile{kLocalPath}, transFile{kTransPath};
 std::mutex writerMutex;
 std::condition_variable writerCv;
+bool writerStop = false;  // (local, quit to hbmenu) under writerMutex: save_shader_cache ends the writer
 bool writerStarted = false;
 
 // writes what is pending (with writerMutex held by the caller's lock lk, released while writing)
@@ -365,7 +372,8 @@ void cache_writer() {
     host::set_thread_name("dk shader cache writer");
     std::unique_lock<std::mutex> lk(writerMutex);
     for (;;) {
-        writerCv.wait(lk, [] { return !glFile.pending.empty() || !localFile.pending.empty() || !transFile.pending.empty(); });
+        writerCv.wait(lk, [] { return writerStop || !glFile.pending.empty() || !localFile.pending.empty() || !transFile.pending.empty(); });
+        if (writerStop) return;  // (local, quit to hbmenu) save_shader_cache wrote what was pending
         lk.unlock();
         std::this_thread::sleep_for(std::chrono::seconds(1));  // the rest of a burst goes in the same write
         lk.lock();
@@ -708,7 +716,16 @@ void compile_job(Job& job, JobResult& r) {
 
 // (this fork) the cores a compile a draw waits for may use: 0 and 2 (core 1 runs the main thread and the guest
 // threads placed there, WWHD_CORE_LAYOUT), and 3 when the process has it (platform/cores_switch.h)
-int foreground_mask() { return cores::core3() ? 0xD : 0x5; }
+// (local, Batch 2) plus 4 and 5 when the process has them (cores::core45)
+bool cores45_now() { return cores::core45() && g_cores45Open.load(std::memory_order_relaxed); }
+int foreground_mask() { return (cores::core3() ? 0xD : 0x5) | (cores45_now() ? 0x30 : 0); }
+// where background jobs go: cores 4 and 5, else core 3, else core 0; and the preferred core of that mask
+int background_mask() { return cores45_now() ? 0x30 : cores::core3() ? 0x8 : 0x1; }
+int background_core() { return cores45_now() ? 4 : cores::core3() ? 3 : 0; }
+void open_cores45(const char* why) {
+    if (!cores::core45() || g_cores45Open.exchange(true)) return;
+    LOG("[dk] shader compiler: cores 4 and 5 open from now (%s)", why);
+}
 
 void worker_main(void*) {
     svcSetThreadCoreMask(CUR_THREAD_HANDLE, 2, foreground_mask());
@@ -733,12 +750,16 @@ void worker_main(void*) {
         LOG("[dk] shader worker: uam ready (init %.0f ms; self-test vertex shader %zu bytes of DKSH in %.0f ms); "
             "priority 0x%X, cores %s, %zu MiB stack",
             double(t1 - t0) / 1e6, test.dksh.size(), double(t2 - t1) / 1e6, kWorkerPriority,
-            cores::core3() ? "0, 2 and 3 (background jobs: core 3)" : "0 and 2", kWorkerStack >> 20);
+            cores::core45() ? (cores::core3() ? "0, 2 and 3, plus 4 and 5 after start-up (background jobs there)" : "0 and 2, plus 4 and 5 after start-up (background jobs there)")
+                            : cores::core3() ? "0, 2 and 3 (background jobs: core 3)" : "0 and 2",
+            kWorkerStack >> 20);
     else
         LOG("[dk] shader worker: uam's SELF-TEST FAILED (%.0f ms): %s -- new shaders will likely fail too",
             double(t2 - t1) / 1e6, test.log.c_str());
+    if (!g_bootWaitAtStart) open_cores45("self-test done, no start-up shader wait");
     std::unique_lock<std::mutex> lk(workerMutex);
     workerReady = true;
+    doneCv.notify_all();  // (local) shaders_init waits for this (the start-up crash, see there)
     for (;;) {
         // (this fork) while the list's thread has paused the background (the game below its frame rate), only jobs a
         // draw asked for are taken
@@ -760,9 +781,9 @@ void worker_main(void*) {
         // (this fork, docs/core3-plan.md) with core 3: background jobs there, nothing else of the game's runs on it
         static int mask = foreground_mask();
         const bool fast = g_bgFast.load(std::memory_order_relaxed);
-        const int bgMask = cores::core3() ? 0x8 : 0x1;
+        const int bgMask = background_mask();
         const int want = job.background && !fast ? bgMask : foreground_mask();
-        if (want != mask) svcSetThreadCoreMask(CUR_THREAD_HANDLE, want == bgMask ? (bgMask == 0x8 ? 3 : 0) : -1, mask = want);
+        if (want != mask) svcSetThreadCoreMask(CUR_THREAD_HANDLE, want == bgMask ? background_core() : -1, mask = want);
         const uint64_t c0 = now_ns();
         compile_job(job, r);
         const uint64_t took = now_ns() - c0;
@@ -780,7 +801,7 @@ void worker_main(void*) {
                 const int d = e && *e ? atoi(e) : 0;
                 return d <= 0 ? 0 : d < 5 ? 5 : d > 100 ? 100 : d;
             }();
-            const int duty = envDuty ? envDuty : cores::core3() ? 100 : 50;  // (core 3: no game thread to yield to)
+            const int duty = envDuty ? envDuty : cores::core3() || cores::core45() ? 100 : 50;  // (cores 3-5: no game thread to yield to)
             if (duty < 100)
                 workerCv.wait_for(lk, std::chrono::nanoseconds(took * uint64_t(100 - duty) / uint64_t(duty)),
                                   [] { return workerStop || foregroundQueued > 0; });
@@ -816,6 +837,11 @@ void helper_main(void* arg) {
         foregroundQueued--;
         helpersBusy++;
         lk.unlock();
+        {
+            // (local, Batch 2b) the cores follow foreground_mask (4 and 5 join once start-up is over)
+            thread_local int hmask = -1;
+            if (const int m = foreground_mask(); m != hmask) svcSetThreadCoreMask(CUR_THREAD_HANDLE, -1, hmask = m);
+        }
         JobResult r;
         compile_job(job, r);
         lk.lock();
@@ -839,7 +865,7 @@ void start_helpers() {
         }
         helperStarted[i] = true;
         LOG("[dk] shader helper thread %d started (cores %s, %zu MiB stack; compile threads: %s)", i + 1,
-            cores::core3() ? "0, 2 and 3" : "0 and 2", kWorkerStack >> 20, g_compileThreads.load() == kAuto ? "auto, more while draws wait" : "fixed");
+            cores::core45() ? (cores::core3() ? "0, 2 and 3, plus 4 and 5 after start-up" : "0 and 2, plus 4 and 5 after start-up") : cores::core3() ? "0, 2 and 3" : "0 and 2", kWorkerStack >> 20, g_compileThreads.load() == kAuto ? "auto, more while draws wait" : "fixed");
     }
 }
 
@@ -1444,6 +1470,7 @@ void shaders_draw_seen() {
     g_bootWaitDraws = 0;
     g_waitForWorker = false;
     LOG("[dk] start-up shader wait over (a frame with %llu draws)", (unsigned long long)g_bootDraws);
+    open_cores45("start-up shader wait over");
 }
 
 void reset_shader_memoization() {
@@ -1475,6 +1502,7 @@ void shaders_init(void (*progress)(size_t done, size_t total)) {
             LOG("[dk] start-up: draws wait for their shaders until a frame has %llu draws (one-time start-up draws; "
                 "WWHD_DK_SHADER_BOOT_WAIT)", (unsigned long long)g_bootWaitDraws);
         }
+        g_bootWaitAtStart = g_bootWaitDraws != 0;
         if (g_waitForWorker && !g_bootWaitDraws)
             LOG("[dk] shader budget off (WWHD_DK_SHADER_BUDGET=0): a draw whose shader is new waits for the compiler");
         else
@@ -1696,6 +1724,19 @@ void shaders_init(void (*progress)(size_t done, size_t total)) {
         host::start_thread(cache_writer, 128 << 10);
     }
     start_worker();
+    // (local) the start-up crash (2026-11-23): when the compiler's start-up (its heap, uam, glslang's tables, the
+    // self-test) ran while the game created its first threads, newlib's malloc refused ordinary requests (an
+    // 8 KiB pool page, a 4 MiB thread stack) with errno 0 and GBs of heap free, and the game aborted. Every
+    // crashing boot had the compiler starting late; every good one had it done first. So start-up waits for it
+    // (~0.2 s, at most 5 s). WWHD_DK_WORKER_SYNC=0: no wait, as before.
+    if (const char* e = getenv("WWHD_DK_WORKER_SYNC"); !(e && *e == '0')) {
+        const uint64_t t = now_ns();
+        std::unique_lock<std::mutex> lk(workerMutex);
+        const bool ready = doneCv.wait_for(lk, std::chrono::seconds(5), [] { return workerReady; });
+        lk.unlock();
+        LOG("[dk] start-up: %s the shader compiler's start-up (%.0f ms) before the game goes on (WWHD_DK_WORKER_SYNC=0: no wait)",
+            ready ? "waited for" : "gave up after 5 s on", double(now_ns() - t) / 1e6);
+    }
     log_heap("after the deko3d shader caches");
 }
 
@@ -1768,6 +1809,8 @@ void save_shader_cache() {
     write_pending(glFile, lk);
     write_pending(localFile, lk);
     write_pending(transFile, lk);
+    writerStop = true;  // (local, quit to hbmenu) the writer thread ends (nothing is written after this)
+    writerCv.notify_all();
     LOG("[dk] shader caches saved: %llu bytes to %s, %llu to %s this session", (unsigned long long)glFile.written,
         kGlCachePath, (unsigned long long)localFile.written, kLocalPath);
 }

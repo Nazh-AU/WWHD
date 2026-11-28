@@ -626,6 +626,32 @@ void tab_saves() {
                 set_open(false, OpenReason::LoadSlot);
             }
             ImGui::EndDisabled();
+            {
+                // (local) Delete, pressed twice: the first press asks (for 3 seconds), the second deletes the slot's files
+                static int armed = 0;
+                static double armedAt = 0;
+                if (armed == i && ImGui::GetTime() - armedAt > 3.0) armed = 0;
+                ImGui::SameLine();
+                ImGui::BeginDisabled(!s.used && !s.older_other);
+                // a fixed ID (###) keeps the button's focus when its text changes; one width for both texts
+                const float pad = ImGui::GetStyle().FramePadding.x * 2;
+                const float dw = std::max(ImGui::CalcTextSize(menu_i18n::tr("Delete")).x, ImGui::CalcTextSize(menu_i18n::tr("Sure?")).x) + pad;
+                char dl[64];
+                snprintf(dl, sizeof dl, "%s###slot_delete", armed == i ? menu_i18n::tr("Sure?") : menu_i18n::tr("Delete"));
+                if (ImGui::Button(dl, ImVec2(dw, 0))) {
+                    if (armed == i) {
+                        armed = 0;
+                        hostui::post([i] { ss::delete_slot(i); });
+                        U.slots_time = -1;
+                    } else {
+                        armed = i;
+                        armedAt = ImGui::GetTime();
+                    }
+                }
+                ImGui::EndDisabled();
+                if (overlay::tooltip_hovered())
+                    ImGui::SetTooltip("%s", menu_i18n::tr("Deletes this slot's save state. Press again within 3 seconds to confirm."));
+            }
             ImGui::PopID();
         }
         ImGui::EndTable();
@@ -1843,6 +1869,24 @@ void builtin_options(const std::string& id) {
              "Default: vanilla 1x, with quick use off."));
         if (const char* override = std::getenv("WWHD_MOD_QUICK_USE_SPEED"))
             note(menu_i18n::tr("WWHD_MOD_QUICK_USE_SPEED=%s overrides the saved speed at startup."), override);
+    } else if (id == "quick-doors" || id == "fast-scenes") {  // (local) 2x or 4x
+        const bool doors = id == "quick-doors";
+        const unsigned speed = doors ? mods::quick_doors_speed() : mods::fast_scenes_speed();
+        ImGui::TextUnformatted(menu_i18n::tr("Speed"));
+        for (unsigned x : {2u, 4u}) {
+            const char* label = x == 2 ? "2x" : "4x";
+            if (x != 2) flow::next(flow::check(label));
+            if (radio(label, speed == x))
+                hostui::post([doors, x] {
+                    if (doors) {
+                        mods::set_quick_doors_speed(x);
+                        hostui::set("mod.quick-doors.speed", std::to_string(x));
+                    } else {
+                        mods::set_fast_scenes_speed(x);
+                        hostui::set("mod.fast-scenes.speed", std::to_string(x));
+                    }
+                });
+        }
     } else if (id == "fast-forward") {
         for (unsigned rate : {2u, 3u, 4u}) {
             if (rate != 2) flow::next(flow::check(rate == 2 ? "2x" : rate == 3 ? "3x" : "4x"));
@@ -2878,7 +2922,7 @@ void controls_prompts_page(input_map::Mapping& m) {
     const input_map::PromptStyle look = input_map::prompt_style(m, input_map::pad_family());
     ImGui::TextUnformatted("Button prompts");
     ImGui::PushID("prompts"); // "automatic" is also a face-buttons choice
-    for (P p : {P::kAuto, P::kOriginal, P::kXbox, P::kPlayStation, P::kGameCube, P::kKeyboard}) {
+    for (P p : {P::kAuto, P::kOriginal, P::kDark, P::kXbox, P::kPlayStation, P::kGameCube, P::kKeyboard}) {
         flow::next(flow::check(input_map::prompts_label(p)));
         if (radio(input_map::prompts_label(p), m.prompts == p)) {
             m.prompts = p;
@@ -2891,7 +2935,7 @@ void controls_prompts_page(input_map::Mapping& m) {
          "uses the classic coloured face buttons. By position on Xbox, "
          "roll shows B and sword shows A. Automatic follows the connected pad; Nintendo "
          "keeps the game's look. By label keeps its existing automatic Xbox fallback. "
-         "Original keeps the game's look. Custom bindings need four distinct face buttons; "
+         "Original keeps the game's look; Dark keeps it on dark grey buttons. Custom bindings need four distinct face buttons; "
          "otherwise the original icons are used.");
     if (m.prompts == P::kAuto) disabled_after(std::string("Using ") +
                    (look.face == input_map::FaceStyle::kPlayStation ? "PlayStation"
@@ -3300,7 +3344,26 @@ void tab_audio() {
 // The bottom row of the Settings window (every tab): Quit Game, and on Android Close Settings before it.
 // Quit Game asks first (quit_dialog.h); Quit then ends the game through the host (hostui::quit).
 bool g_test_quit = false;  // WWHD_TEST_OVERLAY=quit: choose Quit Game once the menu is up
+#ifdef __SWITCH__
+}  // namespace
+}  // namespace overlay (both reopened below: gfx/deko's Night mode, declared at the top level)
+namespace gfxsw { bool night_mode(); void set_night_mode(bool on); }
+namespace overlay {
+namespace {
+#endif
 void quit_row(bool& open) {
+#ifdef __SWITCH__
+    // (local) the Shortcuts popup's Night mode button (quit_dialog.h), saved as the Video tab's switch is
+    static const bool hooked = [] {
+        quit::g_night_get = [] { return gfxsw::night_mode(); };
+        quit::g_night_set = [](bool on) {
+            gfxsw::set_night_mode(on);
+            hostui::post([on] { hostui::set("switchNightMode", on ? "1" : "0"); });
+        };
+        return true;
+    }();
+    (void)hooked;
+#endif
 #ifdef __ANDROID__
     bool close = false;
     bool ask = quit::bottom_row(true, &close);
@@ -3308,6 +3371,16 @@ void quit_row(bool& open) {
 #else
     (void)open;
     bool ask = quit::bottom_row(false, nullptr);
+#endif
+#ifdef __SWITCH__
+    // (local) Plus while the menu is up: straight to the Quit Game question (Cancel is selected first)
+    if (!ask && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
+        const int plus = input_map::current().pad[input_map::kPlus];
+        if (plus != input_map::kPadNone && navigation_pressed(plus)) {
+            ask = true;
+            LOG("[quit] Plus pressed in the menu");
+        }
+    }
 #endif
     if (ask) LOG("[quit] Settings > Quit Game: asking");
     if (g_test_quit && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
@@ -4066,4 +4139,32 @@ void linearize_colors(ImDrawData* d,bool fresh_copy) {
         }
 }
 
+#ifdef __SWITCH__
+void switch_prompts_rows() {
+    using P = input_map::Mapping::Prompts;
+    input_map::Mapping m = edit_current();
+    ImGui::PushID("switch_prompts");
+    // the Switch's own buttons only, light or dark, on their own row under the heading; any other saved
+    // style (Automatic, Xbox, PlayStation, GameCube from an older build) becomes Light when this tab is shown
+    const bool dark = m.prompts == P::kDark;
+    if (!dark && m.prompts != P::kOriginal) {  // so what is shown is what is drawn
+        m.prompts = P::kOriginal;
+        edit_set(m);
+        LOG("[prompts] Light (Controls tab: the earlier choice is not offered on the Switch)");
+    }
+    if (radio(menu_i18n::tr("Light"), !dark) && dark) {
+        m.prompts = P::kOriginal;
+        edit_set(m);
+        LOG("[prompts] Light (Controls tab)");
+    }
+    ImGui::SameLine();
+    if (radio(menu_i18n::tr("Dark"), dark) && !dark) {
+        m.prompts = P::kDark;
+        edit_set(m);
+        LOG("[prompts] Dark (Controls tab)");
+    }
+    ImGui::PopID();
+    help("The buttons the game shows on screen: Light keeps the game's look; Dark puts them on dark grey.");
+}
+#endif
 }  // namespace overlay

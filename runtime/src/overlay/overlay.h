@@ -106,4 +106,9 @@ ImDrawData* frame(float pw, float ph, void (*renderer_init)());
 // frame (the Metal backend draws colours as they are; the Vulkan renderer converts in its shader).
 void linearize_colors(ImDrawData* d,bool fresh_copy=false);
 
+#ifdef __SWITCH__
+// (this fork) the button prompts choice for the Switch's own Controls tab (the desktop Controls tab is
+// hidden there): Automatic, Original, Dark, Xbox, PlayStation, GameCube; saved with the controls
+void switch_prompts_rows();
+#endif
 }  // namespace overlay

@@ -33,6 +33,7 @@ float paced_drawn_share();  // share of in-between frames drawn lately (paced an
 // the display (hosts and renderers): refresh rate of the TV window's screen (0: unknown), and
 // whether presenting waits for its vsync (Metal, Vulkan FIFO)
 void set_display_hz(int hz);
+void set_display_vrr(bool on);  // (local, 120 fps) the screen refreshes when a frame comes: any frames per step
 int display_hz();           // (WWHD_DISPLAY_HZ overrides the detected rate)
 bool display_hz_overridden(); // WWHD_DISPLAY_HZ is set
 // the lowest and highest refresh rate the host reported since start or reset_display_hz_seen() (the

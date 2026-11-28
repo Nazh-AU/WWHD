@@ -247,6 +247,13 @@ macro(switch_port_executable)
     # threads created without attributes get a large stack, newlib's C11 thrd_create results are fixed
     # (core.cpp), and abort() logs its caller first (main.cpp)
     target_link_options(wwhd PRIVATE -Wl,--wrap=pthread_create -Wl,--wrap=thrd_create -Wl,--wrap=abort)
+    # (local, quit to hbmenu) every deko3d memory block, so Quit can destroy each one (an uncached block leaves its
+    # heap pages uncached until destroyed); and libnx's exit steps logged (gfx/deko/backend.cpp)
+    target_link_options(wwhd PRIVATE -Wl,--wrap=dkMemBlockCreate -Wl,--wrap=dkMemBlockDestroy -Wl,--wrap=__libc_fini_array)
+    # (local, quit to hbmenu) atexit: deko3d's process-wide GPU session (libdrako3d dk_device.o, nvLibAtExit) closes
+    # only in the handler it registers with atexit, which the return to the loader (_exit) skips; it is recorded and
+    # run there (gfx/deko/backend.cpp)
+    target_link_options(wwhd PRIVATE -Wl,--wrap=atexit)
     # (this fork) the frame threads' hot functions together at the start of .text (tools/switch/hot_order.py, from
     # thread sampler profiles); WWHD_HOT_ORDER=OFF links in the default order
     option(WWHD_HOT_ORDER "Switch: link the profiled hot functions together (tools/switch/hot_sections.ld)" ON)

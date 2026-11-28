@@ -106,6 +106,12 @@ void fs_stats(uint64_t& calls, uint64_t& ns);
 namespace threads {
 void init(const LoadedModule& m);
 void run_main(const LoadedModule& m, int argc, uint32_t argv);  // does not return until the game exits
+// (local, quit to hbmenu) the return to the homebrew loader: every guest thread asked to end itself where it stands;
+// waits up to timeout_ms and returns how many still run (each logged through out, which may be null)
+int quit_guest_threads(int timeout_ms, void (*out)(const char* line));
+bool quitting();  // quit_guest_threads has been called
+void quit_host_threads();  // the scheduler tick ends (after quit_guest_threads, once the game's threads are gone)
+void service_ended();  // a service thread (alarm, AX frame) ends at the quit: counted as ended
 Cpu* current();          // Cpu of the calling host thread (null if not a guest thread)
 uint32_t current_thread();  // guest OSThread* of the calling thread
 int current_core();         // emulated core of the calling guest thread (-1: not a guest thread)

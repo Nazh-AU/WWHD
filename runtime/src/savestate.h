@@ -80,6 +80,8 @@ struct SlotInfo {
     bool older_other = false;  // the slot also has an older file of the other kind (kept, never deleted)
     uint64_t older_bytes = 0;
 };
+bool delete_slot(int slot);             // (local) the Saves tab's Delete: both files of slot 1..5
+SlotInfo file_info(const std::string& path);  // (local) a portable state file anywhere (the Dev tab's dev saves)
 SlotInfo slot_info(int slot);           // 1..5 (101..103: crash recovery's automatic states, crashrec.h;
                                         //  110: last session, 111..113: auto saves, save_convenience.h)
 void request_save(int slot);            // the kind full_states() selects (automatic states: always full)
@@ -179,4 +181,6 @@ uint32_t seeded_arrival_counter();
 uint64_t last_arrival_frame();  // TV frame a portable load arrived at (Link settled; 0: none)
 uint64_t last_load_step();
 uint32_t last_load_counter();  // g_Counter.mTimer right after the last load   // logic step (interp::logic_steps) of the last completed load  // TV frame of the last completed load (0: none); test scenarios start from it
+// (local fix) on the way out: waits (up to 3 s) for an auto save being written on its own thread
+void finish_auto_save();
 }  // namespace ss

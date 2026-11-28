@@ -56,6 +56,8 @@ inline Version port_version_from_build(std::string text) {
     const size_t cut=text.find_first_of("+-");
     const std::string suffix=cut==std::string::npos?std::string():text.substr(cut);
     Version v;
+    // a name such as "dev" is no version: 0.0.0, without the error line Version::parse would log
+    if(text.empty()||text[0]<'0'||text[0]>'9')return {};
     try { v=Version::parse(text.substr(0,cut)); } catch (...) { return {}; }
     bool ahead=suffix.starts_with("-devel");
     if(suffix.starts_with("+")) {

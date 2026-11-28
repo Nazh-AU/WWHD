@@ -401,14 +401,20 @@ struct SwayKind {
     int slots;
     int shared_fields;  // the first fields of `s16` are the shared slots' sway angles
     int s16_fields, f32_fields;
-    uint32_t s16[5], f32[3];
+    uint32_t s16[5], f32[27];
     uint32_t data, data_stride;
     int data_count;
     uint32_t data_slot;  // offset of the plant's slot index (s8) in its data entry
 };
 constexpr SwayKind kSway[3] = {
     {0x18F0C, 0x38, 104, 1, 2, 0, {4, 2}, {}, 0x9C, 0x44, 1500, 2},
-    {0x2A9C, 0x84, 72, 2, 5, 3, {4, 6, 2, 8, 0xA}, {0x18, 0x1C, 0x20}, 0x9C, 0xA8, 64, 2},
+    // (local) trees: also the slot's two model matrices (+0x24, 2 x 3x4, dTree_anm_c mModelMtx), which the slot's calc
+    // builds on logic passes and the draw uses as they are: a cut tree's falling top moved at 30 fps among 120 fps
+    // frames (Outset Island, 2026-11-26)
+    {0x2A9C, 0x84, 72, 2, 5, 27, {4, 6, 2, 8, 0xA},
+     {0x18, 0x1C, 0x20, 0x24, 0x28, 0x2C, 0x30, 0x34, 0x38, 0x3C, 0x40, 0x44, 0x48, 0x4C, 0x50, 0x54, 0x58, 0x5C, 0x60,
+      0x64, 0x68, 0x6C, 0x70, 0x74, 0x78, 0x7C, 0x80},
+     0x9C, 0xA8, 64, 2},
     {0x35BC, 0x38, 72, 1, 2, 0, {4, 2}, {}, 0x9C, 0x44, 200, 1},
 };
 constexpr int kMaxSlots = 104;
@@ -416,10 +422,51 @@ struct SwayRec {
     uint32_t pkt = 0;
     uint64_t step = 0;  // logic pass it was recorded on (hold pass count)
     int16_t v[kMaxSlots][5];
-    uint32_t f[kMaxSlots][3];  // host-order float words
+    uint32_t f[kMaxSlots][27];  // host-order float words (27: trees, local)
     uint8_t state[kMaxSlots];
     std::vector<int32_t> owner;
 } g_sway[3];
+
+// (local) Trees: each tree's data entry (packet +0x9C, 0xA8 x 64: +0 state) keeps three matrices from +0x18 (3x4 each:
+// dTree_data_c's trunk, top and shadow), which the packet's calc builds on logic passes and the draw uses as they are:
+// a cut tree's falling top moved at 30 fps among 120 fps frames (Outset Island, 2026-11-26; the slot matrices alone,
+// round 13, did not change it). Blended like the slots, for entries whose state did not change this step. The first
+// few blends are logged ([interp-fx] tree data).
+struct TreeDataRec {
+    uint32_t pkt = 0;
+    uint64_t step = 0;
+    bool have = false;
+    uint8_t state[64];
+    uint32_t w[64][36];
+} g_tree_data;
+void tree_data_blend(uint32_t pk, float t) {
+    TreeDataRec& r = g_tree_data;
+    const bool valid = r.have && r.pkt == pk && r.step + 1 == interp::hold_pass_count();
+    static int tr = 8;
+    for (int i = 0; i < 64; i++) {
+        const uint32_t base = pk + 0x9C + 0xA8 * i;
+        const uint8_t state = ld8(base);
+        int blended = 0;
+        for (int j = 0; j < 36; j++) {
+            const uint32_t a = base + 0x18 + 4 * j;
+            const uint32_t cur = ld32(a);
+            if (valid && state && state == r.state[i] && r.w[i][j] != cur && plausible(u32_as_f32(r.w[i][j])) &&
+                plausible(u32_as_f32(cur))) {
+                temp_blend_f32(a, r.w[i][j], t);
+                blended++;
+            }
+            r.w[i][j] = cur;
+        }
+        if (blended && tr > 0) {
+            tr--;
+            LOG("[interp-fx] tree data %d (state %u): %d matrix words blended", i, state, blended);
+        }
+        r.state[i] = state;
+    }
+    r.pkt = pk;
+    r.step = interp::hold_pass_count();
+    r.have = true;
+}
 
 void sway_calc(Cpu* c, int k, void (*orig)(Cpu*)) {
     const SwayKind& sk = kSway[k];
@@ -470,6 +517,7 @@ void sway_calc(Cpu* c, int k, void (*orig)(Cpu*)) {
     r.owner = std::move(owner);
     r.pkt = pk;
     r.step = interp::hold_pass_count();
+    if (k == 1) tree_data_blend(pk, t);  // (local) trees: their data entries' matrices too
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2560,12 +2608,26 @@ void fx_ss_reset() {
 // Each frame uses the per-frame share of the step's blur: alpha (a/255)^(1/N) and the matrix 1/N of
 // the way from the identity, N the drawn frames per step (4/3 at 40 fps).
 // debug: WWHD_INTERP_BLUR=0 draws it as the game sets it (WWHD_INTERP_FX bit 32 too)
-namespace interp { int output_fps(); }
+// (local) N is the frames this step actually draws (interp::step_frames): with the paced frame count below the
+// setting's (90 or 60 fps at the 120 fps setting when the GPU is busy, e.g. cutting trees, 2026-11-26) the setting's
+// N (4) faded the trail too slowly: the whole screen smeared for about a quarter second after every hit.
+namespace interp { int output_fps(); int step_frames(); bool fps40(); }
+namespace mods { bool no_frame_blur(); }
 extern "C" void f_02732D3C_orig(Cpu*);
 extern "C" void hook_02732D3C(Cpu* c) {
     static const bool off = getenv("WWHD_INTERP_BLUR") && !atoi(getenv("WWHD_INTERP_BLUR"));
     const uint32_t enabled = GD(0x101F4825), alpha_a = GD(0x101F4826), mtx = GD(0x1048CF84);
-    const float n = interp::enabled() && !true60::enabled() ? interp::output_fps() / 30.0f : 1.0f;
+    // (local) the No screen blur mod: the overlay is drawn with alpha 0 (the pass otherwise runs as the game's)
+    if (mods::no_frame_blur() && ld8(enabled)) {
+        const uint8_t alpha = ld8(alpha_a);
+        st8(alpha_a, 0);
+        f_02732D3C_orig(c);
+        st8(alpha_a, alpha);
+        return;
+    }
+    const float n = interp::enabled() && !true60::enabled()
+                        ? (interp::fps40() ? interp::output_fps() / 30.0f : float(interp::step_frames()))
+                        : 1.0f;
     if (off || !on(32) || !(n > 1.0f) || !ld8(enabled)) { f_02732D3C_orig(c); return; }
     const uint8_t alpha = ld8(alpha_a);
     uint32_t saved[12];

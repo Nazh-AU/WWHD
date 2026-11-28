@@ -1,5 +1,7 @@
 // SwitchWakerHD (this fork): the settings overlay's Switch parts, registered through overlay::ext
 // (overlay_switch.h).
+#include <algorithm>  // (local) std::clamp (Night mode)
+#include <string>
 #include "overlay_switch.h"
 
 #include <switch.h>
@@ -12,6 +14,7 @@
 #include <ctime>
 #include <atomic>
 #include <mutex>
+#include <sys/stat.h>  // (local) dev saves: mkdir
 
 #include "imgui.h"
 #include "guest_addr.h"
@@ -28,6 +31,8 @@
 #include "../overlay/release_gate.h"
 #include "../overlay/hostui.h"
 #include "../overlay/overlay.h"
+#include "../overlay/text_entry.h"  // (local) dev save notes: the Switch keyboard
+#include "../savestate.h"  // (local) dev saves
 #include "../render_prof.h"
 #include "../report_header.h"
 #include "../rumble.h"
@@ -310,6 +315,32 @@ void tab_picture() {
         }
         help(tx.aoHelp);
     }
+    {
+        // (local) Night mode: a warm tint with less blue light for night sessions; also in the + Shortcuts popup
+        bool on;
+        if (check(lbl("Night mode:", "night").c_str(), gfxsw::night_mode(), &on)) {
+            gfxsw::set_night_mode(on);
+            hostui::post([on] { hostui::set(kKeyNightMode, on ? "1" : "0"); });
+        }
+        help("Warms the picture and cuts blue light, for playing at night. Also on the Shortcuts popup (+ in this menu).");
+        // a float slider, as the colour sliders (their thin handle; an int slider of 10 values has a handle a tenth of
+        // its width), kept to steps of 10%: a move goes to the next step in its direction
+        const int cur = std::clamp((gfxsw::night_strength() + 5) / 10 * 10, 10, 100);
+        float pct = float(cur);
+        // on the switch's row, after "Night mode:"
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12);
+        if (ImGui::SliderFloat("##nightwarmth", &pct, 10.0f, 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) {
+            int next = int(std::lround(pct / 10.0f)) * 10;
+            if (next == cur && pct != float(cur)) next = cur + (pct > float(cur) ? 10 : -10);
+            next = std::clamp(next, 10, 100);
+            if (next != cur) {
+                gfxsw::set_night_strength(next);
+                hostui::post([next] { hostui::set(kKeyNightStrength, std::to_string(next)); });
+            }
+        }
+        help("How strong Night mode is, in steps of 10%.");
+    }
     heading(tx.fpsHeading);
     const char* const modes[] = {tx.fpsOff, tx.fpsRate, tx.fpsLoad};
     const int fm = gfxsw::fps_overlay_mode();
@@ -349,7 +380,9 @@ void tab_picture() {
             hostui::post([mode, fps] {
                 if (mode == 1) interp::set_fps(fps);
                 interp::set_mode(mode);
-                LOG("[interp] frame rate mode from the Switch tab: %s (not saved)", interp::mode_name());
+                // (local) saved (switch_settings::kKeyFrameRate), applied at the next start
+                hostui::set(switch_settings::kKeyFrameRate, mode == 2 ? std::string("true60") : std::to_string(mode == 1 ? fps : 30));
+                LOG("[interp] frame rate mode from the Switch tab: %s (saved)", interp::mode_name());
             });
         };
         if (radio_tip(lbl(tx.fps30, "interp0").c_str(), m == 0, tx.fps30Tip)) choose(0);
@@ -358,6 +391,10 @@ void tab_picture() {
         ImGui::SameLine();
         if (radio_tip(lbl(tx.fpsTrue60, "interp2").c_str(), m == 2, tx.fpsTrue60Tip)) choose(2);
 #ifdef __SWITCH2__
+        // (local) 40 fps: 3 refreshes per frame on the 120 Hz screen (backend.cpp asks the display for 120 Hz)
+        if (radio_tip("40 fps##interp40", m == 1 && interp::fps() == 40,
+                      "Frame interpolation at 40 fps: steady and lighter on the battery.")) choose(1, 40);
+        ImGui::SameLine();
         if (radio_tip("120 fps##interp120", m == 1 && interp::fps() == 120,
                       "Frame interpolation at 120 fps.")) choose(1, 120);
         ImGui::SameLine();
@@ -429,11 +466,169 @@ void tab_controller() {
         ImGui::TextUnformatted(gyro_status().c_str());
         if (!(g == before)) save_gyro(g);
     }
+    // (this fork) the button style choice: the desktop Controls tab with its Prompts page is hidden on the Switch
+    heading(menu_i18n::tr("Button style"));
+    overlay::switch_prompts_rows();
     heading(tx.menuHeading);
     note("%s", tx.menuNote);
 }
 
 // Developer: tests and diagnostics, none of it for normal play
+// (local) Dev saves (Dev tab, with developer options): 10 portable states of their own, kept apart from the
+// player's 5 slots in states/dev/ (devNN.wwstate), each with a short note in devNN.txt beside it. Save, Load
+// and Delete (pressed twice, as the Saves tab's) per row; the note is a text field that opens the Switch
+// keyboard. Saving over a dev save keeps its note.
+namespace devsaves {
+constexpr int kCount = 10;
+constexpr size_t kNoteSize = 49;  // 48 characters (the keyboard's limit)
+std::string dir() { return ss::states_dir() + "/dev"; }
+std::string path(int i, const char* ext) {
+    char name[32];
+    snprintf(name, sizeof name, "/dev%02d.%s", i, ext);
+    return dir() + name;
+}
+std::string read_note(int i) {
+    std::string out;
+    if (FILE* f = fopen(path(i, "txt").c_str(), "rb")) {
+        char buf[256];
+        size_t n = fread(buf, 1, sizeof buf - 1, f);
+        fclose(f);
+        out.assign(buf, n);
+        while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+    }
+    return out;
+}
+void write_note(int i, const std::string& text) {
+    mkdir(dir().c_str(), 0777);
+    const std::string p = path(i, "txt");
+    if (text.empty()) { remove(p.c_str()); return; }
+    if (FILE* f = fopen(p.c_str(), "wb")) {
+        fwrite(text.data(), 1, text.size(), f);
+        fputc('\n', f);
+        fclose(f);
+    }
+}
+// status line ("Dev 3 saved"), set by the save's callback on the game thread
+std::mutex g_status_mu;
+std::string g_status;
+double g_status_at = -100;
+void status(const std::string& text) {
+    std::lock_guard<std::mutex> lk(g_status_mu);
+    g_status = text;
+    g_status_at = now_s();
+    LOG("[devsaves] %s", text.c_str());
+}
+std::atomic<bool> g_stale{true};  // re-read the files at the next frame
+
+void section() {
+    static int shown = -1;  // the tick box, saved as switchDevSaves
+    if (shown < 0) {
+        std::string v;
+        shown = hostui::get(switch_settings::kKeyDevSaves, v) && v == "1" ? 1 : 0;
+    }
+    heading("Dev saves");
+    bool v;
+    if (check("Dev saves##devsaves", shown == 1, &v)) {
+        shown = v ? 1 : 0;
+        g_stale = true;
+        hostui::post([v] { hostui::set(switch_settings::kKeyDevSaves, v ? "1" : "0"); });
+    }
+    help("Ten save states of your own for testing, kept apart from the Saves tab's slots (states/dev/ on the SD card).\n"
+         "Choose a note to name one with the Switch keyboard. Saving over a dev save keeps its note.");
+    if (shown != 1) return;
+
+    static ss::SlotInfo info[kCount + 1];
+    static char notes[kCount + 1][kNoteSize];
+    static double read_at = -100;
+    const double t = now_s();
+    if (g_stale.exchange(false) || t - read_at > 1.0) {
+        read_at = t;
+        for (int i = 1; i <= kCount; i++) {
+            info[i] = ss::file_info(path(i, "wwstate"));
+            const std::string n = read_note(i);
+            snprintf(notes[i], kNoteSize, "%s", n.c_str());
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_status_mu);
+        if (!g_status.empty() && t - g_status_at < 6.0) note("%s", g_status.c_str());
+    }
+    static int armed = 0;  // Delete pressed once: asks for 3 seconds
+    static double armed_at = 0;
+    if (armed && ImGui::GetTime() - armed_at > 3.0) armed = 0;
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float pad = st.FramePadding.x * 2;
+    const float dw = std::max(ImGui::CalcTextSize("Delete").x, ImGui::CalcTextSize("Sure?").x) + pad;
+    const float buttons = ImGui::CalcTextSize("Save").x + ImGui::CalcTextSize("Load").x + pad * 2 + dw + st.ItemSpacing.x * 2;
+    const float margin = st.ItemSpacing.x * 2;  // clear of the scroll bar at the right
+    for (int i = 1; i <= kCount; i++) {
+        const ss::SlotInfo& s = info[i];
+        ImGui::PushID(1000 + i);
+        ImGui::Separator();
+        // line 1: the name, the date and place, the buttons at the right
+        const float x0 = ImGui::GetCursorPosX(), avail = ImGui::GetContentRegionAvail().x;
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("Dev %d", i);
+        ImGui::SameLine(x0 + ImGui::CalcTextSize("Dev 10").x + st.ItemSpacing.x * 3);
+        if (!s.used) ImGui::TextDisabled("empty");
+        else {
+            std::string d = s.when + (s.area.empty() ? "" : "  -  " + s.area);
+            if (!s.compatible) d += "  (incompatible)";
+            ImGui::TextUnformatted(d.c_str());
+        }
+        ImGui::SameLine(std::max(ImGui::GetCursorPosX(), x0 + avail - buttons - margin));
+        if (ImGui::Button("Save")) {
+            mkdir(dir().c_str(), 0777);
+            status(std::string("Dev ") + std::to_string(i) + ": saving...");
+            ss::request_save_portable_file(path(i, "wwstate"), [i](bool ok, const std::string& why) {
+                status(std::string("Dev ") + std::to_string(i) + (ok ? " saved" : " not saved: " + why));
+                g_stale = true;
+            });
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!s.used || !s.compatible);
+        if (ImGui::Button("Load")) {
+            status(std::string("Dev ") + std::to_string(i) + ": loading");
+            ss::request_load_portable_file(path(i, "wwstate"), [i](bool ok, const std::string& why) {
+                if (!ok) status(std::string("Dev ") + std::to_string(i) + " not loaded: " + why);
+            });
+            set_open(false, overlay::OpenReason::LoadSlot);
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        {
+            // pressed twice, as the Saves tab's: a fixed ID keeps the focus when the text changes; one width for both
+            ImGui::BeginDisabled(!s.used && notes[i][0] == 0);
+            char dl[48];
+            snprintf(dl, sizeof dl, "%s###devdelete", armed == i ? "Sure?" : "Delete");
+            if (ImGui::Button(dl, ImVec2(dw, 0))) {
+                if (armed == i) {
+                    armed = 0;
+                    remove(path(i, "wwstate").c_str());
+                    remove(path(i, "txt").c_str());
+                    status(std::string("Dev ") + std::to_string(i) + " deleted");
+                    g_stale = true;
+                } else {
+                    armed = i;
+                    armed_at = ImGui::GetTime();
+                }
+            }
+            ImGui::EndDisabled();
+        }
+        // line 2: the note across the full width; choosing it opens the Switch keyboard (text_entry::field)
+        ImGui::BeginDisabled(!s.used);
+        ImGui::SetNextItemWidth(-margin);  // to the buttons' right edge
+        if (text_entry::field("##devnote", notes[i], kNoteSize, 0, s.used ? "Add a note" : nullptr)) {
+            write_note(i, notes[i]);
+            status(std::string("Dev ") + std::to_string(i) + " note saved");
+        }
+        ImGui::EndDisabled();
+        ImGui::PopID();
+    }
+    ImGui::Separator();
+}
+}  // namespace devsaves
+
 void tab_developer() {
     using namespace switch_settings;
     // (what a player sees is in their language; the options behind the checkbox are for developers, in English)
@@ -472,6 +667,7 @@ void tab_developer() {
     if (check(lbl(tx.devShow, "devshow").c_str(), dev_options(), &dev)) set_dev_options(dev);
     help(tx.devShowHelp);
     if (!dev_options()) return;
+    devsaves::section();  // (local)
     heading("Debug server");
     {
         // the saved choice (read at start, debug_switch.cpp), not whether the server runs now
@@ -738,7 +934,7 @@ void register_ext() {
     // the Switch renderer has its own options (Switch tab); one screen, and the controller maps by position
     // Saves, Picture, Controls, Audio, Mods, Warp, Dev (its content only with "Show developer options"),
     // Language / About
-    ext::add_tab({"picture", "Picture", tab_picture, nullptr}, "audio");
+    ext::add_tab({"picture", "Video", tab_picture, nullptr}, "audio");  // (local) shown as "Video"; its id stays "picture"
     ext::add_tab({"controller", "Controls", tab_controller, nullptr}, "audio");
     ext::add_tab({"warp", "Warp", tab_warp, nullptr});
     ext::add_tab({"developer", "Dev", tab_developer, nullptr});

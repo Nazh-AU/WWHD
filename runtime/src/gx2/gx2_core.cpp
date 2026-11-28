@@ -57,6 +57,12 @@
 
 using namespace Latte;
 
+#ifdef __SWITCH__
+namespace gfxdk {  // gfx/deko/backend.cpp (local, quit to hbmenu)
+bool quit_park_requested();
+[[noreturn]] void quit_render_exit();
+}  // namespace gfxdk
+#endif
 namespace gx2 {
 
 // ---------------------------------------------------------------- register file and context states
@@ -615,7 +621,17 @@ static void render_thread_main() {
                     lk.lock();
                     if (gfx::depth_peek::wanted()) g_q_cv.wait_for(lk, std::chrono::microseconds(200));
                 }
-                g_q_cv.wait(lk, [] { return !g_q_pending.empty() || gfx::depth_peek::wanted(); });
+                // (local, quit to hbmenu) in steps of 50 ms, so that at the return to the homebrew loader the render
+                // thread ends here, idle, holding nothing (gfx/deko/backend.cpp quit_to_loader)
+                while (g_q_pending.empty() && !gfx::depth_peek::wanted()) {
+#ifdef __SWITCH__
+                    if (gfxdk::quit_park_requested()) {
+                        lk.unlock();
+                        gfxdk::quit_render_exit();
+                    }
+#endif
+                    g_q_cv.wait_for(lk, std::chrono::milliseconds(50));
+                }
                 if (g_q_pending.empty()) { lk.unlock(); continue; }  // woken for depth-peek answers: retire them
                 if (idle) rprof::add_idle(rprof::now_ns() - idle);
                 g_progress.idle.store(false, std::memory_order_relaxed);
@@ -826,7 +842,41 @@ static void render_sync(int site = kSyncShutdown) {
     uint32 w = (uint32)id;
     enqueue(OP_FENCE, &w, 1);
     std::unique_lock<std::mutex> lk(g_q_mutex);
-    g_q_done_cv.wait(lk, [&] { return g_fence_done >= id; });
+    // (local, quit to hbmenu) in steps, and not past the quit: the render thread stops serving fences then, and the
+    // game's thread waiting here ends at its next stop in the runtime (threads::quit_guest_threads)
+    while (g_fence_done < id) {
+        g_q_done_cv.wait_for(lk, std::chrono::milliseconds(250));
+        if (threads::quitting() && g_fence_done < id) return;
+    }
+}
+// (local) interp.cpp (shadow cascades): the render thread has executed every command the game's thread queued so far
+void render_catch_up() {
+    BlockingScope b;
+    render_sync(kSyncDrawDone);
+}
+// (local) interp.cpp (shadow cascades, round 12): a fence after the commands queued so far, without waiting for it
+// (the calling thread's staged commands go out with it), and a wait for it, at most max_ms, from any thread
+uint64_t render_fence_issue() {
+    if (!g_render_thread) return 0;
+    uint64_t id;
+    {
+        std::lock_guard<std::mutex> lk(g_q_mutex);
+        id = ++g_fence_issued;
+    }
+    uint32 w = (uint32)id;
+    enqueue(OP_FENCE, &w, 1);
+    return id;
+}
+bool render_fence_wait(uint64_t id, int max_ms) {
+    if (!id || !g_render_thread) return true;
+    BlockingScope b;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(max_ms);
+    std::unique_lock<std::mutex> lk(g_q_mutex);
+    while (g_fence_done < id) {
+        if (g_q_done_cv.wait_until(lk, until) == std::cv_status::timeout) return g_fence_done >= id;
+        if (threads::quitting()) return false;
+    }
+    return true;
 }
 
 std::string (*g_draw_context_provider)() = nullptr;
@@ -1521,6 +1571,7 @@ static void watchdog_thread() {
     int reports = 0;
     for (;;) {
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        if (threads::quitting()) return;  // (local, quit to hbmenu) nothing left running for the loader to park
         const auto now = std::chrono::steady_clock::now();
         const uint64_t swaps = g_watch_swaps.load(std::memory_order_relaxed);
         if (swaps != lastSwaps) {

@@ -55,6 +55,17 @@ constexpr uint32_t gamecube_colour(int face) {
     return face >= 0 && face < 4 ? colours[face] : 0xFFFFFFFF;
 }
 
+// (local) Dark prompts: one dark grey for every face plate (input_map::PromptStyle::dark); the letters stay white
+constexpr uint32_t kDarkPlate = 0x4C5056FF;
+// (local) Dark: recolour an RGBA button picture in place as the HUD's dark buttons (multiplied by kDarkPlate);
+// as_shown: for a picture drawn as its pixels are, the colours that look has on screen
+void dark_recolour(uint8_t* rgba, size_t bytes, bool as_shown);
+constexpr uint32_t tint_rgb(uint32_t rgba, uint32_t rgb) {
+    uint32_t out = rgba & 0xFF;
+    for (int shift = 24; shift > 0; shift -= 8) out |= (((rgba >> shift) & 0xFF) * ((rgb >> shift) & 0xFF) / 255) << shift;
+    return out;
+}
+
 // Packed RGBA, as the game keeps vertex colours. Multiply RGB to retain authored shading and
 // animation; keep alpha exactly, including fully transparent glyphs and HUD fade-in/out.
 constexpr uint32_t tint(uint32_t rgba, int face) {

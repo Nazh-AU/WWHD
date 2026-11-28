@@ -50,3 +50,9 @@ headstart.bin
 
 # Release template is fetched from the pinned private repository.
 /tools/shadercache/template.bin
+
+# local backups
+/_*_backup/
+
+# local working files (patches, drafts, prebuilt zips)
+/docs/Claude outputs/
