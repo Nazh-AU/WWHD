@@ -11,6 +11,11 @@ credited in README.md: OunceWakerHD, SwitchWakerHD and ZeldaWWHDRecomp.
   every game thread, stops the audio, closes the GPU and clock sessions and frees the game's memory before going
   back to hbmenu, so nothing is left behind. Started any other way, the game closes normally instead of showing
   "There was a problem, and the software needed to close". Details: docs/quit-to-hbmenu-troubleshooting.md.
+- **Quitting through Ocarina of Time with graphics still being prepared.** Quitting could end in "There was a
+  problem, and the software needed to close" when the game was started through a title that gives it a system
+  resource (Ocarina of Time) while the background shader list was still unfinished. That list kept working while the
+  game's memory was handed back. Quit now stops it first (up to 2 seconds; the log says "background shader list:
+  stopped"), and it carries on from where it was at the next start.
 - **Start-up crash fixed.** Some boots crashed right at the start (the game ran out of memory while plenty was
   free). The shader compiler was starting up at the same moment as the game's first threads; start-up now waits
   for the compiler first (about 0.2 seconds).
@@ -60,8 +65,10 @@ credited in README.md: OunceWakerHD, SwitchWakerHD and ZeldaWWHDRecomp.
 
 - **Video tab:** the Switch tab is now called Video.
 - **Night mode** (Video tab): a warm tint for playing late, with its strength on a slider in 10% steps. Saved.
-- **Shortcuts** (press + in the menu): a small popup with **Night** (glows gold while Night mode is on) and
-  **Quit** (press twice: the first press asks "Sure?"). The game stays visible behind it.
+- **Shortcuts** (press + in the menu): a small popup where each shortcut is a button. **Y** toggles Night mode
+  (its tile glows gold while it is on), **A** quits (press twice: the first press shows "Sure?" for 3 seconds), and
+  **B** closes it. Each tile shows the game's own HUD picture of its button, in the button style in use. The game
+  stays visible behind it.
 - **Delete** for each save state slot (Saves tab): press twice to confirm. Handy for clearing a state that no
   longer loads, for example one saved with old settings.
 - **Quick doors and Fast scene changes: 2x or 4x** (Mods tab). 4x was the only speed before and could feel
@@ -73,6 +80,18 @@ credited in README.md: OunceWakerHD, SwitchWakerHD and ZeldaWWHDRecomp.
 - **Dev saves** (Dev tab, with "Show developer options" ticked): ten save states of your own, separate from the
   five normal slots, each with a short note typed on the Switch keyboard. Save, Load and Delete (press twice) per
   row. Stored in `sdmc:/switch/wwhd/states/dev/` (devNN.wwstate, with the note in devNN.txt).
+
+## Building and setup
+
+- **setup.bat** (Windows): installs what the build needs (devkitPro's packages, the Switch 2 SDK from ouncebrew,
+  drako3d and uam2 from the WWHD build tools release, Python if missing), checks the game, translates its code and
+  builds `wwhd.nro` into `build\sd`. The whole run is logged to `build\setup.log`.
+- **Windows build with cmake 4.5:** glslang's precompiled header is turned off (`tools/switch/build.sh`), because
+  MSYS2's cmake 4.5 gives the Windows compiler a path it cannot open.
+- **Nazh in the homebrew menu:** the author line now reads "centollOS, PalindromicBreadLoaf & Nazh".
+- **Known-good Switch 2 SDK** (28 November 2026): libounce 20261127, libkaihen 20261127.1, ouncevk 20261123.1;
+  drako3d 536c3ee and uam2 e223d98 (Mesa 26.3.0). Moving to this SDK from the 17 November one, a test save went from
+  60 to 90 fps and loading felt faster. If a later SDK update makes things worse, these are the versions to go back to.
 
 ## Optional settings for testers
 
@@ -121,4 +140,5 @@ These go at the end of `sdmc:/switch/wwhd/settings.ini`, under a `[dev]` line. A
 ## What to report
 
 If something goes wrong (a crash, a freeze, glitches, a failed quit), send the log from
-`sdmc:/switch/wwhd/logs/` (the newest file), along with what you were doing and roughly when.
+`sdmc:/switch/wwhd/logs/` (the newest file), along with what you were doing, roughly when, and which game you
+started it through. For a problem with setup.bat, send `build\setup.log`.

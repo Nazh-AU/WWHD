@@ -34,6 +34,10 @@ here for anyone who'd like to try them and help test.
   thread, closes the GPU and clock sessions and frees the game's memory before handing back to hbmenu, so nothing is
   left running or open. Tested over 12 launches in a row without a problem. The full investigation is in
   [docs/quit-to-hbmenu-troubleshooting.md](docs/quit-to-hbmenu-troubleshooting.md).
+- **Quitting through Ocarina of Time with graphics still being prepared.** Started through a host title with a
+  system resource (Ocarina of Time), quitting could end in "There was a problem, and the software needed to close"
+  while the background shader list was unfinished: its thread kept working while the game's memory was handed back.
+  Quit now stops it first, and it carries on from where it was at the next start.
 - **Closing the game no longer shows an error.** When the game isn't returning to a loader, it now asks the system to
   close it the normal way, instead of the program ending itself. That used to show as "There was a problem, and the
   software needed to close"; now it lands quietly on the HOME menu. On the way out, the shader caches and screenshots
@@ -101,8 +105,10 @@ here for anyone who'd like to try them and help test.
 - **Video tab.** The settings menu's "picture" tab now shows as "Video".
 - **Night mode** (Video tab): a warm tint with less blue light for playing late. Its strength is on a slider in 10%
   steps; at 100% green is cut to 67% and blue to 28%. Saved, and never applied to screenshots or debug captures.
-- **Shortcuts** (press + in the menu): a small popup with **Night** (glows gold while Night mode is on) and **Quit**
-  (press twice: the first press shows "Sure?" and stays selected). The game stays visible behind it, with no dimming.
+- **Shortcuts** (press + in the menu): a small popup where each shortcut is a button. **Y** toggles Night mode (its
+  tile glows gold while it is on), **A** quits (press twice: the first press shows "Sure?" for 3 seconds), and **B**
+  closes it. Each tile shows the game's own HUD picture of its button, so it matches the rest of the game. The game
+  stays visible behind it, with no dimming.
 - **Delete** for each save state slot (Saves tab): press twice to confirm (the first press shows "Sure?" for 3
   seconds). Handy for clearing a state that no longer loads, for example one saved with old settings.
 - **Quick doors and Fast scene changes: 2x or 4x** (Mods tab). 4x was the only speed before and could feel rushed;
@@ -155,20 +161,25 @@ own from your own copy of the game.
 
 ## Setting it up
 
-An easy setup script is on the way. Until then, building this fork is the same as building OunceWakerHD, just with
-this repository's code:
+1. Download this repository (green **Code** button, then **Download ZIP**) and extract it somewhere with about
+   10 GB free.
+2. Have your game ready. Any of these works:
+   - the extracted game folder (with `code`, `content` and `meta` in it): name it `game` and put it next to
+     `setup.bat`, and the setup finds it by itself;
+   - a disc image (`.wux` or `.wud`), with its `GAME.key` and the Wii U `common.key` next to it;
+   - a Cemu archive (`.wua`).
+3. Double-click **`setup.bat`**. It installs what the build needs (devkitPro's packages, the Switch 2 SDK, and
+   Python if it's missing), checks your game, and builds it. The first run takes 15 to 30 minutes; later runs only
+   rebuild what changed. If devkitPro isn't installed yet, it sends you to devkitPro's installer first: tick
+   **Switch Development**, then run `setup.bat` again.
+4. Copy the contents of `build\sd` to the root of your SD card (card reader or FTP). The game folder only needs
+   copying once; after a rebuild, `switch/wwhd/wwhd.nro` is enough.
+5. On the Switch 2: hold **R** while starting your kaiHEN host title, then pick Wind Waker HD in hbmenu.
+6. On the first start, open the settings menu (**-**), and on the **Video** tab press **Prepare graphics** at the
+   top. The game visits every place once by itself (about 20 to 40 minutes, best docked) so that later play doesn't
+   stutter or show black shadows while the console builds its graphics.
 
-1. Download this repository (green **Code** button, then **Download ZIP**) and extract it somewhere short, like
-   `C:\WWHD`.
-2. Follow the requirements and build steps in the
-   [OunceWakerHD README](https://github.com/PalindromicBreadLoaf/OunceWakerHD#readme): you need devkitPro with
-   libounce, and drako3d with uam2, libuam2rt and drakotools. The build command is:
-   ```
-   tools/switch/build.sh --switch2
-   ```
-3. Copy `build/switch2-dk/wwhd.nro` to `sdmc:/switch/wwhd/` on your SD card, along with your game files (and the
-   optional shader cache, as described there).
-4. On the Switch: hold **R** while starting your kaiHEN host title, then pick it from hbmenu.
+If anything goes wrong during setup, everything it did is in `build\setup.log`: attach it to an Issue.
 
 ## Reporting problems
 
@@ -176,7 +187,8 @@ Open an **Issue** on this page (the **Issues** tab) and include:
 
 - what happened and what you were doing;
 - the newest log file from `sdmc:/switch/wwhd/logs/` on your SD card;
-- your frame rate setting, and whether you were handheld or docked.
+- your frame rate setting, whether you were handheld or docked, and which game you started it through;
+- for a setup problem, `build\setup.log` instead.
 
 ## Credits
 
