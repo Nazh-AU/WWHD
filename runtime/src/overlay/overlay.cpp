@@ -3360,6 +3360,9 @@ void quit_row(bool& open) {
             gfxsw::set_night_mode(on);
             hostui::post([on] { hostui::set("switchNightMode", on ? "1" : "0"); });
         };
+        quit::g_face_icon = [](ImDrawList* d, int action, ImVec2 center, float radius) {
+            return file_select_quit::face_icon(d, action, center.x, center.y, radius);
+        };
         return true;
     }();
     (void)hooked;
@@ -3398,7 +3401,15 @@ void quit_row(bool& open) {
         if (test == quitprompt::Answer::Cancel) forced = quit::Answer::Cancel;
     }
     const bool back = navigation_pressed(input_map::face_input(input_map::kB));
-    const auto answer = quit::dialog(ask, ss::in_gameplay(), back, forced);
+#ifdef __SWITCH__
+    // (local) the Shortcuts popup's buttons: Y Night mode, A Quit (twice); only while it is up
+    const bool shortcuts = ImGui::IsPopupOpen(menu_i18n::tr("Shortcuts"));
+    const bool nightKey = shortcuts && navigation_pressed(input_map::face_input(input_map::kY));
+    const bool quitKey = shortcuts && navigation_pressed(input_map::face_input(input_map::kA));
+#else
+    const bool nightKey = false, quitKey = false;
+#endif
+    const auto answer = quit::dialog(ask, ss::in_gameplay(), back, forced, nightKey, quitKey);
     if (answer == quit::Answer::None) return;
     asked = -1;
     if (answer == quit::Answer::Cancel) {

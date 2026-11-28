@@ -3,6 +3,7 @@
 #include "input.h"
 #include <cstdint>
 struct Cpu;
+struct ImDrawList;
 namespace file_select_quit {
 struct Rect {
     float x, y, w, h;
@@ -149,4 +150,9 @@ void set_tv_region(float x, float y, float width, float height, bool visible); /
 void frame(float width, float height);
 void backend_destroyed();
 bool image_texture(uint64_t id); // native layout images encoded as sRGB
+// (local) The game's own picture of a Wii U face button (action 0 A, 1 B, 2 X, 3 Y), as the prompts show it in the
+// style in use (Dark: the HUD's grey plate with a darker letter), centred at (cx, cy) and radius * 2 tall, into the
+// current ImGui frame. False, nothing drawn: the game's icon font is not read yet (the file select screen reads it,
+// with the File select Quit button on), or the style draws its own shapes (PlayStation, GameCube).
+bool face_icon(ImDrawList *d, int action, float cx, float cy, float radius);
 } // namespace file_select_quit

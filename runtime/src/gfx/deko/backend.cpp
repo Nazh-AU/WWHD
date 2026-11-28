@@ -2070,6 +2070,15 @@ bool quit_to_loader(bool park_render = true) {
         return false;
     }
     LOG("[quit] returning to the homebrew loader: the game's threads end first");
+    // (local, quit to hbmenu) the background shader list first: it allocates and queues jobs while it runs, and
+    // release_guest_memory below shrinks the heap back (a title with a system resource, e.g. Ocarina of Time), where a
+    // thread still at work faulted ("There was a problem", 2026-11-28, a console with an unfinished list)
+    if (background_shaders::running()) {
+        const bool ended = background_shaders::stop(2000);
+        LOG("[quit] background shader list: %s", ended ? "stopped" : "STILL RUNNING after 2 s");
+    } else {
+        background_shaders::stop(0);
+    }
     // (stage 2) the loader parks at most 32 threads a program leaves running over the whole session and ends the
     // process past that, so no thread is left running: first each guest thread (and the alarm and AX frame service
     // threads) ends itself (threads.cpp quit_guest_threads) while the render thread still serves them (a game thread

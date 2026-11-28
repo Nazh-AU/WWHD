@@ -574,6 +574,42 @@ void backend_destroyed() {
     srgb_art.clear();
     rendered_font.reset();
 }
+bool face_icon(ImDrawList *d, int action, float cx, float cy, float radius) {
+    if (action < 0 || action > 3)
+        return false;
+    const auto look = input_map::active_prompt_style();
+    if (look.face == input_map::FaceStyle::kPlayStation || look.face == input_map::FaceStyle::kGameCube)
+        return false;
+    if (!texture) {  // (as frame: the font's sheet uploaded once, kept for the session)
+        std::shared_ptr<const Font> loaded;
+        {
+            std::lock_guard lock(font_mutex);
+            loaded = font;
+        }
+        if (!loaded)
+            return false;
+        rendered_font = loaded;
+        texture = std::make_unique<ImTextureData>();
+        texture->Create(ImTextureFormat_RGBA32, Font::width, Font::height);
+        std::memcpy(texture->GetPixels(), rendered_font->pixels.data(), rendered_font->pixels.size());
+        ImGui::RegisterUserTexture(texture.get());
+    }
+    if (!rendered_font || !rendered_font->icons)
+        return false;
+    // the cells prompt() draws: 96-99 the game's icons, 112-115 the same recoloured for Dark
+    const int face = look.buttons[action];
+    const unsigned i = (look.dark ? 112 : 96) + face;
+    const auto &g = rendered_font->letters[i];
+    if (g.width <= 0 || g.height <= 0)
+        return false;
+    const float w = radius * 2 * g.width / g.height;
+    const ImVec2 uv((i % 16) * float(Font::cell) / Font::width, (i / 16) * float(Font::cell) / Font::height);
+    const uint32_t rgba = button_glyphs::colour(face);
+    const ImU32 tint = !look.dark && look.colours ? IM_COL32(rgba >> 24, (rgba >> 16) & 255, (rgba >> 8) & 255, 255) : IM_COL32_WHITE;
+    d->AddImage(texture->GetTexRef(), ImVec2(cx - w * .5f, cy - radius), ImVec2(cx + w * .5f, cy + radius), uv,
+                ImVec2(uv.x + g.width / float(Font::width), uv.y + g.height / float(Font::height)), tint);
+    return true;
+}
 void frame(float width, float height) {
     if (!visible()) {
         if (!context_valid()) {

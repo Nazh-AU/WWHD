@@ -18,6 +18,9 @@ void later_start();      // main.cpp: otherwise; continues an unfinished list in
 std::string start();     // the debug server: a gentle run now ("" or why not)
 bool running();
 bool paused();           // running, but waiting while the game is below its usual frame rate
+// (local, quit to hbmenu) the list's thread ends (at once if it is not running) and is closed; false if it is still
+// running after timeoutMs. Nothing starts it again after this.
+bool stop(int timeoutMs);
 std::string status();    // one line: phase, counts, rate
 // the first start's loading card (prepare_graphics_ui_switch.cpp draws it while `up`)
 struct CardState {

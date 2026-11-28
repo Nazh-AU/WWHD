@@ -42,6 +42,9 @@ constexpr double kTitleRecord = 40.0;  // s of the title screen recorded before 
 constexpr size_t kWaitingGentle = 48, kWaitingFast = 96;  // sources between this thread and the worker
 
 std::atomic<bool> g_running{false}, g_card{false}, g_fast{false}, g_paused{false};
+// (local, quit to hbmenu) stop(): the list's thread ends at its next checkpoint (a rest, a file read, a variant)
+std::atomic<bool> g_stop{false};
+struct Stopped {};
 std::mutex g_mu;
 std::string g_status;
 CardState g_cardState;  // under g_mu (done, total, phase)
@@ -50,6 +53,15 @@ double g_compileStart = 0;  // under g_mu: when the list's translation began (th
 std::string dir() { return host::config_dir() + "/background_shaders"; }
 double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 void sleep_s(double s) { svcSleepThread(int64_t(s * 1e9)); }
+// (local, quit to hbmenu) the list's thread only (run and what it calls): unwinds run() once stop() was asked
+void checkpoint() {
+    if (g_stop.load(std::memory_order_acquire)) throw Stopped{};
+}
+void rest(double s) {
+    checkpoint();
+    svcSleepThread(int64_t(s * 1e9));
+    checkpoint();
+}
 
 void set_status(int phase, const std::string& s) {
     std::lock_guard<std::mutex> lk(g_mu);
@@ -115,7 +127,7 @@ bool game_needs_time() {
     return p.slow;
 }
 void wait_for_game() {
-    while (game_needs_time()) sleep_s(0.25);
+    while (game_needs_time()) rest(0.25);
 }
 
 // ---- where a later start goes on (background_shaders/progress.txt): the list is made from the manifest's first
@@ -223,15 +235,15 @@ void watch_card_button() {
 
 void run(bool firstStart) {
     // the game's memory and the renderer exist once frames are presented (this thread starts in main(), before both)
-    while (render::frame_count() < 30) sleep_s(0.2);
+    while (render::frame_count() < 30) rest(0.2);
     const double t0 = now();
     if (firstStart) {
         // the title screen's draws record their states into the manifest (and compile the title's own shaders)
         set_status(CardState::kStarting, "waiting for the title screen");
-        while (mods::current_stage() != "sea_T" && now() - t0 < 180) sleep_s(0.5);
+        while (mods::current_stage() != "sea_T" && now() - t0 < 180) rest(0.5);
         const double t1 = now();
-        while (now() - t1 < kTitleRecord) sleep_s(0.5);
-        sleep_s(2.5);  // the manifest's writer appends every 2 s
+        while (now() - t1 < kTitleRecord) rest(0.5);
+        rest(2.5);  // the manifest's writer appends every 2 s
     }
     set_status(CardState::kReading, "reading the game's shader programs");
     const double t2 = now();
@@ -242,8 +254,9 @@ void run(bool firstStart) {
     std::vector<shader_scan::Program> programs = firstStart ? std::vector<shader_scan::Program>{} : load_programs();
     if (programs.empty()) {
         programs = shader_scan::scan(config::game_dir, st, [](double seconds) {
+            checkpoint();
             if (!unhurried()) {
-                sleep_s(seconds * 2);
+                rest(seconds * 2);
                 wait_for_game();
             }
         });
@@ -256,8 +269,9 @@ void run(bool firstStart) {
     if (progress.recorded && progress.recorded <= recorded.size()) recorded.resize(progress.recorded);
     else progress = Progress{};
     const std::vector<shader_list::Variant> list = shader_list::speculate(programs, recorded, 2, [](double seconds) {
+        checkpoint();
         if (!unhurried()) {  // as the reading: it rests twice its time (25 s of core 0 at once otherwise, measured)
-            sleep_s(seconds * 2);
+            rest(seconds * 2);
             wait_for_game();
         }
     });
@@ -279,10 +293,11 @@ void run(bool firstStart) {
     size_t failed = 0;
     double lastLog = now(), lastSaved = now(), translateSeconds = 0;
     for (size_t k = first; k < list.size(); k++) {
+        checkpoint();
         const shader_list::Variant& v = list[k];
         while (gfxdk::listed_waiting() + gfxdk::shaders_pending() > (g_fast ? kWaitingFast : kWaitingGentle)) {
             game_needs_time();
-            svcSleepThread(50'000'000);
+            rest(0.05);
         }
         wait_for_game();
         // every 20 s, what is translated (its sources are in the worker's queue: a start that stops before they are
@@ -319,11 +334,11 @@ void run(bool firstStart) {
             LOG("[bg-shaders] %s", b);
         }
         // gently: a third of core 0 at most (the game's threads there); fast: no rest
-        if (!unhurried()) svcSleepThread(int64_t((now() - d0) * 2e9) + 1'000'000);
+        if (!unhurried()) rest((now() - d0) * 2 + 0.001);
     }
     // the list is translated: what the worker has not compiled yet is in shadercache_gl.bin (the next start queues
     // it); done.txt says the list need not be made again. Behind the card, the card stays until the worker is done.
-    while (g_card && gfxdk::listed_waiting() + gfxdk::shaders_pending() > 0) svcSleepThread(200'000'000);
+    while (g_card && gfxdk::listed_waiting() + gfxdk::shaders_pending() > 0) rest(0.2);
     mkdir(dir().c_str(), 0777);
     if (FILE* f = fopen((dir() + "/done.txt").c_str(), "wb")) {
         fprintf(f, "%zu\n", list.size());
@@ -340,18 +355,39 @@ void run(bool firstStart) {
 }
 
 Thread g_thread;
+bool g_threadMade = false;  // (local, quit to hbmenu) g_thread exists (created, not closed yet)
 bool g_firstStart = false;
-void thread_main(void*) { run(g_firstStart); }
+void thread_main(void*) {
+    try {
+        run(g_firstStart);
+    } catch (const Stopped&) {
+        // (local, quit to hbmenu) what was translated is in the shader caches; progress.txt (every 20 s) says where
+        // the next start goes on
+        LOG("[bg-shaders] stopped for the quit: the list goes on at the next start");
+        g_card = false;
+        g_running = false;
+    }
+}
 
 std::string start_thread(bool firstStart) {
+    if (g_stop) return "the game is quitting";
     if (g_running.exchange(true)) return "already running";
+    if (g_threadMade) {  // (local) an earlier run's thread, ended: its stack given back first
+        threadWaitForExit(&g_thread);
+        threadClose(&g_thread);
+        g_threadMade = false;
+    }
     g_firstStart = firstStart;
     // the lowest priority the app has (0x3B, as the shader worker), on core 0 (the game's main thread has core 1, the
     // renderer core 2); 4 MiB of stack for the decompiler
     // (this fork, docs/core3-plan.md) core 3 when the process has it: no game thread runs there
     Result rc = threadCreate(&g_thread, thread_main, nullptr, nullptr, 4 * 1024 * 1024, 0x3B, cores::core3() ? 3 : 0);
     if (R_SUCCEEDED(rc)) LOG("[bg-shaders] the list's thread on core %d", cores::core3() ? 3 : 0);
-    if (R_SUCCEEDED(rc)) rc = threadStart(&g_thread);
+    if (R_SUCCEEDED(rc)) {
+        rc = threadStart(&g_thread);
+        if (R_SUCCEEDED(rc)) g_threadMade = true;
+        else threadClose(&g_thread);  // (created, never started: nothing to wait for)
+    }
     if (R_FAILED(rc)) {
         g_running = false;
         LOG("[bg-shaders] cannot start its thread: result 0x%x", unsigned(rc));
@@ -393,6 +429,24 @@ void later_start() {
 }
 
 std::string start() { return start_thread(false); }
+
+// (local, quit to hbmenu) quit_to_loader: the list's thread allocates (the decompiler, its strings) and queues jobs while
+// it runs, and the quit gives the game's memory back (a title with a system resource, Ocarina of Time: the physical
+// mappings go and the heap shrinks back): a thread still at work there faulted ("There was a problem", 2026-11-28,
+// the blue console with an unfinished list). It ends here first, at its next checkpoint, and its thread is closed.
+bool stop(int timeoutMs) {
+    g_stop = true;
+    g_card = false;  // (the card's button watcher ends too)
+    const double until = now() + timeoutMs / 1000.0;
+    while (g_running && now() < until) svcSleepThread(10'000'000);
+    if (g_running) return false;
+    if (g_threadMade) {
+        threadWaitForExit(&g_thread);
+        threadClose(&g_thread);
+        g_threadMade = false;
+    }
+    return true;
+}
 bool running() { return g_running; }
 bool paused() { return g_running && g_paused; }
 
