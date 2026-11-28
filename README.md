@@ -155,17 +155,20 @@ own from your own copy of the game.
 
 ## Setting it up
 
-1. Download this repository (green **Code** button, then **Download ZIP**) and extract it somewhere short, like `C:\WWHD`.
-2. Run the setup script and follow its questions:
-   ```
-   powershell -ExecutionPolicy Bypass -File tools\setup\setup.ps1
-   ```
-   It installs the build tools, asks where your game files are, builds the game, and tells you what to copy to
-   your SD card.
-3. On the Switch: hold **R** while starting your kaiHEN host title, then pick it from hbmenu.
+An easy setup script is on the way. Until then, building this fork is the same as building OunceWakerHD, just with
+this repository's code:
 
-If you'd rather do it by hand, the original steps are in the
-[OunceWakerHD README](https://github.com/PalindromicBreadLoaf/OunceWakerHD).
+1. Download this repository (green **Code** button, then **Download ZIP**) and extract it somewhere short, like
+   `C:\WWHD`.
+2. Follow the requirements and build steps in the
+   [OunceWakerHD README](https://github.com/PalindromicBreadLoaf/OunceWakerHD#readme): you need devkitPro with
+   libounce, and drako3d with uam2, libuam2rt and drakotools. The build command is:
+   ```
+   tools/switch/build.sh --switch2
+   ```
+3. Copy `build/switch2-dk/wwhd.nro` to `sdmc:/switch/wwhd/` on your SD card, along with your game files (and the
+   optional shader cache, as described there).
+4. On the Switch: hold **R** while starting your kaiHEN host title, then pick it from hbmenu.
 
 ## Reporting problems
 
