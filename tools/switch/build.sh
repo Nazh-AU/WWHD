@@ -163,7 +163,9 @@ if [[ $native == 1 ]]; then
     if grep -qs '^CMAKE_GENERATOR:INTERNAL=Ninja$' "$dir/CMakeCache.txt"; then
         rm -rf "$dir/CMakeCache.txt" "$dir/CMakeFiles"
     fi
-    cmake -S . -B "$dir" -G "Unix Makefiles" -DCMAKE_DEPENDS_USE_COMPILER=OFF \
+    # (this fork) no precompiled header for glslang (ENABLE_PCH, its own option): MSYS2's cmake 4.5 writes the header's
+    # path as /c/... into cmake_pch.hxx, which the Windows-native gcc cannot open ("fatal error: ...pch.h")
+    cmake -S . -B "$dir" -G "Unix Makefiles" -DCMAKE_DEPENDS_USE_COMPILER=OFF -DENABLE_PCH=OFF \
           -DCMAKE_TOOLCHAIN_FILE="$toolchain_file" \
           -DCMAKE_BUILD_TYPE=${WWHD_BUILD_TYPE:-Release} $options "${nro_opts[@]}"
     mkdir -p "$dir/dksh"  # uam writes there but nothing creates it with Makefiles
