@@ -936,6 +936,19 @@ static void* thread_main(void* p) {
         thread_sampler::add_current_thread(name.c_str());
         thread_sampler::set_guest_stack(&ht->cpu.r[1]);
     }
+    // (local, test) the game's job workers (WorkerMgr/Worker1() and Worker2(), two of each: the main thread's
+    // polling in f_02759564 waits for their jobs) in the profiles too, at their own priority (not boosted).
+    // Tags numbered in start order, as "Worker2()#1", "Worker2()#2"
+    else if (name.rfind("WorkerMgr/", 0) == 0) {
+        static std::mutex tagMu;
+        static std::map<std::string, int> started;
+        std::lock_guard<std::mutex> lk(tagMu);  // (also keeps add_current_thread + set_guest_stack together)
+        const std::string base = name.substr(10);
+        const std::string tag = base + "#" + std::to_string(++started[base]);
+        thread_sampler::add_current_thread(tag.c_str());
+        thread_sampler::set_guest_stack(&ht->cpu.r[1]);
+        LOG("[profile] guest thread \"%s\" sampled by the profiler as \"%s\"", name.c_str(), tag.c_str());
+    }
 #endif
 #ifdef __APPLE__
     ht->mach = pthread_mach_thread_np(pthread_self());
