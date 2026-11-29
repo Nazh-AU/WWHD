@@ -338,7 +338,17 @@ FrameTable<UploadEntry> g_uploads;
 std::atomic<bool> g_asyncCopy{[] {
     const char* e = getenv("WWHD_DK_ASYNC_COPY");
     if (e && *e) return atoi(e) != 0;
+#ifdef __SWITCH2__
+    // (local, 2026-11-29) off by default on the Switch 2: at the Outset village (interpolation at 120, the render
+    // thread the limit) the copy thread ran too seldom to take the copies (the render thread made 217 to 243 of
+    // ~256 a frame itself at its finishes) while its ~250 wake-ups a frame cost the render thread a kernel call each.
+    // 4-boot ABBA (off, on, on, off; two 900-frame recordings each): the render thread 14.33 ms a frame with it off,
+    // 15.12 with it on (-0.80 ms, -5.2%), every recording with it off faster than every one with it on. The Switch
+    // keeps the 2026-11-10 default (core 3: +0.34 fps there). WWHD_DK_ASYNC_COPY=1 ([dev]) or "asynccopy 1" turns it on.
+    return false;
+#else
     return cores::core3();
+#endif
 }()};
 // how long the copy thread waits for the next job (spinning) before it sleeps; a wake-up costs the render thread a
 // kernel call, and a sleeping thread leaves the next copies to the render thread's finish (WWHD_DK_ASYNC_COPY_SPIN_US,
