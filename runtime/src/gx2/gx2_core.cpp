@@ -879,6 +879,84 @@ bool render_fence_wait(uint64_t id, int max_ms) {
     return true;
 }
 
+// (local, diagnostic) WWHD_RENDER_LAG=1 ([dev]): how far the render thread runs behind the game. interp.cpp marks
+// every pass's child 14 end with a fence (render_lag_mark); the render thread notes when it executes it (OP_FENCE).
+// Every 600 marks a [gx2] render lag line: passes behind at each mark (fences issued and not executed yet: mean,
+// 99th percentile, max), the time from a mark to its execution (mean, max ms), the command bytes queued at the mark
+// (mean, max), and display-list submissions per pass (submitted_uniforms.h). All under g_q_mutex.
+static bool render_lag_on() {
+    static const bool v = [] {
+        const char* e = getenv("WWHD_RENDER_LAG");
+        const bool b = e && atoi(e) != 0;
+        if (b) LOG("[gx2] render lag: a fence at every pass's child 14 end, a line every 600 passes (WWHD_RENDER_LAG)");
+        return b;
+    }();
+    return v;
+}
+static std::chrono::steady_clock::time_point g_lag_issued[64];  // by fence id % 64
+static uint64_t g_lag_first = 0;  // the first lag mark's fence id (older ones are other fences)
+static uint64_t g_lag_marks = 0, g_lag_behind_sum = 0, g_lag_behind_max = 0, g_lag_bytes_sum = 0, g_lag_bytes_max = 0;
+static uint64_t g_lag_done = 0;
+static double g_lag_ms_sum = 0, g_lag_ms_max = 0;
+static uint32_t g_lag_hist[17];  // passes behind, 16 = 16 or more
+static uint64_t g_lag_snaps = 0;  // g_snap_ids at the last report
+static std::vector<uint64_t> g_lag_ids;  // the lag marks' fence ids not executed yet
+void render_lag_mark() {
+    if (!g_render_thread || !render_lag_on()) return;
+    uint64_t id;
+    std::string report;
+    {
+        std::lock_guard<std::mutex> lk(g_q_mutex);
+        id = ++g_fence_issued;
+        if (!g_lag_first) g_lag_first = id;
+        size_t behind = 0;
+        for (uint64_t f : g_lag_ids) behind += f > g_fence_done;
+        const uint64_t bytes = uint64_t(g_q_pending.size()) * 4;
+        g_lag_ids.erase(std::remove_if(g_lag_ids.begin(), g_lag_ids.end(), [](uint64_t f) { return f <= g_fence_done; }),
+                        g_lag_ids.end());
+        g_lag_ids.push_back(id);
+        g_lag_issued[id % 64] = std::chrono::steady_clock::now();
+        g_lag_marks++;
+        g_lag_behind_sum += behind;
+        g_lag_behind_max = std::max<uint64_t>(g_lag_behind_max, behind);
+        g_lag_hist[std::min<size_t>(behind, 16)]++;
+        g_lag_bytes_sum += bytes;
+        g_lag_bytes_max = std::max(g_lag_bytes_max, bytes);
+        if (g_lag_marks == 600) {
+            uint32_t acc = 0, p99 = 0;
+            for (uint32_t i = 0; i <= 16; i++) {
+                acc += g_lag_hist[i];
+                if (acc * 100 >= g_lag_marks * 99) { p99 = i; break; }
+            }
+            char b[384];
+            snprintf(b, sizeof b,
+                     "[gx2] render lag over 600 passes: passes behind at child 14's end mean %.2f, 99th %u%s, max %llu; "
+                     "a mark executed %.2f ms later on average (max %.1f); command bytes queued mean %.0f KiB (max %.0f); "
+                     "display-list submissions %.1f a pass",
+                     double(g_lag_behind_sum) / 600.0, p99, p99 >= 16 ? "+" : "", (unsigned long long)g_lag_behind_max,
+                     g_lag_done ? g_lag_ms_sum / double(g_lag_done) : 0.0, g_lag_ms_max, double(g_lag_bytes_sum) / 600.0 / 1024,
+                     double(g_lag_bytes_max) / 1024, double(g_snap_ids - g_lag_snaps) / 600.0);
+            report = b;
+            g_lag_snaps = g_snap_ids;
+            g_lag_marks = g_lag_behind_sum = g_lag_behind_max = g_lag_bytes_sum = g_lag_bytes_max = g_lag_done = 0;
+            g_lag_ms_sum = g_lag_ms_max = 0;
+            memset(g_lag_hist, 0, sizeof g_lag_hist);
+        }
+    }
+    uint32 w = (uint32)id;
+    enqueue(OP_FENCE, &w, 1);
+    if (!report.empty()) LOG("%s", report.c_str());
+}
+// render thread, OP_FENCE (g_q_mutex held): a lag mark's execution
+static void render_lag_executed(uint64_t id) {
+    if (!render_lag_on() || !g_lag_first || id < g_lag_first) return;
+    if (std::find(g_lag_ids.begin(), g_lag_ids.end(), id) == g_lag_ids.end()) return;  // not a lag mark
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g_lag_issued[id % 64]).count();
+    g_lag_ms_sum += ms;
+    g_lag_ms_max = std::max(g_lag_ms_max, ms);
+    g_lag_done++;
+}
+
 std::string (*g_draw_context_provider)() = nullptr;
 static std::mutex g_draw_context_mutex;
 static std::vector<std::string> g_draw_context_texts{"-"};
@@ -1277,6 +1355,7 @@ static void execute_op(Op op, const uint32* p, uint32 n) {
     case OP_FENCE: {
         std::lock_guard<std::mutex> lk(g_q_mutex);
         g_fence_done = std::max<uint64_t>(g_fence_done, p[0]);
+        render_lag_executed(p[0]);  // (local, diagnostic) WWHD_RENDER_LAG
         g_q_done_cv.notify_all();
         break;
     }

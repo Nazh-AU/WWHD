@@ -978,7 +978,7 @@ void pass_start(char kind) {
 // thread has passed it, and the next pass's child 14 waits, before it queues its draws, until the job is done
 // (shadow_sync). With frame interpolation only. debug: WWHD_SHADOW_RSYNC=0 turns it off. A [shadow] fence line
 // every 3600 passes.
-namespace gx2 { uint64_t render_fence_issue(); bool render_fence_wait(uint64_t id, int max_ms); }
+namespace gx2 { uint64_t render_fence_issue(); bool render_fence_wait(uint64_t id, int max_ms); void render_lag_mark(); }
 namespace shadow_rsync {
 bool on() {
     static const bool v = [] {
@@ -2677,6 +2677,7 @@ extern "C" void hook_02039834(Cpu* c) {
     if (called_from_frame_function()) shadow_sync::pass_begins();  // (local) the pass before's cascade job is done
     if (!hold_skip_child(14)) f_02039834_orig(c);
     if (called_from_frame_function()) shadow_rsync::after_child14();  // (local) round 11
+    if (called_from_frame_function()) gx2::render_lag_mark();        // (local, diagnostic) WWHD_RENDER_LAG
     shadow_tl::mark("child 14 ends");
 }
 
