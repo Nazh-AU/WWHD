@@ -235,6 +235,30 @@ debugsrv::Reply bloom(const debugsrv::Args& a) {
     if (!a.empty()) gfxsw::set_bloom(a[0] != "0");
     return debugsrv::ok(std::string("bloom ") + (gfxsw::bloom() ? "on" : "off"));
 }
+// "res [scale] [dynamic 0|1]" (test): the internal resolution while the game runs (0.5..2, as the menu's
+// resolution: gfxsw::set_resolution_profile), from the next frame; not saved (the menu, a dock / undock or the
+// next start put the saved profile back). Dynamic resolution stays as the mode's profile has it unless given
+debugsrv::Reply res(const debugsrv::Args& a) {
+    static float s_scale = 0.0f;  // what "res" last set (0: none yet, the saved profile's)
+    static int s_dyn = -1;
+    const switch_settings::ResProfile saved = switch_settings::res_profile(switch_settings::active_mode());
+    if (!a.empty()) {
+        char* end = nullptr;
+        const float f = strtof(a[0].c_str(), &end);
+        if (end == a[0].c_str() || *end || f < 0.5f || f > 2.0f) return debugsrv::err("res: a scale from 0.5 to 2");
+        s_scale = f;
+        if (a.size() > 1) s_dyn = a[1] != "0";
+        const bool dyn = s_dyn < 0 ? saved.dynamic : s_dyn != 0;
+        gfxsw::set_resolution_profile(s_scale, dyn);
+        LOG("[debug] internal resolution %.2f, dynamic resolution %s (debug server; not saved)", s_scale, dyn ? "on" : "off");
+    }
+    const float want = s_scale > 0 ? s_scale : saved.scale;
+    const bool dyn = s_dyn < 0 ? saved.dynamic : s_dyn != 0;
+    char buf[96];
+    snprintf(buf, sizeof buf, "res %.2f (in use %.2f, dynamic resolution %s)", want, gfxsw::dynamic_res_scale(),
+             dyn ? "on" : "off");
+    return debugsrv::ok(buf);
+}
 // "fsr [0|1]": FSR 1 in the present pass (gfxsw::set_fsr), not saved
 debugsrv::Reply fsr(const debugsrv::Args& a) {
     if (!a.empty()) gfxsw::set_fsr(a[0] != "0");
@@ -550,6 +574,7 @@ void start() {
     debugsrv::add_command("guestcore3", "guestcore3 [0|1]       guest threads of cores 0/2 also on core 3 (test)", guestcore3);
     debugsrv::add_command("pacing", "pacing [0|1]           frame pacing: 1 swap interval the game's, 0 always 1", pacing);
     debugsrv::add_command("hudmark", "hudmark [0|1]          FXAA at the game's HUD start, 0 the guess alone (not saved)", hudmark);
+    debugsrv::add_command("res", "res [scale] [dyn 0|1]  internal resolution 0.5..2, from the next frame (test; not saved)", res);
     debugsrv::add_command("bloom", "bloom [0|1]            the Switch tab's Bloom (not saved)", bloom);
     debugsrv::add_command("blur", "blur [0|1]             the Switch tab's Distance blur (not saved)", blur);
     debugsrv::add_command("fsr", "fsr [0|1]              FSR 1 in the present pass (not saved)", fsr);
