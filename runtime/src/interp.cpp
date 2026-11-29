@@ -61,6 +61,7 @@ namespace interp {class NativeResumeBoundaryIssuer {public:static void after_ser
 #include "platform/shader_wait_switch.h"  // (this fork)
 #endif
 #include "true60_steps.h"
+#include "gx2/late_read_diag.h"  // (local, diagnostic) WWHD_LATE_READ_DIAG
 #include "gx2/gx2.h"
 #include "gfx/renderer.h"
 
@@ -2204,6 +2205,7 @@ bool frame_is_hold() { return interp_on() && !true60::enabled() && g_hold_next; 
 }  // namespace interp
 extern "C" void hook_0203593C(Cpu* c) {
     using namespace interp;
+    gx2::late_diag_pass();  // (local, diagnostic) WWHD_LATE_READ_DIAG: the sampled pass, the report
     // Opt-in countdown trace: scalar timing measurements only, no save or asset data.
     struct CountdownTrace {
         bool hold;

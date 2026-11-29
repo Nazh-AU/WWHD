@@ -30,6 +30,7 @@
 #include "dk_capture.h"
 #include "gfx/render_mips.h"
 #include "dk_draw.h"
+#include "gx2/late_read_diag.h"  // (local, diagnostic) WWHD_LATE_READ_DIAG
 #include "dk_surfaces.h"
 #include "dk_sync.h"
 #include "gx2/gx2.h"
@@ -709,6 +710,7 @@ void upload_surface(Surface* s) {
     s->sparseHash = sparse;
     if (!s->dirty && hash == s->contentHash) return;
     R.perf.uploads++;
+    gx2::late_diag_upload(s->addr, s->width, s->height, s->format);  // (local, diagnostic) WWHD_LATE_READ_DIAG
     before_write(s);
     // a scaled render target (its first contents, or a CPU copy into it): the guest data at the guest size,
     // then resampled to the internal resolution (gfx/gl)

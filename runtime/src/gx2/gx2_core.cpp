@@ -30,6 +30,7 @@
 #include "gx2.h"
 #include "gx2_cmd.h"
 #include "submitted_uniforms.h"
+#include "late_read_diag.h"  // (local, diagnostic) WWHD_LATE_READ_DIAG
 #include "../cloud_proto.h"
 #include "gx2_regs.h"
 #include "gx2_texture_regs.h"
@@ -1045,6 +1046,11 @@ static void emit_host(Op op, std::initializer_list<uint32> payload) {
     std::lock_guard<std::recursive_mutex> lk(g_exec_mutex);
     host::with_autorelease_pool([&] { execute_one(op, payload.begin(), (uint32)payload.size()); });
 }
+// (local, diagnostic) late_read_diag.cpp: an OP_LATE_CHECK in front of the command it checks
+void emit_late_check(const uint32_t* payload, uint32_t n) {
+    if (!g_render_thread) return;  // (executed at once: nothing can change in between)
+    enqueue(OP_LATE_CHECK, payload, n);
+}
 
 #ifdef WWHD_HAS_VULKAN
 static gfxvk::BackgroundCheckpoint& background_cache_checkpoint() {
@@ -1197,6 +1203,7 @@ static void execute_one(Op op, const uint32* p, uint32 n) {
         set_active_snapshot(n >= 2 ? (submitted::Snapshot*)(uintptr_t(p[0]) | (uint64_t(p[1]) << 32)) : nullptr);
         return;
     case OP_CALL: execute_op(op, p, n); return;
+    case OP_LATE_CHECK: late_diag_check(p, n); return;  // (local, diagnostic) WWHD_LATE_READ_DIAG
     case OP_SET_REGS: case OP_SET_PROJ_REGS: case OP_SET_REG_PAIRS: kind = rprof::kOpRegs; break;
     case OP_DRAW: case OP_DRAW_INDEXED: kind = rprof::kOpDraw; rprof::classify_draw(); break;
     case OP_CLEAR_COLOR: case OP_CLEAR_DEPTH: case OP_CLEAR_BUFFERS: kind = rprof::kOpClear; break;
@@ -1724,6 +1731,7 @@ HLE(gx2, GX2GetContextStateDisplayList) {
 HLE(gx2, GX2BeginDisplayListEx) {
     if (Recording* rec = claim_rec()) {
         rec->start = rec->pos = arg(c, 0);
+        late_diag_recording(rec->start);  // (local, diagnostic) WWHD_LATE_READ_DIAG
         rec->end = arg(c, 0) + arg(c, 1);
         g_rec_blocks[rec - g_recs].clear();
         g_rec_calls[rec - g_recs].clear();
@@ -1762,6 +1770,7 @@ HLE(gx2, GX2GetCurrentDisplayList) {
 // from the command stream takes the blocks of the list as they are now with it (submitted_uniforms.h).
 static void call_display_list(uint32 list, uint32 size) {
     if (!submitted_uniforms_on()) {  // (this fork) the Switch's default: the call as before (no recording slot look-up)
+        if (late_diag_on() && !(recording() && recording()->start)) late_diag_call(list, size);  // (local, diagnostic)
         emit(OP_CALL, {list, size});
         return;
     }
@@ -1772,6 +1781,7 @@ static void call_display_list(uint32 list, uint32 size) {
     }
     submitted::Snapshot* s = submit_snapshot(list, size);
     if (s) emit_host(OP_SUBMITTED_UNIFORMS, {uint32(uintptr_t(s)), uint32(uint64_t(uintptr_t(s)) >> 32)});
+    late_diag_call(list, size);  // (local, diagnostic) WWHD_LATE_READ_DIAG
     emit(OP_CALL, {list, size});
     if (s) emit_host(OP_SUBMITTED_UNIFORMS, {});
 }
@@ -1779,8 +1789,12 @@ HLE(gx2, GX2CallDisplayList) { call_display_list(arg(c, 0), arg(c, 1)); }
 HLE(gx2, GX2DirectCallDisplayList) { call_display_list(arg(c, 0), arg(c, 1)); }
 
 // ---------------------------------------------------------------- draws
-HLE(gx2, GX2DrawEx) { mod_actor_shadow_proof::draw_submitted(arg(c,1));emit(OP_DRAW, {arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)}); }
-HLE(gx2, GX2DrawIndexedEx) { mod_actor_shadow_proof::draw_submitted(arg(c,1));emit(OP_DRAW_INDEXED, {arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5)}); }
+HLE(gx2, GX2DrawEx) { mod_actor_shadow_proof::draw_submitted(arg(c,1));
+    if (late_diag_on() && !(recording() && recording()->start)) late_diag_draw(false, arg(c, 1), 0, 0);  // (local, diagnostic)
+    emit(OP_DRAW, {arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)}); }
+HLE(gx2, GX2DrawIndexedEx) { mod_actor_shadow_proof::draw_submitted(arg(c,1));
+    if (late_diag_on() && !(recording() && recording()->start)) late_diag_draw(true, arg(c, 1), arg(c, 2), arg(c, 3));  // (local, diagnostic)
+    emit(OP_DRAW_INDEXED, {arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5)}); }
 
 // ---------------------------------------------------------------- clears and copies
 static float farg(Cpu* c, int i) { return (float)c->f[1 + i].ps0; }

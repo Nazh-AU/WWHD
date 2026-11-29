@@ -59,6 +59,9 @@ enum Op : uint32_t {
     // (this fork, issue #58) a layout's root pane is drawn (aspect.cpp Pane::Draw) while edge smoothing is on: the
     // game begins its HUD / 2D layer in the target bound now (backend hud_mark); no payload. OP_LAYOUT_ROOT counts too
     OP_HUD_MARK,
+    // (local, diagnostic) host-only, never recorded: a late-read check (late_read_diag.h; payload: kind, address,
+    // size, hash low, hash high, pass)
+    OP_LATE_CHECK,
     OP_COUNT
 };
 

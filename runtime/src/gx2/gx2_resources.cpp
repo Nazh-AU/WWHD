@@ -9,6 +9,7 @@
 #include "gx2_texture_regs.h"
 #include "runtime.h"
 #include "../aspect.h"
+#include "late_read_diag.h"  // (local, diagnostic) WWHD_LATE_READ_DIAG
 
 using namespace Latte;
 using gx2::set_reg;
@@ -267,6 +268,8 @@ HLE(gx2, GX2SetPixelUniformReg) { uniform_regs(0, arg(c, 0), arg(c, 1), arg(c, 2
 
 HLE(gx2, GX2SetAttribBuffer) {
     // (index, size, stride, data)
+    // (local, diagnostic) the thread's bound vertex buffers: a bind recorded into a display list binds nothing now
+    if (gx2::late_diag_on() && !gx2::recording_display_list()) gx2::late_diag_attrib(arg(c, 0), arg(c, 3), arg(c, 1));
     uint32 w[7] = {arg(c, 3), arg(c, 1) - 1, (arg(c, 2) & 0xFFFF) << 11, 0, 0, 0, 0xC0000000};
     set_regs(mmSQ_VTX_ATTRIBUTE_BLOCK_START + arg(c, 0) * 7, w, 7);
 }
