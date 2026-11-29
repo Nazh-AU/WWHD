@@ -124,12 +124,25 @@ def read_symbols(elf):
     if nm is None:
         sys.exit("no nm could read " + elf)
     addrs, names = [], []
+    tls = tls_symbols(elf)  # (thread-local variables: weak ones show as "W" in nm, with small offsets for values)
     for line in nm.splitlines():
         p = line.split()
-        if len(p) == 3 and p[1] in "tTwW":
+        if len(p) == 3 and p[1] in "tTwW" and p[2] not in tls:
             addrs.append(int(p[0], 16))
             names.append(p[2])
     return addrs, names
+
+
+def tls_symbols(elf):
+    """the ELF's thread-local symbols (nm's System V format gives their type, "TLS"); empty when no nm can say"""
+    for tool in ("nm", "llvm-nm", "aarch64-none-elf-nm"):
+        try:
+            out = subprocess.run([tool, "--format=sysv", "--defined-only", elf], capture_output=True, text=True,
+                                 check=True).stdout
+        except (OSError, subprocess.CalledProcessError):
+            continue
+        return {p[0].strip() for p in (l.split("|") for l in out.splitlines()) if len(p) >= 4 and p[3].strip() == "TLS"}
+    return set()
 
 
 def read_elf_functions(elf):
