@@ -15,6 +15,8 @@ The console's address: --host, else WWHD_SWITCH_HOST, else the first line of bui
   wwhd_debug.py warps | warp N | warp STAGE [ROOM] [POINT]
   wwhd_debug.py get REMOTE [LOCAL] | put LOCAL REMOTE | ls [REMOTE] | rm REMOTE | mkdir REMOTE
   wwhd_debug.py logs | lastlog [LOCAL]    session logs on the SD card; the newest one (also while it runs)
+  wwhd_debug.py pull [--dir DIR]          every session log not yet on this computer, the running one and
+                                          kaiHEN's nro-cleanup.txt, into build/logs (or DIR)
   wwhd_debug.py crashes [--fetch DIR]     Atmosphere's crash reports
   wwhd_debug.py wait [--seconds N]        until the server answers (after a reload)
   wwhd_debug.py quit | reload | ping | help
@@ -302,6 +304,55 @@ def cmd_lastlog(args):
         print(f"{args.remote} is the running session's log: {args.local} has the text the console keeps (the last 2 MiB)")
 
 
+def fetch(args, remote, local):
+    """one file from the console into local (written whole or not at all); ServerError when the console refuses"""
+    tmp = Path(str(local) + ".part")
+    c = connect(args)
+    try:
+        with open(tmp, "wb") as f:
+            c.command("get", remote, out=f, timeout=120.0)
+    except ServerError:
+        tmp.unlink(missing_ok=True)
+        raise
+    finally:
+        c.close()
+    os.replace(tmp, local)
+
+
+def cmd_pull(args):
+    # (this fork) the logs onto this computer in one go: session logs not here yet (or of another size), the
+    # running session's (open for writing on the console: its text from memory, fetched every time) and kaiHEN's
+    # loader report, so nobody has to take the SD card out
+    dest = Path(args.dir) if args.dir else REPO / "build" / "logs"
+    dest.mkdir(parents=True, exist_ok=True)
+    entries = [(size.strip(), name) for kind, size, name in remote_ls(args, REMOTE_LOGS)
+               if kind == "f" and re.fullmatch(SESSION_LOG, name)]
+    got, kept = [], 0
+    for size, name in sorted(entries, key=lambda e: e[1]):
+        local = dest / name
+        if local.exists() and size.isdigit() and local.stat().st_size == int(size):
+            kept += 1
+            continue
+        try:
+            fetch(args, REMOTE_LOGS + "/" + name, local)
+            got.append(name)
+        except ServerError:
+            c = connect(args)
+            try:
+                local.write_bytes(c.command("logtext", timeout=30.0))
+            finally:
+                c.close()
+            got.append(name + " (running session: the text the console keeps, the last 2 MiB)")
+    try:
+        fetch(args, "sdmc:/kaihen/nro-cleanup.txt", dest / "nro-cleanup.txt")
+        got.append("nro-cleanup.txt (kaiHEN's report on the last program that ended)")
+    except ServerError:
+        print("no sdmc:/kaihen/nro-cleanup.txt on the console")
+    for line in got:
+        print(f"  {line}")
+    print(f"{len(got)} file(s) into {dest} ({kept} log(s) already there)")
+
+
 def cmd_crashes(args):
     entries = [e for e in remote_ls(args, "/atmosphere/crash_reports") if e[0] == "f"]
     for _, size, name in entries:
@@ -353,6 +404,8 @@ def main():
     sub.add_parser("logs")
     sp = sub.add_parser("lastlog")
     sp.add_argument("local", nargs="?")
+    sp = sub.add_parser("pull")
+    sp.add_argument("--dir", help="where on this computer (default build/logs)")
     sp = sub.add_parser("crashes")
     sp.add_argument("--fetch", metavar="DIR", help="download the reports not yet in DIR")
     sp = sub.add_parser("wait")
@@ -379,7 +432,7 @@ def main():
             print("ready")
         else:
             {"log": cmd_log, "get": cmd_get, "put": cmd_put, "deploy": cmd_deploy, "shot": cmd_shot,
-             "lastlog": cmd_lastlog, "crashes": cmd_crashes}[args.cmd](args)
+             "lastlog": cmd_lastlog, "pull": cmd_pull, "crashes": cmd_crashes}[args.cmd](args)
     except ServerError as e:
         sys.exit(f"console: {e}")
     except BrokenPipeError:  # (the output went to a pipe that closed: head, grep -m)
