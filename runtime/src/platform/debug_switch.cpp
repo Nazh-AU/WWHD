@@ -49,6 +49,11 @@ void register_commands();
 }
 #endif
 
+extern "C" {
+extern int __system_argc;
+extern char** __system_argv;
+}
+
 namespace debug_switch {
 namespace {
 std::atomic<bool> g_quit{false};
@@ -157,6 +162,16 @@ debugsrv::Reply shot(const debugsrv::Args& a) {
 }
 
 debugsrv::Reply reload(const debugsrv::Args&) {
+    // (local, unattended restart) under kaiHEN the game runs inside the host title (Ocarina of Time, Hyrule Warriors):
+    // appletRestartProgram there restarts the host title, which then starts as itself unless R is held. The loader's
+    // next-load starts this NRO again instead (deploy, perf_test.py and the overnight runner need no hands)
+    if (envHasNextLoad()) {
+        debugsrv::Reply r = debugsrv::ok("restarting: the homebrew loader starts the NRO from the SD card again");
+        r.after = [] {
+            if (!relaunch_through_loader("wwhd debug reload")) LOG("[debug] reload: the loader's next-load failed");
+        };
+        return r;
+    }
     if (appletGetAppletType() != AppletType_Application)
         return debugsrv::err("reload needs the HOME menu forwarder (running from hbmenu: quit, then nxlink or hbmenu)");
     debugsrv::Reply r = debugsrv::ok("restarting: the forwarder loads the NRO from the SD card again");
@@ -569,5 +584,32 @@ void request_quit() {
 }
 bool running() { return g_running; }
 int port() { return g_port; }
+
+bool relaunch_through_loader(const char* why) {
+    if (!envHasNextLoad()) {
+        LOG("[relaunch] not started by a loader with next-load: no relaunch");
+        return false;
+    }
+    // the NRO's own path: hbloader gives it as argv[0] (hbmenu starts "sdmc:/switch/wwhd/wwhd.nro")
+    const char* self = __system_argc > 0 && __system_argv ? __system_argv[0] : nullptr;
+    const size_t len = self ? strlen(self) : 0;
+    if (len < 5 || strcmp(self + len - 4, ".nro") != 0) {
+        LOG("[relaunch] this NRO's path is unknown (argv[0] %s): no relaunch", self ? self : "(none)");
+        return false;
+    }
+    // the argument line hbmenu builds: the path first (quoted when it holds a space), then the arguments
+    char args[768];
+    const bool quote = strchr(self, ' ') != nullptr;
+    snprintf(args, sizeof args, quote ? "\"%s\" %s" : "%s %s", self, why ? why : "");
+    const Result rc = envSetNextLoad(self, args);
+    if (R_FAILED(rc)) {
+        LOG("[relaunch] envSetNextLoad failed (0x%X): no relaunch", rc);
+        return false;
+    }
+    LOG("[relaunch] the loader starts %s again after the quit (%s)", self, why ? why : "");
+    log_flush();
+    request_quit();  // run_main_loop ends; quit_to_loader hands back to the loader, which loads the next program
+    return true;
+}
 
 }  // namespace debug_switch
