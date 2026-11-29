@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "dk_surfaces.h"
+#include "dk_draw.h"
 #include "runtime.h"
 
 namespace gfxdk {
@@ -114,6 +115,15 @@ void sync_log_switches() {
 uint64_t sync_epoch() { return g_epoch; }
 
 void sync_barrier(DkBarrier mode, uint32_t invalidate, SyncWhy why) {
+    // (local) sampled frames: a barrier that orders work as its own GPU passes line (dk_draw.h GpuWork)
+    static const char* const kModes[] = {"none", "tiles", "fragments", "primitives", "full"};
+    static const char* const kWhy[] = {"frame start", "present", "pass change", "read after write", "write after read",
+                                       "after a clear", "before a transfer", "after a transfer", "after uploads"};
+    static_assert(sizeof kWhy / sizeof kWhy[0] == size_t(SyncWhy::Count), "a name per SyncWhy");
+    char what[64] = "";
+    if (mode != DkBarrier_None && unsigned(mode) <= DkBarrier_Full && gpu_work_on())
+        snprintf(what, sizeof what, "barrier %s (%s)", kModes[mode], kWhy[size_t(why)]);
+    GpuWork work(what[0] ? what : nullptr);
     if (mode != DkBarrier_None && sync_tiled_cache()) {
         // binned primitives finish before the barrier orders them (deko3d flushes the tiled cache itself only
         // at fences and reports)

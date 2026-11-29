@@ -1061,6 +1061,7 @@ struct GpuPasses {
         collect();
         g_gpuPassSampling = true;
         startCpu = now_ns();
+        workStack.clear();
         mark("frame start", nullptr, nullptr);
         // sent now: the GPU writes it when it is done with the previous frame's work, not when the first pass
         // is submitted (what lies between is the GPU idle at the frame's start)
@@ -1069,16 +1070,42 @@ struct GpuPasses {
         dkQueueSubmitCommands(R.queue, dkCmdBufFinishList(R.cmd));
         dkQueueFlush(R.queue);
     }
-    void mark(const char* kind, const Surface* color, const Surface* depth) {
-        drawPass = false;  // (local, 120 fps) a new pass: per-draw timing only if it is a color-only draw pass
+    // a timestamp that starts a line of the report (false: the frame's slots are used up)
+    bool push_mark(const std::string& label) {
         if (marks.size() >= kDrawSlot0) {
             if (!fullLogged) {
                 fullLogged = true;
                 LOG("[dk] GPU passes: more than %u marks in frame %llu; the rest of it is not timed", kDrawSlot0,
                     (unsigned long long)R.frame + 1);
             }
-            return;
+            return false;
         }
+        const uint32_t slot = uint32_t(marks.size());
+        memset(query_memory().cpu + size_t(slot) * 16, 0, 16);
+        dkCmdBufReportCounter(R.cmd, DkCounter_Timestamp, query_memory().gpu + DkGpuAddr(slot) * 16);
+        marks.push_back({slot, label, R.drawCount, now_ns()});
+        return true;
+    }
+    // (local) non-draw work inside a pass (gpu_work_begin / gpu_work_end, dk_draw.h): its own line, "work: <what>
+    // in <pass>", then the interrupted label again. Per-draw timing (WWHD_DK_GPU_DRAWS) stops at the pass's first
+    // work mark
+    std::vector<std::string> workStack;  // the labels gpu_work_begin interrupted, innermost last
+    void work_begin(const char* what) {
+        if (marks.empty()) return;
+        drawPass = false;
+        workStack.push_back(marks.back().label);
+        const std::string& pass = workStack.front();  // the pass the outermost work interrupted
+        push_mark(std::string("work: ") + what + " in " + pass);
+    }
+    void work_end() {
+        if (workStack.empty()) return;
+        std::string label = std::move(workStack.back());
+        workStack.pop_back();
+        push_mark(label);  // back to what the work interrupted
+    }
+    void mark(const char* kind, const Surface* color, const Surface* depth) {
+        drawPass = false;  // (local, 120 fps) a new pass: per-draw timing only if it is a color-only draw pass
+        workStack.clear();
         char label[96];
         if (color || depth) {
             const Surface* s = color ? color : depth;
@@ -1087,10 +1114,7 @@ struct GpuPasses {
                      depth ? (" depth " + std::to_string(depth->format)).c_str() : "");
         } else
             snprintf(label, sizeof label, "%s", kind);
-        const uint32_t slot = uint32_t(marks.size());
-        memset(query_memory().cpu + size_t(slot) * 16, 0, 16);
-        dkCmdBufReportCounter(R.cmd, DkCounter_Timestamp, query_memory().gpu + DkGpuAddr(slot) * 16);
-        marks.push_back({slot, label, R.drawCount, now_ns()});
+        if (!push_mark(label)) return;
         // (local, 120 fps) a draw pass into color targets without a depth buffer (full-screen effects: the sea's
         // and sky's passes among them) is timed draw by draw, from this mark on
         if (gpu_draw_timing() && !strcmp(kind, "draw") && color && !depth && draw_slot_mark(label, 0, 0, 0, 0, true))
@@ -1208,8 +1232,8 @@ struct GpuPasses {
                  (unsigned long long)frames,
                  incomplete ? (", " + std::to_string(incomplete) + " incomplete skipped").c_str() : "");
         std::string out = head;
-        for (size_t i = 0; i < v.size() && i < 10; i++) {
-            char item[160];
+        for (size_t i = 0; i < v.size() && i < 16; i++) {  // (local) 16, was 10: room for the work lines
+            char item[256];
             snprintf(item, sizeof item, " %s%s %.1f ms (%.0f draws)", i ? ";" : "", v[i].second.c_str(), v[i].first,
                      double(totals[v[i].second].draws) / double(frames));
             out += item;
@@ -1492,6 +1516,13 @@ bool fxaa_pass(const SurfaceImage& src, const SurfaceImage& dst, bool linear) {
 void gpu_pass_mark(const char* kind, const Surface* color, const Surface* depth) {
     if (g_gpuPassSampling) gpuPasses.mark(kind, color, depth);
 }
+bool gpu_work_on() { return g_gpuPassSampling; }
+void gpu_work_begin(const char* what) {
+    if (g_gpuPassSampling) gpuPasses.work_begin(what);
+}
+void gpu_work_end() {
+    if (g_gpuPassSampling) gpuPasses.work_end();
+}
 // (local, 120 fps) after each draw (draw.cpp): timed in sampled frames inside color-only draw passes
 void gpu_draw_mark(uint32_t psAddr, uint32_t vsAddr, uint32_t count, uint32_t instances) {
     if (g_gpuPassSampling) gpuPasses.draw_mark(psAddr, vsAddr, count, instances);
@@ -1551,9 +1582,13 @@ void submit_commands(const char* why) {
     {
         Stage stage("deko3d: submitting commands");
         check_queue(why, R.frame + 1);
+        // (local) sampled frames: the begin mark ends this list, the end mark starts the next one, so the span is
+        // how long the GPU waits for the render thread's next submit
+        gpu_work_begin("waiting for the next submit (render thread)");
         stream_copies_finish();  // (issue #145) the copy thread's bytes before the GPU can read them
         dkQueueSubmitCommands(R.queue, dkCmdBufFinishList(R.cmd));
         dkQueueFlush(R.queue);
+        gpu_work_end();
     }
     R.perf.flushes++;
     if (!strcmp(why, "draws")) R.perf.midFrameSubmits++;
@@ -1718,6 +1753,14 @@ void present() {
         return;
     }
     const uint64_t t1 = now_ns();
+    // (local) on the GPU-pass sampled frames: the GPU's wait for a free swapchain image as its own line in
+    // '[dk] GPU passes' ("swapchain wait"), not billed to the frame's last pass. The mark is submitted before the
+    // acquire, since commands submitted after it run after the wait
+    if (g_gpuPassSampling) {
+        gpu_pass_mark("swapchain wait", nullptr, nullptr);
+        stream_copies_finish();  // (issue #145) the copy thread's bytes before the GPU can read them
+        dkQueueSubmitCommands(R.queue, dkCmdBufFinishList(R.cmd));
+    }
     int slot;
     {
         Stage stage("deko3d: acquiring a swapchain image");

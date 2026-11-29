@@ -555,8 +555,19 @@ DkImageView transfer_view(SurfaceImage& img, uint32_t level) {
 }
 
 // copy engine: same bytes per texel, no scaling (w, h: pixels of the images; compressed: texels)
+// (local) what the copies below are for, in the GPU work marks ("mip-level copy", "scan copy", ...; dk_draw.h)
+const char* g_workWhat = nullptr;
+struct WorkWhat {
+    const char* old;
+    explicit WorkWhat(const char* w) : old(g_workWhat) { g_workWhat = w; }
+    ~WorkWhat() { g_workWhat = old; }
+    WorkWhat(const WorkWhat&) = delete;
+    WorkWhat& operator=(const WorkWhat&) = delete;
+};
+
 void copy_image(Surface* src, uint32_t srcLevel, uint32_t srcLayer, Surface* dst, uint32_t dstLevel, uint32_t dstLayer,
                 uint32_t w, uint32_t h, uint32_t layers) {
+    GpuWork work(g_workWhat ? g_workWhat : "copy-engine copy");  // (local) sampled frames: its own GPU passes line
     DkImageView sv = transfer_view(src->img, srcLevel), dv = transfer_view(dst->img, dstLevel);
     // (dkCmdBufCopyImage takes compressed rectangles in blocks)
     if (src->fmt.compressed) {
@@ -704,16 +715,19 @@ void upload_surface(Surface* s) {
     const float scale = s->scale;
     if (scale != 1.0f) rescale_surface(s, 1.0f, false);
     upload_begin(s);
-    for (uint32_t level = 0; level < levels; ++level) {
-        const LevelGeom lg = level_geom(s, level);
-        if (!lg.bytes) continue;
-        const Staging st = staging_alloc(uint32_t(lg.bytes));
-        decode_level(s, level, st.cpu);
-        DkImageView v = transfer_view(s->img, level);
-        const DkCopyBuf src = {st.gpu, uint32_t(lg.rowBytes), uint32_t(lg.rowBytes * lg.bh)};
-        const DkImageRect rect = {0, 0, 0, lg.w, lg.h, lg.slices};
-        dkCmdBufCopyBufferToImage(R.cmd, &src, &v, &rect, 0);
-        R.perf.uploadBytes += lg.bytes;
+    {
+        GpuWork work("upload");  // (local) sampled frames: its own GPU passes line (upload_end's barrier its own)
+        for (uint32_t level = 0; level < levels; ++level) {
+            const LevelGeom lg = level_geom(s, level);
+            if (!lg.bytes) continue;
+            const Staging st = staging_alloc(uint32_t(lg.bytes));
+            decode_level(s, level, st.cpu);
+            DkImageView v = transfer_view(s->img, level);
+            const DkCopyBuf src = {st.gpu, uint32_t(lg.rowBytes), uint32_t(lg.rowBytes * lg.bh)};
+            const DkImageRect rect = {0, 0, 0, lg.w, lg.h, lg.slices};
+            dkCmdBufCopyBufferToImage(R.cmd, &src, &v, &rect, 0);
+            R.perf.uploadBytes += lg.bytes;
+        }
     }
     upload_end();
     depth_changed(s);
@@ -849,6 +863,7 @@ bool needs_allocation(const Surface* s, float scale) {
 }
 // the old picture resampled into the new image (2D engine; linear for float color, else nearest)
 void resample(Surface* s, SurfaceImage& from, SurfaceImage& to) {
+    GpuWork work("rescale");  // (local) sampled frames: its own GPU passes line
     if (!format_can_2d(s->fmt.image)) {
         static int logged = 0;
         if (logged++ < 10)
@@ -1443,6 +1458,8 @@ void blit(Surface* src, uint32_t srcLevel, uint32_t srcLayer, uint32_t sw, uint3
     dh = std::min(dh, std::max(dst->img.ph >> dstLevel, 1u));
     if (!sw || !sh || !dw || !dh) return;
     transfer_begin();
+    // (local) sampled frames: its own GPU passes line (the transfer barriers their own)
+    GpuWork work(g_workWhat ? g_workWhat : "2D-engine copy");
     if (same_2d_class(src, dst) && !src->fmt.compressed) {
         // 2D engine (depth always: plan section 3)
         DkImageView sv = transfer_view(src->img, srcLevel), dv = transfer_view(dst->img, dstLevel);
@@ -1466,6 +1483,7 @@ void blit(Surface* src, uint32_t srcLevel, uint32_t srcLayer, uint32_t sw, uint3
 Surface* feedback_copy(Surface* s) {
     static std::unordered_map<Surface*, std::pair<uint64_t, std::unique_ptr<Surface>>> copies;
     if (!s || !s->img.valid) return s;
+    WorkWhat why("feedback copy");  // (local) the GPU work marks' name for its copies
     auto& [seq, copy] = copies[s];
     if (copy && (copy->scale != s->scale || copy->img.pw != s->img.pw || copy->img.ph != s->img.ph)) {  // s was rescaled
         destroy_surface_image(copy.get());
@@ -1635,6 +1653,7 @@ Surface* mip_chain(Surface* s, const uint32_t* texWords, const uint32_t* sampler
     static uint64_t g_lookups = 0, g_levelCopies = 0, g_logFrame = 0;
     g_lookups++;
     bool copied = false, below = false;  // below: the previous level was copied now
+    WorkWhat why("mip-level copy");      // (local) the GPU work marks' name for the level copies
     for (uint32_t l = lo; l <= hi; l++) {
         const Surface* src = l == 0 ? s : levels[l];
         const uint64_t seq = src ? src->writeSeq : 0;
@@ -2048,6 +2067,7 @@ void scan_flush() {
 
 // src copied into a scan buffer (made again when src's size or format changes)
 void copy_scan(Surface* src, std::unique_ptr<Surface>& scan) {
+    WorkWhat why("scan copy");  // (local) the GPU work marks' name for its copy
     if (!scan || scan->width != src->width || scan->height != src->height || scan->img.pw != src->img.pw ||
         scan->img.ph != src->img.ph || scan->fmt.image != src->fmt.image) {
         if (scan) destroy_surface_image(scan.get());

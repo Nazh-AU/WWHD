@@ -103,6 +103,23 @@ void trace_event(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 std::string trace_name(const Surface* s);
 // GPU time per render pass (timestamps by dkCmdBufReportCounter, P3): a pass starts where targets change
 void gpu_pass_mark(const char* kind, const Surface* color, const Surface* depth);
+// (local) on the GPU-pass sampled frames only: non-draw work inside a pass's span as its own line in
+// '[dk] GPU passes' ("work: <what> in <pass>"), so a pass's line is its draws. gpu_work_begin before the work,
+// gpu_work_end after it (the interrupted label again); they nest. GpuWork does both for a scope
+bool gpu_work_on();
+void gpu_work_begin(const char* what);
+void gpu_work_end();
+struct GpuWork {
+    explicit GpuWork(const char* what) : on(what && gpu_work_on()) {
+        if (on) gpu_work_begin(what);
+    }
+    ~GpuWork() {
+        if (on) gpu_work_end();
+    }
+    GpuWork(const GpuWork&) = delete;
+    GpuWork& operator=(const GpuWork&) = delete;
+    bool on;
+};
 // (local, 120 fps) after each draw: its GPU time in color-only passes of sampled frames ("[dk] GPU draws")
 void gpu_draw_mark(uint32_t psAddr, uint32_t vsAddr, uint32_t count, uint32_t instances);
 
