@@ -24,6 +24,16 @@ here for anyone who'd like to try them and help test.
 > [ZeldaWWHDRecomp](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp). The recompiler, the runtime, the renderer
 > and the Switch 2 port are theirs; everything below is built on top of their work.
 
+## What's new in v0.2.0
+
+- **No more poor sessions:** some starts used to run 12 to 15 fps worse for the whole session; fixed.
+- **Shadow flicker fix only in Beedle's shop**, the only place it showed: Outset village 54 -> 59 fps.
+- **Resolution by name** (720p, 900p, 1080p), with the picture always the native 1920x1080.
+- **New Sharpening option** (Off, Low, Medium, High), leaving the HUD untouched.
+- **No letterbox for the grappling hook**, and a faster render thread (the copy helper is off).
+
+The full list, with the numbers: [CHANGELOG-WWHD.md](CHANGELOG-WWHD.md).
+
 ## What's different in this fork
 
 ### Fixes
@@ -53,10 +63,15 @@ here for anyone who'd like to try them and help test.
   start, because the Switch version never read them back. They now are.
 - **Auto saves finish before the game closes.** Quitting while an auto save was being written could cut it off. The
   game now waits for it to finish (up to 3 seconds). The old save was always safe; this keeps the new one too.
-- **No shadow flicker at high frame rates.** At 120 fps, shadows flickered in some places (Beedle's rocking boat shop
-  was the worst). The game works out the next frame's shadows while the current frame is still being drawn, and the
-  drawing could read the new shadows half-written. The shadow work now waits until the drawing has passed that point,
-  and the next frame waits for the shadow work, with no cost to the frame rate.
+- **No shadow flicker at high frame rates.** At 120 fps, shadows flickered for a frame at a time in Beedle's rocking
+  boat shop. The game works out the next frame's shadows while the current frame is still being drawn; making the
+  shadow work wait until the drawing has passed that point removes the flicker (the exact cause was never found).
+  That wait does cost frame rate (Outset village ran 54 fps with it, 59 without), and a play check found the flicker
+  only in Beedle's shop (not at Windfall at night, the Forsaken Fortress, Dragon Roost Cavern or the Forbidden Woods),
+  so since v0.2.0 the fix is on there only.
+- **No more poor sessions** (v0.2.0). Some starts ran worse for the whole session (Forbidden Woods at 75 to 79 fps
+  instead of 91): two of the game's threads hand work to each other, and the waiting one kept losing the race for its
+  turn. It is now handed its turn directly. Before: 3 of 6 starts poor; now 0 of 6.
 - **Smooth trees.** Swaying trees, and chopped trees falling, juddered at high frame rates because their movement was
   only updated 30 times a second. Their positions are now blended for every frame drawn, like everything else.
 - **No smeared blur when chopping trees.** The game blurs the whole screen for a moment when a tree is chopped. At
@@ -64,8 +79,9 @@ here for anyone who'd like to try them and help test.
   too many frames. It now looks the same as at 30 fps.
 - **No letterbox while targeting, now working.** With "Letterbox while targeting" unticked in the Mods tab, the bars
   stay off for any targeting (enemies, people, signs, or holding L at nothing), including when the camera is moved
-  with the right stick or you lock on mid-move. The camera's letterbox "shift" sound is muted with them. Cutscenes,
-  events, scripted cameras and minigames keep their bars.
+  with the right stick or you lock on mid-move, and (since v0.2.0) while aiming, launching or swinging on the
+  grappling hook. The camera's letterbox "shift" sound is muted with them. Cutscenes, events, scripted cameras and
+  minigames keep their bars. The bow, hookshot and boomerang share the hook's aiming bars but are not tested yet.
 
 ### In-game visuals and frame rate
 
@@ -87,6 +103,11 @@ here for anyone who'd like to try them and help test.
   changes and an overall smoother feel.
 - **Switch 2's native resolution in handheld.** Handheld mode gets a full 1920x1080 window, matching the Switch 2
   screen, instead of the Switch 1's 1280x720 stretched to fit.
+- **Resolution by name** (Video tab, v0.2.0): 720p, 900p or 1080p for the 3D scene. The picture on screen is
+  always the native 1920x1080 and the HUD is always drawn at 1920x1080, also at 720p and 900p. Nothing is drawn
+  larger than the screen any more, which also made screenshots at 1080p work.
+- **Faster render thread** (v0.2.0). A helper thread for vertex copies ran too seldom to help and cost the render
+  thread more than it saved; it is off on the Switch 2, about 0.8 ms (5%) less render-thread time a frame.
 - **Uses the Switch 2's extra CPU cores.** The Switch 2 gives the game two more cores (4 and 5) that nothing used. The
   shader compiler's background jobs now run there, but only once start-up is over (running there during start-up was
   part of what caused the start-up crash).
@@ -95,6 +116,10 @@ here for anyone who'd like to try them and help test.
 
 ### Look
 
+- **Sharpening** (Video tab, v0.2.0): Off, Low, Medium or High. Crisper detail in the 3D world at any resolution,
+  1080p included, and the HUD is left as it is. About 0.5 ms of GPU time a frame at every level; off by default.
+  It replaces the sharpening of the FSR 1 option, which moved to the Dev tab; FSR's upscaling does nothing in
+  normal play now, since every picture reaches the screen at 1920x1080.
 - **Dark button style** (Controls tab > Button style > Dark): every button prompt in the dark grey of the HUD's A
   button. That covers the prompts in dialogue (A B X Y, L R ZL ZR, the sticks, the D-pad, + and -), which are
   recoloured from the game's own icons, the HUD's L/R/ZL/ZR plates and stick icons, and the X on the file select
@@ -127,7 +152,7 @@ here for anyone who'd like to try them and help test.
 For comparing with and without, each change has a switch. These go at the end of `sdmc:/switch/wwhd/settings.ini`,
 under a `[dev]` line:
 
-| Line | What it turns off |
+| Line | What it does |
 |---|---|
 | `WWHD_INTERP_EVEN_PACING=0` | Even frame pacing. |
 | `WWHD_INTERP_STICKY_STEPS=0` | The tighter gating (switches back up straight away, as before). |
@@ -135,18 +160,25 @@ under a `[dev]` line:
 | `WWHD_CORE45=0` | The shader compiler's use of cores 4 and 5. |
 | `WWHD_DK_WORKER_SYNC=0` | The start-up wait for the shader compiler (the start-up crash can come back). |
 | `WWHD_QUIT_LOADER=0` | The return to hbmenu (Quit closes the game instead). |
-| `WWHD_SHADOW_RSYNC=0` / `WWHD_SHADOW_SYNC=0` | The two halves of the shadow flicker fix. |
+| `WWHD_SHADOW_RSYNC=0` | The shadow flicker fix's wait off everywhere, Beedle's shop included (the flicker comes back there). Without the line it is on in Beedle's shop only. |
+| `WWHD_SHADOW_RSYNC=1` | That wait on everywhere, as before v0.2.0 (costs frame rate). |
+| `WWHD_SHADOW_SYNC=0` | The other half of the shadow flicker fix off. |
+| `WWHD_UBO_HANDOFF=0` | The poor-session fix off (poor sessions can come back). |
+| `WWHD_DK_ASYNC_COPY=1` | The vertex copy helper thread back on. |
 
 More testing and developer options, and the details behind each change, are in
 [docs/local-changes.md](docs/local-changes.md).
 
 ## Status
 
-**Testing.** It plays well on my console, but it needs more people and more hours on it. Expect bugs.
+**Testing.** It plays well on my console, but it needs more people and more hours on it. Expect bugs. Latest
+version: v0.2.0 ([CHANGELOG-WWHD.md](CHANGELOG-WWHD.md)).
 
 Known issues:
 
-- Outdoors at 120 fps holds about 60 to 90 in handheld, depending on the spot. The limit is the CPU.
+- Outdoors at 120 fps holds about 60 to 90 in handheld, depending on the spot. The limit is the CPU: the game's own
+  main thread, and in busy places like Outset village the render thread.
+- The full debug capture (both sticks, a developer option, off by default) can crash the game. Don't use it for now.
 - Spinning the camera and then targeting can pull the camera in slightly (also happens without this fork's changes).
 - With Link pressed hard against a wall, the camera can skip a little (likely the game's own camera collision).
 

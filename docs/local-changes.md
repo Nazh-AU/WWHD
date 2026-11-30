@@ -26,8 +26,9 @@ credited in README.md: OunceWakerHD, SwitchWakerHD and ZeldaWWHDRecomp.
   start, because they were never read back. They now are.
 - **Auto saves finish before the game closes.** Quitting while an auto save was being written could cut it off.
   The game now waits for it (at most 3 seconds).
-- **No shadow flicker at high frame rates.** Shadows used to flicker at 120 fps in some places (Beedle's rocking
-  boat shop was the worst). Fixed, with no cost to the frame rate.
+- **No shadow flicker at high frame rates.** Shadows used to flicker at 120 fps in Beedle's rocking boat shop. The
+  fix makes the shadow work wait for the drawing, which costs frame rate (Outset village 54 fps with it, 59 without),
+  so since v0.2.0 it is on in Beedle's shop only, the only place the flicker showed.
 - **Smooth trees.** Trees swaying, and chopped trees falling, used to judder at high frame rates. They now move as
   smoothly as everything else.
 - **No smeared blur when chopping trees.** The game blurs the whole screen for a moment when a tree is chopped; at
@@ -113,7 +114,10 @@ These go at the end of `sdmc:/switch/wwhd/settings.ini`, under a `[dev]` line. A
 | `WWHD_CORE45=0` | The shader compiler stays off cores 4 and 5. |
 | `WWHD_DK_WORKER_SYNC=0` | Start-up no longer waits for the shader compiler (the start-up crash can come back). |
 | `WWHD_QUIT_LOADER=0` | Quit closes the game instead of returning to hbmenu. |
-| `WWHD_SHADOW_RSYNC=0` / `WWHD_SHADOW_SYNC=0` | The two halves of the shadow flicker fix off (the flicker comes back). |
+| `WWHD_SHADOW_RSYNC=0` | The shadow flicker fix's wait off everywhere (the flicker comes back in Beedle's shop). Without the line: on in Beedle's shop only. `=1`: on everywhere, as before v0.2.0. |
+| `WWHD_SHADOW_SYNC=0` | The other half of the shadow flicker fix off. |
+| `WWHD_UBO_HANDOFF=0` | The poor-session fix (update_ubo hand-over) off. |
+| `WWHD_DK_ASYNC_COPY=1` | The vertex copy helper thread back on (off by default on the Switch 2 since v0.2.0). |
 
 ### For developers
 
