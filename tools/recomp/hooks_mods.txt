@@ -14,6 +14,7 @@
 024FBF9C  # dCamera_c::defaultTriming: trace normal-play trim provenance
 @024FC080 # defaultTriming: table-result store (normal targeting provenance)
 @024FF980 # CalcTrimSize: Vista height operand, normal targeting only
+@024FF93C # CalcTrimSize: size-2 height operand (f12), the grappling hook's launch bars
 @024FF8C0 # CalcTrimSize: opt-in size/height trace
 @024FF4C0 # eventCamera: event-data trim write, invalidate targeting provenance
 @024FF4E4 # eventCamera: alternate event-data trim write

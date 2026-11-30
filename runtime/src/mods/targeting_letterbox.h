@@ -6,7 +6,21 @@ struct Context {
     uint32_t size, mode;
     bool event, scripted, minigame, target, normal_write;
     bool attention = false;  // (local) the attention system is targeting (L held: lock state 1 or 2)
+    bool aim = false;        // (local) defaultTriming's aim bars: camera mode 10 or 11 with an aim status (kAimStatus)
+    bool launch = false;     // (local) defaultTriming's size-2 bars: camera mode 10 or 11 with kLaunchStatus
 };
+// (local, 2026-12-01) defaultTriming (024FBF9C) sets the Vista trim itself in camera modes 10 and 11 when the player's
+// status 0 (play + 0x5CD8) has one of these aims: bow 0x1000, hookshot 0x4000, grappling hook 0x20000, boomerang
+// 0x80000 (024FC048-024FC068, mask 0xA5000; status 0x40000 there gives trim size 2, not Vista, and is left alone).
+// The grappling hook's aim showed the bars (2026-11-30 report). Not the targeting write: the bars are removed under
+// the same switch, with the same exceptions (events, scripted trims, minigames).
+constexpr uint32_t kAimStatus = 0xA5000;
+constexpr bool aim_bars(uint32_t mode, uint32_t status0) { return (mode == 10 || mode == 11) && (status0 & kAimStatus) != 0; }
+// (local, 2026-12-01) In the same modes, status 0 bit 0x40000 (checked first) gives trim size 2: CalcTrimSize's other
+// bar height (camera +0x7A8, 024FF914-024FF944). The grappling hook's launch showed these bars (2026-12-01 test: the
+// aim bars were gone, the launch bars stayed). Removed under the same switch and exceptions.
+constexpr uint32_t kLaunchStatus = 0x40000;
+constexpr bool launch_bars(uint32_t mode, uint32_t status0) { return (mode == 10 || mode == 11) && (status0 & kLaunchStatus) != 0; }
 constexpr bool suppress(bool enabled, const Context& c) {
     return !enabled && c.size == 1 && c.mode == 2 && !c.event && !c.scripted && !c.minigame &&
            c.target && c.normal_write;
@@ -26,7 +40,11 @@ constexpr bool suppress(bool enabled, const Context& c) {
 // (local) In a minigame the bars go only while the attention system is targeting (L held): Orca's sword training
 // kept them (2026-11-25 report). A minigame's own trims without L held keep their bars.
 constexpr bool targeting_bars(const Context& c) {
-    return !c.event && !c.scripted && (!c.minigame || c.attention) && (c.normal_write || c.attention || c.mode == 12);
+    return !c.event && !c.scripted && (!c.minigame || c.attention) && (c.normal_write || c.attention || c.mode == 12 || c.aim);
+}
+// (local) the size-2 launch bars: defaultTriming's own, outside events, scripted trims and minigames
+constexpr bool suppress_launch(bool enabled, const Context& c) {
+    return !enabled && c.size == 2 && c.launch && !c.event && !c.scripted && !c.minigame;
 }
 constexpr bool suppress_any_target(bool enabled, const Context& c) {
     return !enabled && c.size == 1 && targeting_bars(c);

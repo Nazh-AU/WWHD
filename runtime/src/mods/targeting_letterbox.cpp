@@ -36,13 +36,36 @@ mods::targeting_letterbox::Context context(uint32_t camera) {
     // state 2 (whose native LockonTruth additionally requires a live target).
     const bool selected = target && (lock_state == 1 || lock_state == 2) &&
         selected_pid != UINT32_MAX && selected_pid == ld32(target + 4);
-    return {ld32(camera + 0x600), ld32(camera + 0x13C),
+    const uint32_t mode = ld32(camera + 0x13C);
+    return {ld32(camera + 0x600), mode,
             ld8(play + 0x5292) != 0,
             ld32(play + 0x52E4) != 0 || (ld32(camera + 0x510) & 0x20000000u) != 0,
             ld8(play + 0x5CEA) != 0,
             selected,
             targeting_trim_camera == camera,  // (local: the provenance kept, was normal_camera within its step)
-            lock_state == 1 || lock_state == 2};  // (local) targeting now
+            lock_state == 1 || lock_state == 2,  // (local) targeting now
+            // (local) the aim and launch bars, as defaultTriming decides them (player 0's status; no forced trim)
+            static_cast<int32_t>(ld32(camera + 0x604)) < 0 &&
+                mods::targeting_letterbox::aim_bars(mode, ld32(play + 0x5CD8)),
+            static_cast<int32_t>(ld32(camera + 0x604)) < 0 &&
+                mods::targeting_letterbox::launch_bars(mode, ld32(play + 0x5CD8))};
+}
+// (local, 2026-12-01) bars the mod leaves (mod on, bars of trim size 1 or 2, not removed): camera mode and flags, once
+// per change, so a new case is easy to name. Cutscenes and events show here too (event 1 or scripted 1).
+void log_kept(uint32_t camera, const mods::targeting_letterbox::Context& state) {
+    static uint64_t last = ~0ull;
+    const uint32_t play = GD(0x1046F0B0), status0 = ld32(play + 0x5CD8);
+    const int32_t force = static_cast<int32_t>(ld32(camera + 0x604));
+    const uint64_t key = uint64_t(state.size & 0xFF) << 48 | uint64_t(state.mode & 0xFFFF) << 32 |
+                         uint64_t(status0 & (mods::targeting_letterbox::kAimStatus | mods::targeting_letterbox::kLaunchStatus)) << 8 |
+                         state.event | state.scripted << 1 | state.minigame << 2 | state.attention << 3 | state.normal_write << 4 |
+                         (force >= 0) << 5;
+    if (key == last) return;
+    last = key;
+    LOG("[letterbox] bars kept: trim size %u, camera mode %u, player status0 %08X status1 %08X, event %u scripted %u "
+        "minigame %u attention %u targeting write %u, forced trim %d",
+        state.size, state.mode, status0, ld32(play + 0x5CDC), state.event, state.scripted, state.minigame, state.attention,
+        state.normal_write, force);
 }
 }
 namespace mods {
@@ -55,7 +78,8 @@ bool letterbox_mute_se(int fn, Cpu* c) {
     if (fn == 0 || letterbox_while_targeting() || !g_trim_camera) return false;
     // the camera's letterbox shift sound only (its call in the trim code); everything else plays
     if (c->lr - 4 != GC(0x024FF014)) return false;
-    return targeting_letterbox::targeting_bars(context(g_trim_camera));
+    const auto state = context(g_trim_camera);
+    return targeting_letterbox::targeting_bars(state) || targeting_letterbox::suppress_launch(false, state);
 }
 }
 using namespace mods;
@@ -145,6 +169,22 @@ extern "C" void site_024FC080(Cpu* c) {
     if (c->r[3] == 1 && (mode == 1 || mode == 2)) targeting_trim_camera = c->r[31];
     else if (c->r[31] == targeting_trim_camera) targeting_trim_camera = 0;
 }
+// (local, 2026-12-01) Before size-2 target - old height (f12 = camera +0x7A8; the event and 101D6010 checks before it
+// already passed): the grappling hook's launch bars (targeting_letterbox.h launch_bars). Default-on changes nothing.
+extern "C" void site_024FF93C(Cpu* c) {
+    const uint32_t camera = c->r[31];
+    const auto state = context(camera);
+    const bool suppressed = targeting_letterbox::suppress_launch(letterbox_while_targeting(), state);
+    if (suppressed) c->f[12].ps0 = c->f[12].ps1 = 0.0;
+    static uint32_t last = ~0u;
+    const uint32_t status0 = ld32(GD(0x1046F0B0) + 0x5CD8);
+    const uint32_t now = suppressed ? (state.mode << 24 | (status0 & (targeting_letterbox::kAimStatus | targeting_letterbox::kLaunchStatus))) : 0;
+    if (now != last) {
+        last = now;
+        if (now) LOG("[letterbox] launch bars removed: camera mode %u, player status0 %08X", now >> 24, status0);
+    }
+    if (!letterbox_while_targeting() && !suppressed) log_kept(camera, state);
+}
 // Before Vista target - old height. Default-on does not change a guest register or byte.
 extern "C" void site_024FF980(Cpu* c) {
     const uint32_t camera = c->r[31];
@@ -154,6 +194,16 @@ extern "C" void site_024FF980(Cpu* c) {
     if (suppressed) {
         c->f[11].ps0 = c->f[11].ps1 = 0.0;
     }
+    // (local) the aim bars removed: which mode and aim, once per change (what else shares the trigger)
+    {
+        static uint32_t last = ~0u;
+        const uint32_t now = suppressed && state.aim ? (state.mode << 24 | (ld32(GD(0x1046F0B0) + 0x5CD8) & targeting_letterbox::kAimStatus)) : 0;
+        if (now != last) {
+            last = now;
+            if (now) LOG("[letterbox] aim bars removed: camera mode %u, aim status %05X", now >> 24, now & 0xFFFFFF);
+        }
+    }
+    if (!letterbox_while_targeting() && state.size == 1 && !suppressed) log_kept(camera, state);
     // (local) the bars stay while it looks like targeting: say why, once per change (event, scripted or minigame)
     if (!letterbox_while_targeting() && state.size == 1 && !suppressed &&
         (state.normal_write || state.attention || state.mode == 12)) {
