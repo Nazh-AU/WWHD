@@ -269,6 +269,11 @@ debugsrv::Reply fxaa(const debugsrv::Args& a) {
     if (!a.empty()) gfxsw::set_fxaa(a[0] != "0");
     return debugsrv::ok(std::string("fxaa ") + (gfxsw::fxaa() ? "on" : "off"));
 }
+// (local, item 7) "sharpen [0-3]": the Picture tab's sharpening (off, Low, Medium, High), not saved
+debugsrv::Reply sharpen(const debugsrv::Args& a) {
+    if (!a.empty()) gfxsw::set_sharpen_level(atoi(a[0].c_str()));
+    return debugsrv::ok("sharpen " + std::to_string(gfxsw::sharpen_level()));
+}
 debugsrv::Reply blur(const debugsrv::Args& a) {
     if (!a.empty()) gfxsw::set_distance_blur(a[0] != "0");
     return debugsrv::ok(std::string("blur ") + (gfxsw::distance_blur() ? "on" : "off"));
@@ -579,6 +584,7 @@ void start() {
     debugsrv::add_command("blur", "blur [0|1]             the Switch tab's Distance blur (not saved)", blur);
     debugsrv::add_command("fsr", "fsr [0|1]              FSR 1 in the present pass (not saved)", fsr);
     debugsrv::add_command("fxaa", "fxaa [0|1]             edge smoothing (FXAA, not saved)", fxaa);
+    debugsrv::add_command("sharpen", "sharpen [0-3]          sharpening before the HUD (off, low, medium, high; not saved)", sharpen);
     debugsrv::add_command("stall", "stall <ms> [core] [n] [gap]  spin above the game threads (audio guard tests)", stall);
     debugsrv::add_command("evict", "evict [now | idle <n>] texture eviction: now, or after n unused frames", evict);
     debugsrv::add_command("bgshaders", "bgshaders [start]      background shaders: start / status", bgshaders);

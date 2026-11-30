@@ -57,7 +57,7 @@ bool hud_marks_trusted() { return g_hudMarkUsed != ~0ull && R.frame - g_hudMarkU
 // buffer in the middle of the 3D (console, Outset, 2026-11-08: 4 draws right after the sky and sea pass, before the
 // main 972-draw pass and the bloom), which as a HUD start smoothed only the sky and left the HUD to the upscale
 void hud_mark(const uint32_t* regs) {
-    if (!g_hudMarks.load(std::memory_order_relaxed) || !fxaa_enabled()) return;
+    if (!g_hudMarks.load(std::memory_order_relaxed) || !scene_filters_on()) return;
     const Surface* s = shown_source();
     if (s && regs[mmCB_COLOR0_BASE] && regs[mmCB_COLOR0_BASE] == s->addr && s->readFrame == R.frame) {
         g_hudMarkFrame = R.frame;
@@ -70,10 +70,12 @@ void hud_mark(const uint32_t* regs) {
 // without them): its guess was held back for the mark, so FXAA runs at its end, on the finished picture before it
 // is copied for showing (surfaces.cpp copy_to_scan). That frame has no HUD layouts; 2D drawn otherwise is smoothed too
 void hud_mark_missed(Surface* shown) {
-    if (!fxaa_enabled() || !g_hudMarks.load(std::memory_order_relaxed) || g_hudMarkUsed == R.frame ||
+    if (!scene_filters_on() || !g_hudMarks.load(std::memory_order_relaxed) || g_hudMarkUsed == R.frame ||
         !hud_marks_trusted() || shown->readFrame != R.frame)
         return;
-    if (!fxaa_scene(shown)) return;
+    const bool smoothed = fxaa_enabled() && fxaa_scene(shown);
+    const bool sharpened = sharpen_scene(shown);  // (local, item 7)
+    if (!smoothed && !sharpened) return;
     R.perf.hudMarkMissed++;
     if (g_traceFrame) trace_event("HUD start: no mark this frame, FXAA at its end (%s)", trace_name(shown).c_str());
 }
@@ -1804,8 +1806,8 @@ void draw_impl(const uint32_t* r, uint32_t prim, uint32_t count, uint32_t indexT
     // (local, resolution by name) "full resolution" is the final picture's size (native_scale: 1.5 for the GamePad's
     // 1280x720 buffer in Off-TV Play), so at 720p and 900p the HUD is drawn at 1920x1080 over the scene scaled up
     if (!depth && colors[0] == target && target->readFrame == R.frame && !g_drawSamplesRendered &&
-        (target->scale < native_scale(target) || fxaa_enabled()) && target == shown_source()) {
-        const bool smooth = fxaa_enabled();
+        (target->scale < native_scale(target) || scene_filters_on()) && target == shown_source()) {
+        const bool smooth = scene_filters_on();  // (local, item 7) FXAA or sharpening
         const bool marked = smooth && g_hudMarkFrame == R.frame;
         const bool guessed = !(smooth && hud_marks_trusted());
         bool single = marked || guessed;
@@ -1815,14 +1817,16 @@ void draw_impl(const uint32_t* r, uint32_t prim, uint32_t count, uint32_t indexT
             const float native = native_scale(target);
             const bool scaled = target->scale < native;
             if (marked) g_hudMarkUsed = R.frame;  // (the next frame waits for its mark too)
-            const bool smoothed = smooth && fxaa_scene(target);
-            if (smoothed && marked) {
-                R.perf.hudMarks++;
-                if (g_traceFrame) trace_event("HUD start: the game's mark (%s)", trace_name(target).c_str());
-            }
+            const bool smoothed = smooth && fxaa_enabled() && fxaa_scene(target);
             if (!smoothed && target->scale < native) {
                 target->hudFull = true;
                 fit_scale(target, true, true);
+            }
+            // (local, item 7) at the full size, after FXAA or the scale-up, before the HUD
+            const bool sharpened = smooth && sharpen_scene(target);
+            if ((smoothed || sharpened) && marked) {
+                R.perf.hudMarks++;
+                if (g_traceFrame) trace_event("HUD start: the game's mark (%s)", trace_name(target).c_str());
             }
             if (g_drawScale != target->scale) {  // the scissor was scaled for the old image
                 g_drawScale = target->scale;

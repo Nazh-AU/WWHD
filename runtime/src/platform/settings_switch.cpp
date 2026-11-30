@@ -320,6 +320,7 @@ void apply_at_start() {
         if (hostui::get(kKeyAmbientOcclusion, v) && !v.empty()) gfxsw::set_skip_ao(v == "0");
         if (hostui::get(kKeyFxaa, v) && !v.empty()) gfxsw::set_fxaa(v == "1");
         if (hostui::get(kKeyFsr, v) && !v.empty()) gfxsw::set_fsr(v == "1");
+        if (hostui::get(kKeySharpen, v) && !v.empty()) gfxsw::set_sharpen_level(atoi(v.c_str()));
         if (hostui::get(kKeyNightStrength, v) && !v.empty()) gfxsw::set_night_strength(atoi(v.c_str()));  // (local)
         if (hostui::get(kKeyNightMode, v) && !v.empty()) gfxsw::set_night_mode(v == "1");
         if (hostui::get(kKeyBloom, v) && !v.empty()) gfxsw::set_bloom(v == "1");

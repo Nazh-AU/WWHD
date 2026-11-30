@@ -88,6 +88,8 @@ struct Backend {
     // optional, render thread (issue #58): the game begins drawing a layout (its HUD / 2D layer) into the target
     // `regs` bind (OP_LAYOUT_ROOT, OP_HUD_MARK): deko3d's edge smoothing runs there, before the HUD
     void (*hud_mark)(const uint32_t* regs);
+    // optional (local, item 7): a filter before the HUD is on (FXAA or sharpening): the HUD marks are wanted
+    bool (*scene_filters)() = nullptr;
 };
 enum Feature : int { kFeatureAO, kFeatureAOHires, kFeatureAniso, kFeatureFXAA, kFeatureScaleFilter, kFeatureCapture,
                      kFeatureShaderHeadStart };

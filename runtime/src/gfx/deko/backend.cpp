@@ -213,6 +213,7 @@ void __libnx_exit(int rc) {
 // the renderer's own shaders, compiled by uam at build time (CMakeLists.txt, gfx/deko/shaders)
 #include "depth_fsh_dksh.h"
 #include "fxaa_fsh_dksh.h"
+#include "sharpen_fsh_dksh.h"
 #include "imgui_fsh_dksh.h"
 #include "imgui_vsh_dksh.h"
 #include "present_fsh_dksh.h"
@@ -359,6 +360,7 @@ void load_shaders() {
         {text_vsh_dksh, text_vsh_dksh_size, "text_vsh"},          {text_fsh_dksh, text_fsh_dksh_size, "text_fsh"},
         {imgui_vsh_dksh, imgui_vsh_dksh_size, "imgui_vsh"},       {imgui_fsh_dksh, imgui_fsh_dksh_size, "imgui_fsh"},
         {depth_fsh_dksh, depth_fsh_dksh_size, "depth_fsh"},        {fxaa_fsh_dksh, fxaa_fsh_dksh_size, "fxaa_fsh"},
+        {sharpen_fsh_dksh, sharpen_fsh_dksh_size, "sharpen_fsh"},
     };
     size_t bytes = 0;
     int ok = 0;
@@ -736,9 +738,8 @@ bool draw_picture(const PresentSource& src, bool capture, bool corner = false) {
     // when the picture is smaller than its place in the window)
     const bool exact = src.pw == uint32_t(w) && src.ph == uint32_t(h);
     const bool unorm = unorm_picture(*src.surface);
-    const int fsr = g_fsr.load(std::memory_order_relaxed) && unorm
-                        ? (src.pw < uint32_t(w) && src.ph < uint32_t(h) ? 1 : exact ? 2 : 0)  // EASU, or RCAS alone at the window's size
-                        : 0;
+    // (local, item 7) EASU only: RCAS alone at the window's size gave way to Sharpening (sharpen_scene, before the HUD)
+    const int fsr = g_fsr.load(std::memory_order_relaxed) && unorm && src.pw < uint32_t(w) && src.ph < uint32_t(h) ? 1 : 0;
     static int fsrLogged = -1;
     if (!corner && fsr != fsrLogged) {
         fsrLogged = fsr;
@@ -1411,11 +1412,12 @@ void frame_stats() {
             (unsigned long long)ds.samplerEvictions, (unsigned long long)g_hitches);
         LOG("[dk] internal resolution %.2f (requested %.2f; dynamic %s); %llu render targets resampled, %llu from kept "
             "images (%zu MiB kept); HUD at full resolution in %.0f%% of frames; FXAA %s, in %.0f%% of frames (at the "
-            "game's HUD start in %.0f%%, at the frame's end in %.0f%%%s)",
+            "game's HUD start in %.0f%%, at the frame's end in %.0f%%%s); sharpening %d, in %.0f%% of frames",
             double(res_scale()), double(requested_res_scale()), dynamicRes.on ? "on" : "off", (unsigned long long)p.rescales,
             (unsigned long long)p.poolHits, rescale_pool_bytes() >> 20, 100.0 * perFrame(p.hudSwitches),
             fxaa_enabled() ? "on" : "off", 100.0 * perFrame(p.fxaaPasses), 100.0 * perFrame(p.hudMarks),
-            100.0 * perFrame(p.hudMarkMissed), hud_marks_on() ? "" : ", marks off");
+            100.0 * perFrame(p.hudMarkMissed), hud_marks_on() ? "" : ", marks off", sharpen_level(),
+            100.0 * perFrame(p.sharpenPasses));
         {  // (this fork, #37) what grows over a long session: malloc in use against its arena, and the containers
             // (this fork) no mallinfo here: it walks every free chunk with malloc's lock held, stalling every
             // allocating thread, and the heap fragments as the game plays (console, 10 min warp tour: 2,300 ->
@@ -1501,6 +1503,55 @@ bool fxaa_pass(const SurfaceImage& src, const SurfaceImage& dst, bool linear) {
     bind_pass_state(false, false);
     set_view(0, 0, dst.pw, dst.ph);
     const DkShader* sh[] = {&g_presentShaders[0], &g_shaders[kFxaaFs]};
+    dkCmdBufBindShaders(R.cmd, DkStageFlag_GraphicsMask, sh, 2);
+    const DkBufExtents ubo = {u.gpu, kUboSize};
+    dkCmdBufBindUniformBuffers(R.cmd, DkStage_Fragment, 0, &ubo, 1);
+    const DkResHandle tex = dkMakeTextureHandle(src.imageId, kPresentLinearSamplerId);
+    dkCmdBufBindTextures(R.cmd, DkStage_Fragment, 0, &tex, 1);
+    dkCmdBufBindVtxAttribState(R.cmd, nullptr, 0);
+    dkCmdBufBindVtxBufferState(R.cmd, nullptr, 0);
+    dkCmdBufDraw(R.cmd, DkPrimitive_Triangles, 3, 1, 0, 0);
+    return true;
+}
+
+// ---- (local, item 7) sharpening before the HUD: 0 off (the default), 1 Low, 2 Medium, 3 High (switchSharpen)
+std::atomic<int> g_sharpen{0};
+int sharpen_level() { return g_sharpen.load(std::memory_order_relaxed); }
+void set_sharpen_level(int level) {
+    level = std::clamp(level, 0, 3);
+    static const char* kNames[] = {"off", "low", "medium", "high"};
+    if (g_sharpen.exchange(level) != level) LOG("[dk] sharpening %s (from the next frame)", kNames[level]);
+}
+// FXAA or sharpening: the HUD start is looked for (draw.cpp) and the game's HUD marks are wanted (aspect.cpp)
+bool scene_filters_on() { return fxaa_enabled() || sharpen_level() > 0; }
+bool unorm_surface(const Surface& s) { return unorm_picture(s); }
+
+// one full-screen triangle (present_vsh) through sharpen_fsh, from src into dst (the same size)
+bool sharpen_pass(const SurfaceImage& src, const SurfaceImage& dst, bool linear, int level) {
+    if (!g_presentOk || !g_shaderOk[kSharpenFs] || !src.valid || !dst.valid || level < 1) return false;
+    constexpr uint32_t kUboSize = 256;
+    StreamAlloc u = stream_alloc(kUboSize, DK_UNIFORM_BUF_ALIGNMENT);
+    if (!u) return false;
+    static const float kStops[4] = {0.0f, 1.0f, 0.5f, 0.25f};  // (High = the present pass's RCAS before item 7)
+    const float p[4] = {exp2f(-kStops[std::clamp(level, 1, 3)]), linear ? 1.0f : 0.0f, 0.0f, 0.0f};  // sharpen_fsh.glsl
+    memcpy(u.cpu, p, sizeof p);
+    if (g_traceFrame) trace_event("sharpen %ux%u (level %d)", src.pw, src.ph, level);
+    gpu_pass_mark("sharpen", nullptr, nullptr);
+    forget_state();  // the game's next draw binds its targets and state again
+    // the scene (and FXAA's pass, which read the image drawn into here) complete, the texture cache current
+    sync_barrier(DkBarrier_Fragments, DkInvalidateFlags_Image, SyncWhy::ReadAfterWrite);
+    commit_descriptors();
+    static const DkViewportSwizzle kIdentity = {DkSwizzle_PositiveX, DkSwizzle_PositiveY, DkSwizzle_PositiveZ,
+                                                DkSwizzle_PositiveW};
+    dkCmdBufSetViewportSwizzles(R.cmd, 0, &kIdentity, 1);
+    dkCmdBufSetPrimitiveRestart(R.cmd, false, 0);
+    DkImageView color;
+    dkImageViewDefaults(&color, &dst.image);
+    const DkImageView* colors[] = {&color};
+    dkCmdBufBindRenderTargets(R.cmd, colors, 1, nullptr);
+    bind_pass_state(false, false);
+    set_view(0, 0, dst.pw, dst.ph);
+    const DkShader* sh[] = {&g_presentShaders[0], &g_shaders[kSharpenFs]};
     dkCmdBufBindShaders(R.cmd, DkStageFlag_GraphicsMask, sh, 2);
     const DkBufExtents ubo = {u.gpu, kUboSize};
     dkCmdBufBindUniformBuffers(R.cmd, DkStage_Fragment, 0, &ubo, 1);
@@ -2342,6 +2393,8 @@ int aniso_level() { return gfxdk::aniso_level(); }
 void set_aniso_level(int n) { gfxdk::set_aniso_level(n); }
 bool fxaa() { return gfxdk::fxaa_enabled(); }
 void set_fxaa(bool on) { gfxdk::set_fxaa(on); }
+int sharpen_level() { return gfxdk::sharpen_level(); }
+void set_sharpen_level(int level) { gfxdk::set_sharpen_level(level); }
 bool fxaa_hud_marks() { return gfxdk::hud_marks_on(); }
 void set_fxaa_hud_marks(bool on) { gfxdk::set_hud_marks(on); }
 bool bloom() { return gfxdk::bloom_enabled(); }
@@ -2530,6 +2583,7 @@ const Backend& deko3d_backend() {
         b.fxaa = gfxdk::fxaa_enabled;
         b.set_fxaa = gfxdk::set_fxaa;
         b.hud_mark = [](const uint32_t* regs) { gfxdk::hud_mark(regs); };
+        b.scene_filters = gfxdk::scene_filters_on;
         b.feature_available = [](int f) { return f == render::kFeatureAniso || f == render::kFeatureFXAA; };
         return b;
     }();

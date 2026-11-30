@@ -270,6 +270,23 @@ void tab_picture() {
         help(tx.fxaaHelp);
     }
     {
+        // (local, item 7) sharpening before the HUD: Off (the default), Low, Medium, High; saved as switchSharpen
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(tx.sharpenLabel);
+        const int cur = gfxsw::sharpen_level();
+        const char* names[] = {tx.sharpenOff, tx.sharpenLow, tx.sharpenMedium, tx.sharpenHigh};
+        const char* tips[] = {tx.sharpenOffTip, tx.sharpenTip, tx.sharpenTip, tx.sharpenTip};
+        for (int n = 0; n < 4; n++) {
+            ImGui::SameLine();
+            char id[16];
+            snprintf(id, sizeof id, "sharpen%d", n);
+            if (radio_tip(lbl(names[n], id).c_str(), cur == n, tips[n])) {
+                gfxsw::set_sharpen_level(n);
+                hostui::post([n] { hostui::set(kKeySharpen, std::to_string(n)); });
+            }
+        }
+    }
+    {
         bool v;
         if (check(lbl(tx.bloom, "bloom").c_str(), gfxsw::bloom(), &v)) {
             gfxsw::set_bloom(v);
@@ -284,14 +301,6 @@ void tab_picture() {
             hostui::post([v] { hostui::set(kKeyDistanceBlur, v ? "1" : "0"); });
         }
         help(tx.blurHelp);
-    }
-    {
-        bool v;
-        if (check(lbl(tx.fsr, "fsr").c_str(), gfxsw::fsr(), &v)) {
-            gfxsw::set_fsr(v);
-            hostui::post([v] { hostui::set(kKeyFsr, v ? "1" : "0"); });
-        }
-        help(tx.fsrHelp);
     }
     {
         // the shadow maps' size (gfxsw::shadow_scale); saved as switchShadowScale ("0.5", "1" the default, or "2")
@@ -774,6 +783,17 @@ void tab_developer() {
         help("With Edge smoothing (FXAA) on: the picture is smoothed where the game begins drawing its HUD and menus.\n"
              "Off: where the renderer guesses it from the draws (as before), which a fade or a 2D pass before the HUD\n"
              "can start too early. Nothing changes with FXAA off. Not saved: on again at the next start.");
+    }
+    {
+        // (local, item 7) FSR 1's EASU in the present pass, until phase 2's Upscaler replaces it (its sharpening at
+        // the window's size gave way to the Picture tab's Sharpening); saved as switchFsr
+        bool v;
+        if (check("FSR 1 upscale (EASU)##fsr", gfxsw::fsr(), &v)) {
+            gfxsw::set_fsr(v);
+            hostui::post([v] { hostui::set(kKeyFsr, v ? "1" : "0"); });
+        }
+        help("Only where the picture is smaller than the window (the GamePad picture in Off-TV Play).\n"
+             "Sharpening is in the Picture tab.");
     }
     heading("Performance tests");
     {

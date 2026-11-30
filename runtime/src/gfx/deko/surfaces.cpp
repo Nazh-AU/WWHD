@@ -1021,10 +1021,40 @@ namespace {
 SurfaceImage g_fxaaImage;
 uint64_t g_fxaaImageUsed = 0;  // the last frame the full-resolution path used it
 constexpr uint64_t kFxaaImageIdle = 300;
+
+// the filters' second image (FXAA at full resolution, and (local, item 7) sharpening): of s's image's size and
+// format, made on first use
+SurfaceImage* filter_image(Surface* s, const char* who) {
+    static uint64_t noImageUntil = 0;
+    SurfaceImage& t = g_fxaaImage;
+    if (t.valid && (t.pw != s->img.pw || t.ph != s->img.ph || t.format != s->img.format || t.flags != s->img.flags))
+        free_image(t);
+    if (!t.valid) {
+        if (R.frame < noImageUntil) return nullptr;
+        try {
+            make_image(s, t, s->img.pw, s->img.ph);
+        } catch (const std::exception& e) {  // (the image heap full: no filter for 300 frames, then a new try)
+            noImageUntil = R.frame + 300;
+            static int logged = 0;
+            if (logged++ < 4) LOG("[dk] %s: no image for %s (%s): 300 frames without it", who, describe(s).c_str(), e.what());
+            return nullptr;
+        }
+        LOG("[dk] %s: an image of %ux%u for the TV picture (%s)", who, t.pw, t.ph, describe(s).c_str());
+    }
+    g_fxaaImageUsed = R.frame;
+    return &t;
+}
+
+// the filter's result takes the buffer's place
+void filter_result(Surface* s, SurfaceImage& t) {
+    std::swap(s->img, t);
+    R.surfaceEpoch++;  // views and lookups cached by the draws
+    R.textureEpoch++;  // render targets bound again
+}
 }  // namespace
 
 bool fxaa_scene(Surface* s) {
-    static uint64_t doneFrame = ~0ull, noImageUntil = 0;
+    static uint64_t doneFrame = ~0ull;
     if (!s || !s->img.valid || doneFrame == R.frame) return false;
     // tried once a frame, even when it fails: a later HUD draw must not filter the HUD already drawn
     doneFrame = R.frame;
@@ -1044,26 +1074,9 @@ bool fxaa_scene(Surface* s) {
             return false;
         }
     } else {
-        SurfaceImage& t = g_fxaaImage;
-        if (t.valid && (t.pw != s->img.pw || t.ph != s->img.ph || t.format != s->img.format || t.flags != s->img.flags))
-            free_image(t);
-        if (!t.valid) {
-            if (R.frame < noImageUntil) return false;
-            try {
-                make_image(s, t, s->img.pw, s->img.ph);
-            } catch (const std::exception& e) {  // (the image heap full: no FXAA for 300 frames, then a new try)
-                noImageUntil = R.frame + 300;
-                static int logged = 0;
-                if (logged++ < 4) LOG("[dk] FXAA: no image for %s (%s): 300 frames without it", describe(s).c_str(), e.what());
-                return false;
-            }
-            LOG("[dk] FXAA: an image of %ux%u for the TV picture (%s)", t.pw, t.ph, describe(s).c_str());
-        }
-        g_fxaaImageUsed = R.frame;
-        if (!fxaa_pass(s->img, t, linear)) return false;
-        std::swap(s->img, t);
-        R.surfaceEpoch++;  // views and lookups cached by the draws
-        R.textureEpoch++;  // render targets bound again
+        SurfaceImage* t = filter_image(s, "FXAA");
+        if (!t || !fxaa_pass(s->img, *t, linear)) return false;
+        filter_result(s, *t);
     }
     // the pass wrote the buffer: a later draw that samples it gets the barrier it needs (dk_sync.h). Its read needs
     // no mark: fxaa_pass's own barrier comes before it, and the image it read (g_fxaaImage, or the twin below 1) is
@@ -1072,6 +1085,26 @@ bool fxaa_scene(Surface* s) {
     // A read mark would give the first HUD draw a write-after-read barrier it does not need.
     s->syncWrite = sync_epoch();
     R.perf.fxaaPasses++;
+    return true;
+}
+
+// (local, item 7) the scene sharpened at the picture's full size, after FXAA or the HUD switch's scale-up, before
+// the HUD. Once a frame. Into the second image, which then takes the buffer's place (as FXAA at full resolution);
+// after FXAA that image is FXAA's source, read by the FXAA pass: sharpen_pass's barrier comes first
+bool sharpen_scene(Surface* s) {
+    static uint64_t doneFrame = ~0ull;
+    const int level = sharpen_level();
+    if (!level || !s || !s->img.valid || doneFrame == R.frame) return false;
+    doneFrame = R.frame;
+    // (below the full size, a frame without the HUD switch: left to the present pass's scale-up; phase 2)
+    if (s->scale != native_scale(s) || !unorm_surface(*s)) return false;
+    const bool linear = s->fmt.srgb || R.tvSrgb.load(std::memory_order_relaxed);
+    before_write(s);
+    SurfaceImage* t = filter_image(s, "sharpening");
+    if (!t || !sharpen_pass(s->img, *t, linear, level)) return false;
+    filter_result(s, *t);
+    s->syncWrite = sync_epoch();  // (as fxaa_scene)
+    R.perf.sharpenPasses++;
     return true;
 }
 
@@ -2361,9 +2394,9 @@ void surfaces_frame_start() {
     S.scanSrc = nullptr;
     if (S.tvSource) S.tvSource->hudFull = false;
     if (S.drcSource) S.drcSource->hudFull = false;
-    if (g_fxaaImage.valid && (!fxaa_enabled() || R.frame - g_fxaaImageUsed > kFxaaImageIdle)) {
-        LOG("[dk] FXAA: its %ux%u image freed (%s)", g_fxaaImage.pw, g_fxaaImage.ph,
-            fxaa_enabled() ? "unused at full resolution for a while" : "FXAA off");
+    if (g_fxaaImage.valid && (!scene_filters_on() || R.frame - g_fxaaImageUsed > kFxaaImageIdle)) {
+        LOG("[dk] FXAA / sharpening: their %ux%u image freed (%s)", g_fxaaImage.pw, g_fxaaImage.ph,
+            scene_filters_on() ? "unused at full resolution for a while" : "both off");
         free_image(g_fxaaImage);
     }
     evict_idle();

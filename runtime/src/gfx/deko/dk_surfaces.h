@@ -334,6 +334,15 @@ bool fxaa_scene(Surface* tv);
 // one FXAA pass (backend.cpp): src sampled at its own grid, drawn over all of dst; linear: the samples are linear
 // light. Forgets the draw state (forget_state)
 bool fxaa_pass(const SurfaceImage& src, const SurfaceImage& dst, bool linear);
+// (local, item 7) sharpening before the HUD (backend.cpp): its level (0 off, 1 Low, 2 Medium, 3 High), FXAA or it on,
+// a UNORM / sRGB picture (values in 0..1), one pass from src into dst (the same size; forgets the draw state), and
+// the scene sharpened at the picture's full size once a frame (surfaces.cpp; false when it did not run)
+int sharpen_level();
+void set_sharpen_level(int level);
+bool scene_filters_on();
+bool unorm_surface(const Surface& s);
+bool sharpen_pass(const SurfaceImage& src, const SurfaceImage& dst, bool linear, int level);
+bool sharpen_scene(Surface* tv);
 size_t rescale_pool_bytes();      // images a rescale let go, kept for the next one (stats)
 
 // once per frame from begin_commands: retire freed descriptor slots and images the GPU is done with

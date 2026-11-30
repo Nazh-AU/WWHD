@@ -29,6 +29,10 @@ void set_aniso_level(int level);
 // edge smoothing (FXAA, issue #21) on the 3D picture before the HUD (WWHD_FXAA): any thread, from the next frame
 bool fxaa();
 void set_fxaa(bool on);
+// (local, item 7) sharpening of the 3D picture before the HUD: 0 off (the default), 1 Low, 2 Medium, 3 High;
+// any thread, from the next frame
+int sharpen_level();
+void set_sharpen_level(int level);
 // (issue #58, A/B test in the Dev tab, not saved) FXAA at the HUD's start as the game marks it (on, the default) or
 // at the per-draw guess alone (off, as before)
 bool fxaa_hud_marks();

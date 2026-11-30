@@ -549,6 +549,13 @@ const MenuTexts kMenuEnglish = {
     .fxaa = "Edge smoothing (FXAA)",
     .fxaaHelp = "Smoother edges in the 3D world; the HUD stays sharp.\n"
         "Costs a little GPU time (about 2 ms a frame).",
+    .sharpenLabel = "Sharpening:",
+    .sharpenOff = "Off",
+    .sharpenLow = "Low",
+    .sharpenMedium = "Medium",
+    .sharpenHigh = "High",
+    .sharpenOffTip = "Off, as the game draws it. Default.",
+    .sharpenTip = "Crisper detail in the 3D world; the HUD stays as it is. At every resolution. Costs a little GPU time (about 0.5 ms a frame).",
     .bloom = "Bloom",
     .bloomHelp = "The glow around the sky and bright places, as on the Wii U.\n"
         "Costs a little GPU time.",
@@ -713,6 +720,13 @@ const MenuTexts kMenuSpanish = {
     .fxaa = "Suavizado de bordes (FXAA)",
     .fxaaHelp = "Bordes más suaves en el mundo 3D; el HUD sigue nítido.\n"
         "Cuesta un poco de GPU (unos 2 ms por fotograma).",
+    .sharpenLabel = "Nitidez:",
+    .sharpenOff = "Desactivada",
+    .sharpenLow = "Baja",
+    .sharpenMedium = "Media",
+    .sharpenHigh = "Alta",
+    .sharpenOffTip = "Desactivada, como lo dibuja el juego. Por defecto.",
+    .sharpenTip = "Más detalle en el mundo 3D; el HUD no cambia. En cualquier resolución. Cuesta un poco de GPU (unos 0,5 ms por fotograma).",
     .bloom = "Resplandor (bloom)",
     .bloomHelp = "El brillo alrededor del cielo y de los lugares luminosos, como en Wii U.\n"
         "Cuesta un poco de GPU.",
@@ -885,6 +899,13 @@ const MenuTexts kMenuFrench = {
     .fxaa = "Lissage des contours (FXAA)",
     .fxaaHelp = "Contours plus doux dans le monde 3D ; l'interface reste nette.\n"
         "Coûte un peu de temps GPU (environ 2 ms par image).",
+    .sharpenLabel = "Netteté :",
+    .sharpenOff = "Désactivée",
+    .sharpenLow = "Faible",
+    .sharpenMedium = "Moyenne",
+    .sharpenHigh = "Élevée",
+    .sharpenOffTip = "Désactivée, comme le jeu le dessine. Par défaut.",
+    .sharpenTip = "Détails plus nets dans le monde 3D ; l'interface ne change pas. À toutes les résolutions. Coûte un peu de temps GPU (environ 0,5 ms par image).",
     .bloom = "Halo lumineux (bloom)",
     .bloomHelp = "La lueur autour du ciel et des endroits lumineux, comme sur Wii U.\n"
         "Coûte un peu de temps GPU.",
@@ -1059,6 +1080,13 @@ const MenuTexts kMenuGerman = {
     .fxaa = "Kantenglättung (FXAA)",
     .fxaaHelp = "Weichere Kanten in der 3D-Welt; die Anzeige bleibt scharf.\n"
         "Kostet etwas GPU-Zeit (etwa 2 ms pro Bild).",
+    .sharpenLabel = "Schärfe:",
+    .sharpenOff = "Aus",
+    .sharpenLow = "Niedrig",
+    .sharpenMedium = "Mittel",
+    .sharpenHigh = "Hoch",
+    .sharpenOffTip = "Aus, wie das Spiel es zeichnet. Standard.",
+    .sharpenTip = "Schärfere Details in der 3D-Welt; die Anzeige bleibt, wie sie ist. Bei jeder Auflösung. Kostet etwas GPU-Zeit (etwa 0,5 ms pro Bild).",
     .bloom = "Leuchten (Bloom)",
     .bloomHelp = "Das Leuchten um den Himmel und helle Orte, wie auf der Wii U.\n"
         "Kostet etwas GPU-Zeit.",
@@ -1232,6 +1260,13 @@ const MenuTexts kMenuItalian = {
     .fxaa = "Smussatura dei bordi (FXAA)",
     .fxaaHelp = "Bordi più morbidi nel mondo 3D; l'interfaccia resta nitida.\n"
         "Costa un po' di tempo di GPU (circa 2 ms per fotogramma).",
+    .sharpenLabel = "Nitidezza:",
+    .sharpenOff = "Disattivata",
+    .sharpenLow = "Bassa",
+    .sharpenMedium = "Media",
+    .sharpenHigh = "Alta",
+    .sharpenOffTip = "Disattivata, come lo disegna il gioco. Predefinito.",
+    .sharpenTip = "Dettagli più nitidi nel mondo 3D; l'interfaccia non cambia. A ogni risoluzione. Costa un po' di tempo di GPU (circa 0,5 ms per fotogramma).",
     .bloom = "Bagliore (bloom)",
     .bloomHelp = "Il bagliore intorno al cielo e ai luoghi luminosi, come su Wii U.\n"
         "Costa un po' di tempo di GPU.",
@@ -1399,6 +1434,13 @@ const MenuTexts kMenuPortuguese = {
     .fxaa = "Suavização de bordas (FXAA)",
     .fxaaHelp = "Bordas mais suaves no mundo 3D; o HUD continua nítido.\n"
         "Custa um pouco de tempo de GPU (cerca de 2 ms por quadro).",
+    .sharpenLabel = "Nitidez:",
+    .sharpenOff = "Desativada",
+    .sharpenLow = "Baixa",
+    .sharpenMedium = "Média",
+    .sharpenHigh = "Alta",
+    .sharpenOffTip = "Desativada, como o jogo desenha. Padrão.",
+    .sharpenTip = "Detalhes mais nítidos no mundo 3D; o HUD não muda. Em qualquer resolução. Custa um pouco de tempo de GPU (cerca de 0,5 ms por quadro).",
     .bloom = "Brilho (bloom)",
     .bloomHelp = "O brilho em volta do céu e dos lugares claros, como no Wii U.\n"
         "Custa um pouco de tempo de GPU.",

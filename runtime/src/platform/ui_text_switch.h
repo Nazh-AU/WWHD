@@ -82,6 +82,14 @@ struct MenuTexts {
     const char* aoHelp;
     const char* fxaa;
     const char* fxaaHelp;
+    // (local, item 7) Sharpening: Off, Low, Medium, High
+    const char* sharpenLabel;
+    const char* sharpenOff;
+    const char* sharpenLow;
+    const char* sharpenMedium;
+    const char* sharpenHigh;
+    const char* sharpenOffTip;
+    const char* sharpenTip;
     const char* bloom;
     const char* bloomHelp;
     const char* blur;
