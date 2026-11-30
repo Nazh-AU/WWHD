@@ -61,6 +61,9 @@ void capture_note_draw(uint32_t index, const std::array<Surface*, 8>& colors, co
 // backend.cpp present(), after dkQueuePresentImage of a captured frame: waits for the GPU, copies the
 // images back and queues the PNGs (window: the swapchain image presented, ww x wh RGBA8)
 void capture_present(const DkImage& window, uint32_t ww, uint32_t wh, const PresentSource& src);
+// (local) backend.cpp init, after memory_init: the readback block captures, screenshots and lockstep hashes share,
+// made once (16 MiB of heap + 256 KiB) and kept for the session; without it they are not written (logged)
+void capture_init();
 // any thread: the frame of the last capture whose files are all written or failed (0: none yet)
 uint64_t capture_done_frame();
 

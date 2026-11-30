@@ -2048,6 +2048,7 @@ void init() {
         "decals such as Outset's grass lost whole 4x8-pixel tiles; gfx/gl's driver never uses zcull)",
         R.zcull ? "ON (queue)" : "off, as gfx/gl");
     memory_init();
+    capture_init();  // (local) the kept readback block (capture.cpp)
     load_shaders();
     text_self_test();
     poll_operation_mode();

@@ -620,6 +620,10 @@ uint32_t count_differences(DkImageFormat f, uint32_t w, uint32_t h, const uint8_
     return n;
 }
 
+// (local) one readback block for captures, screenshots and lockstep hashes, made at start (capture_init) and kept:
+// made and freed at each capture, its creation sometimes ended the game with no log line and took kaiHEN down
+// (29 Nov 2026, a full capture and a window screenshot at 1.5; the release deko3d aborts on a failed creation). At
+// start the heap is fresh and a failure is at least logged before the abort
 struct ReadbackBlock {
     // kMaxCopies: dkCmdBufCopyImageToBuffer records 28 words per layer; the command memory is not grown
     static constexpr uint32_t kSize = 16u << 20, kCmdSize = 256u << 10, kMaxCopies = 1024;
@@ -632,7 +636,8 @@ struct ReadbackBlock {
             LOG("[dk] capture: no %u MiB of heap for the readback block: the GPU's images are not written", kSize >> 20);
             return false;
         }
-        LOG("[dk] creating memory blocks: capture readback (%u MiB, CPU-cached) and its commands", kSize >> 20);
+        LOG("[dk] creating memory blocks: capture readback (%u MiB, CPU-cached, heap at %p) and its commands", kSize >> 20,
+            storage);
         log_flush();  // deko3d aborts when a creation fails
         DkMemBlockMaker m;
         dkMemBlockMakerDefaults(&m, R.device, kSize);
@@ -640,12 +645,16 @@ struct ReadbackBlock {
         m.storage = storage;
         mem = dkMemBlockCreate(&m);
         dkMemBlockFlushCpuCache(mem, 0, kSize);  // no CPU line of it left to be written back over the GPU's data
+        LOG("[dk] capture readback block made (GPU address 0x%llX)", (unsigned long long)dkMemBlockGetGpuAddr(mem));
+        log_flush();  // (local) the next step's abort leaves this line
         dkMemBlockMakerDefaults(&m, R.device, kCmdSize);
         m.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
         cmdMem = dkMemBlockCreate(&m);
         DkCmdBufMaker cm;
         dkCmdBufMakerDefaults(&cm, R.device);
         cmd = dkCmdBufCreate(&cm);
+        LOG("[dk] capture readback commands made (%u KiB, kept from now on)", kCmdSize >> 10);
+        log_flush();
         return true;
     }
     void destroy() {
@@ -657,6 +666,8 @@ struct ReadbackBlock {
         *this = ReadbackBlock{};
     }
 };
+
+ReadbackBlock g_readback;  // (local) made by capture_init, kept until the quit (which destroys every block)
 
 // copies the batch's images into the block, waits for the GPU, hands each to the worker
 bool run_batch(ReadbackBlock& rb, std::vector<Readback*>& batch, uint64_t& bytesRead) {
@@ -691,6 +702,9 @@ bool run_batch(ReadbackBlock& rb, std::vector<Readback*>& batch, uint64_t& bytes
         LOG("[dk] capture: the deko3d queue went into an error state during the readback copies");
         return false;
     }
+    // (local) the copies are done: a crash after this line is in the PNG work, not in the GPU's readback
+    LOG("[dk] capture: %zu GPU images copied back (%u KiB)", batch.size(), at >> 10);
+    log_flush();
     dkMemBlockFlushCpuCache(rb.mem, 0, at);  // the CPU's view of the block: what the GPU wrote
     const uint8_t* cpu = static_cast<const uint8_t*>(dkMemBlockGetCpuAddr(rb.mem));
     for (size_t i = 0; i < batch.size(); i++) {
@@ -901,12 +915,14 @@ void capture_present(const DkImage& window, uint32_t ww, uint32_t wh, const Pres
         }
     }
     // ---- the GPU's images, in batches through the readback block
-    ReadbackBlock rb;
+    ReadbackBlock& rb = g_readback;  // (local) the kept block (capture_init)
     uint64_t bytesRead = 0;
     int batches = 0;
     bool ok = true;
-    if (!reads.empty() && !rb.create()) ok = false;
-    else if (!reads.empty()) {
+    if (!reads.empty() && !rb.storage) {
+        LOG("[dk] capture: no readback block (it could not be made at start): the GPU's images are not written");
+        ok = false;
+    } else if (!reads.empty()) {
         std::vector<Readback*> batch;
         uint64_t used = 0;
         auto flush = [&] {
@@ -922,7 +938,6 @@ void capture_present(const DkImage& window, uint32_t ww, uint32_t wh, const Pres
             used += size;
         }
         if (!batch.empty()) flush();
-        rb.destroy();
     }
     forget_state();  // (another command buffer ran on the queue)
     uint32_t queued = 0, identical = 0, dropped = 0;
@@ -955,8 +970,10 @@ void capture_present(const DkImage& window, uint32_t ww, uint32_t wh, const Pres
 uint64_t capture_done_frame() { return g_doneFrame.load(std::memory_order_acquire); }
 
 // ---------------------------------------------------------------- lockstep frame hashes (lockstep.h)
-namespace {
-ReadbackBlock g_hashBlock;  // kept from the first hashed frame to capture_hash_release
+void capture_init() {
+    // (local) the readback block for the whole session: a capture, a screenshot or a lockstep hash no longer makes
+    // or frees one (16 MiB of heap + 256 KiB of command memory kept)
+    if (!g_readback.storage) g_readback.create();
 }
 
 bool capture_hash_image(Surface* s, uint64_t& hash, uint16_t* tiles) {
@@ -970,9 +987,9 @@ bool capture_hash_image(Surface* s, uint64_t& hash, uint16_t* tiles) {
                 dk_name(s->fmt.image).c_str());
         return false;
     }
-    if (!g_hashBlock.storage && !g_hashBlock.create()) return false;
+    if (!g_readback.storage) return false;  // (local) the kept block (capture_init)
     if (dkQueueIsInErrorState(R.queue)) return false;
-    ReadbackBlock& rb = g_hashBlock;
+    ReadbackBlock& rb = g_readback;
     dkCmdBufClear(rb.cmd);
     dkCmdBufAddMemory(rb.cmd, rb.cmdMem, 0, ReadbackBlock::kCmdSize);
     dkCmdBufBarrier(rb.cmd, DkBarrier_Full, DkInvalidateFlags_Image);
@@ -1025,11 +1042,7 @@ bool capture_hash_image(Surface* s, uint64_t& hash, uint16_t* tiles) {
     return true;
 }
 
-void capture_hash_release() {
-    if (!g_hashBlock.storage) return;
-    dkQueueWaitIdle(R.queue);
-    g_hashBlock.destroy();
-    LOG("[lockstep] readback block freed");
-}
+// (local) the readback block is shared with captures and kept (capture_init): nothing to free when a lockstep run ends
+void capture_hash_release() {}
 
 }  // namespace gfxdk
