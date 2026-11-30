@@ -175,7 +175,9 @@ static std::atomic<bool> g_quit_threads{false};
 static std::atomic<bool> g_quit_host{false};  // (local, quit to hbmenu) quit_host_threads: the scheduler tick ends
 static thread_local bool t_can_quit = false;  // a guest thread in thread_main (not a service thread)
 static inline bool quit_now() { return t_can_quit && g_quit_threads.load(std::memory_order_relaxed); }
+namespace ubolock { static void forget(const void* t); }  // (local, WWHD_UBO_HANDOFF) below the mutexes
 [[noreturn]] static void quit_exit_here(HostThread* t) {
+    if (t) ubolock::forget(t);  // (local) a pending hand-over to this thread is dropped
     if (t) t->gone.store(true, std::memory_order_release);
 #ifdef __SWITCH__
     svcExitThread();
@@ -975,6 +977,7 @@ static void* thread_main(void* p) {
         rv = e.value;
     }
     core_release(ht);
+    ubolock::forget(ht);  // (local, WWHD_UBO_HANDOFF) a pending hand-over to this thread is dropped
     {
         std::lock_guard<std::mutex> lk(ht->m);
         ht->exit_value = rv;
@@ -1315,24 +1318,172 @@ struct HMutex {
     int count = 0;
     uint32_t waiters = 0;  // threads waiting for it: an unlock wakes one only if there are any (on the
                            // Switch a condition-variable signal is a kernel call even with no waiter)
+    const void* handoff = nullptr;  // (local, WWHD_UBO_HANDOFF) the waiting update_ubo an unlock gives it to
 };
 static ObjTable<HMutex> g_mutexes;
 
 // a mutex owner: the guest thread (Cpu::thread, the same as t_self), or for a host service thread its
 // own Cpu (no thread_local read: on the Switch each one is a function call)
 static inline const void* mutex_self(const Cpu* c) { return c->thread ? c->thread : (const void*)c; }
+// (local, diagnostic and test, 2026-11-30, the poor boots) The game's update_ubo hand-off: the main thread
+// (f_027F9994) sends update_ubo its job, then polls the job's done byte (object +0x388) by unlocking and relocking the
+// object's OSMutex (object +0x2C) until update_ubo (f_027F9E10) takes the mutex and sets the byte. Unlock wakes the
+// waiting update_ubo but hands nothing over, so the main thread's next relock, a few instructions later, usually wins;
+// update_ubo sleeps again, and gets in only when its wake-up lands in a gap (slow on poor boots).
+// The mutex is the one update_ubo locks (its only OSLockMutex caller is f_027F9E10; the runtime's own locks at
+// 0xC0FFEExx are left out), found by thread name, no return address needed (this build compiles them out).
+// WWHD_UBO_LOCK_STATS=1 ([dev], off by default): the mutex and its object once, then a [ubolock] line every 5 s:
+//   hand-offs (update_ubo's locks), the main thread's locks per hand-off (1 + its relock rounds), how often update_ubo
+//   waited, how long, how often it was woken only to find the mutex taken again; with the fix, hand-overs done and the
+//   main thread's waits.
+// WWHD_UBO_HANDOFF=1 ([dev]; on by default on the Switch 2, off elsewhere; =0 turns it off): for this mutex only, an unlock with update_ubo waiting gives the mutex
+//   to update_ubo (owner set to it, then the condition variable woken); the main thread's relock then waits until
+//   update_ubo has set the byte and unlocked. Nothing changes for any other mutex or thread.
+namespace ubolock {
+static bool stats_on() {
+    static const bool v = getenv("WWHD_UBO_LOCK_STATS") && atoi(getenv("WWHD_UBO_LOCK_STATS")) != 0;
+    return v;
+}
+static bool handoff_on() {
+#ifdef __SWITCH2__
+    // (local, 2026-12-01) on by default on the Switch 2: 6 + 6 boots at Forbidden Woods, the build without this code
+    // 3 of 6 poor (75.7 to 79.1 fps), with the hand-over 0 of 6 (88.7 to 91.6). Other platforms keep it off until
+    // tested there. WWHD_UBO_HANDOFF=0 ([dev]) turns it off.
+    constexpr bool kDefault = true;
+#else
+    constexpr bool kDefault = false;
+#endif
+    static const bool v = getenv("WWHD_UBO_HANDOFF") ? atoi(getenv("WWHD_UBO_HANDOFF")) != 0 : kDefault;
+    return v;
+}
+static bool on() { return stats_on() || handoff_on(); }
+static std::atomic<uint32_t> g_addr{0};  // the hand-off mutex (0: not seen yet)
+static std::atomic<uint64_t> g_ubo_locks, g_main_locks, g_ubo_waits, g_ubo_rechecks, g_ubo_wait_ns, g_handed, g_main_waits,
+    g_other, g_forgot;
+// the main thread's waits on the mutex (ns), for the mean and p90 of each report; fixed size, no allocation after start
+static std::mutex g_wait_mu;
+static uint32_t g_main_wait_ns[8192];
+static uint32_t g_main_wait_n = 0;
+// a thread leaves (exit, quit): if it is the pending receiver of the hand-off mutex, it no longer is
+static void forget(const void* t) {
+    const uint32_t a = g_addr.load();
+    if (!a || !t) return;
+    HMutex* mx = g_mutexes.get(a);
+    std::lock_guard<std::mutex> lk(mx->m);
+    if (mx->handoff && (mx->handoff == t || mx->handoff == &static_cast<const HostThread*>(t)->cpu)) {
+        mx->handoff = nullptr;
+        g_forgot++;
+    }
+}
+// the calling thread is update_ubo (its guest name, read once it has one)
+static bool is_ubo() {
+    static thread_local int v = -1;
+    if (v < 0 && t_self) {
+        const std::string n = mem::read_cstr(ld32(t_self->guest + osthread::kName));
+        if (!n.empty()) v = n == "update_ubo";
+    }
+    return v == 1;
+}
+// 0: not the hand-off mutex; 1: update_ubo locking it; 2: another thread locking it
+static int role(uint32_t addr) {
+    if (!on()) return 0;
+    const bool ubo = is_ubo();
+    uint32_t a = g_addr.load(std::memory_order_relaxed);
+    if (ubo && addr < 0xC0000000u) {
+        if (!a) {
+            uint32_t z = 0;
+            if (g_addr.compare_exchange_strong(z, addr))
+                LOG("[ubolock] update_ubo's hand-off mutex %08X (object %08X, done byte %u)%s%s", addr, addr - 0x2C,
+                    unsigned(ld8(addr - 0x2C + 0x388)), stats_on() ? ", stats on" : "", handoff_on() ? ", hand-over on" : "");
+            a = addr;
+        } else if (a != addr) {
+            g_other++;
+            return 0;
+        }
+    }
+    if (addr != a || !a) return 0;
+    return ubo ? 1 : 2;
+}
+static void report() {
+    if (!stats_on()) return;
+    static std::atomic<int64_t> last{0};
+    const int64_t now =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    int64_t l = last.load();
+    if (now - l < 5000 || !last.compare_exchange_strong(l, now)) return;
+    if (!l) return;
+    const double s = (now - l) / 1000.0;
+    const double u = double(g_ubo_locks.exchange(0)), m = double(g_main_locks.exchange(0)), w = double(g_ubo_waits.exchange(0)),
+                 r = double(g_ubo_rechecks.exchange(0)), ns = double(g_ubo_wait_ns.exchange(0)),
+                 h = double(g_handed.exchange(0)), mw = double(g_main_waits.exchange(0)), o = double(g_other.exchange(0));
+    double wMean = 0, wP90 = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_wait_mu);
+        const uint32_t n = g_main_wait_n;
+        if (n) {
+            uint64_t sum = 0;
+            for (uint32_t i = 0; i < n; i++) sum += g_main_wait_ns[i];
+            wMean = double(sum) / n / 1000.0;
+            std::nth_element(g_main_wait_ns, g_main_wait_ns + n * 9 / 10, g_main_wait_ns + n);
+            wP90 = g_main_wait_ns[n * 9 / 10] / 1000.0;
+        }
+        g_main_wait_n = 0;
+    }
+    LOG("[ubolock] hand-offs %.0f/s; main thread locks %.0f/s (%.2f a hand-off: %.2f relock rounds); update_ubo waited %.0f/s "
+        "(%.1f us each), woken to find it taken again %.0f/s (%.2f a wait); handed over %.0f/s, main thread waited %.0f/s "
+        "(mean %.1f us, p90 %.1f us); update_ubo's other mutexes %.0f/s, hand-overs dropped at a thread's exit %llu",
+        u / s, m / s, u ? m / u : 0.0, u ? m / u - 1 : 0.0, w / s, w ? ns / 1000.0 / w : 0.0, r / s, w ? r / w : 0.0, h / s,
+        mw / s, wMean, wP90, o / s, (unsigned long long)g_forgot.load());
+}
+}  // namespace ubolock
+
 static void mutex_lock(Cpu* c, uint32_t addr) {
     HMutex* mx = g_mutexes.get(addr);
     const void* self = mutex_self(c);
+    const int role = ubolock::role(addr);  // (local) WWHD_UBO_LOCK_STATS / WWHD_UBO_HANDOFF: 0 for every other mutex
     std::unique_lock<std::mutex> lk(mx->m);
     if (mx->owner == self) { mx->count++; return; }
     if (mx->owner) {
         mx->waiters++;
-        park_wait(lk, mx->cv, [&] { return mx->owner == nullptr; }, W_MUTEX, addr);
+        if (role == 1 && ubolock::handoff_on()) mx->handoff = self;  // (local) an unlock gives it to update_ubo
+        struct ClearPending {  // (local) however the wait ends, this thread is no longer the pending receiver
+            HMutex* mx;
+            const void* self;
+            std::unique_lock<std::mutex>& lk;
+            ~ClearPending() {
+                if (lk.owns_lock()) {
+                    if (mx->handoff == self) mx->handoff = nullptr;
+                } else {
+                    std::lock_guard<std::mutex> g(mx->m);
+                    if (mx->handoff == self) mx->handoff = nullptr;
+                }
+            }
+        } clear_pending{mx, self, lk};
+        uint32_t checks = 0;
+        const auto t0 = role ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        // (local) owner == self: handed over by the unlock (only ever set for update_ubo on the hand-off mutex)
+        park_wait(lk, mx->cv, [&] { checks++; return mx->owner == nullptr || mx->owner == self; }, W_MUTEX, addr);
         mx->waiters--;
+        if (mx->handoff == self) mx->handoff = nullptr;
+        if (role == 1) {
+            ubolock::g_ubo_waits++;
+            ubolock::g_ubo_rechecks += checks > 2 ? checks - 2 : 0;  // (the first check, and the one that got it)
+            ubolock::g_ubo_wait_ns +=
+                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+        } else if (role == 2) {
+            ubolock::g_main_waits++;
+            const uint64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+            std::lock_guard<std::mutex> g(ubolock::g_wait_mu);
+            if (ubolock::g_main_wait_n < 8192) ubolock::g_main_wait_ns[ubolock::g_main_wait_n++] = uint32_t(std::min<uint64_t>(ns, 0xFFFFFFFFu));
+        }
     }
     mx->owner = self;
     mx->count = 1;
+    if (role) {
+        (role == 1 ? ubolock::g_ubo_locks : ubolock::g_main_locks)++;
+        lk.unlock();
+        ubolock::report();
+    }
 }
 static bool mutex_trylock(Cpu* c, uint32_t addr) {
     HMutex* mx = g_mutexes.get(addr);
@@ -1346,15 +1497,26 @@ static bool mutex_trylock(Cpu* c, uint32_t addr) {
 }
 static void mutex_unlock(uint32_t addr) {
     HMutex* mx = g_mutexes.get(addr);
-    bool wake;
+    bool wake, handed = false;
     {
         std::lock_guard<std::mutex> lk(mx->m);
         if (--mx->count > 0) return;
-        mx->owner = nullptr;
-        mx->count = 0;
+        // (local, WWHD_UBO_HANDOFF) update_ubo is waiting for the hand-off mutex right now (the receiver is set only
+        // while it is inside its wait, and cleared whenever the wait ends, at its exit and at a save-state load): it
+        // gets it now
+        if (mx->handoff && mx->waiters > 0) {
+            mx->owner = mx->handoff;
+            mx->count = 1;
+            mx->handoff = nullptr;
+            handed = true;
+            ubolock::g_handed++;
+        } else {
+            mx->owner = nullptr;
+            mx->count = 0;
+        }
         wake = mx->waiters != 0;
     }
-    if (wake) mx->cv.notify_one();
+    if (wake) handed ? mx->cv.notify_all() : mx->cv.notify_one();  // (handed: the waiter it went to must wake)
 }
 
 // Init functions reinitialize the host object in place: replacing it would strand threads already
@@ -1365,6 +1527,7 @@ HLE(coreinit, OSInitMutex) {
         std::lock_guard<std::mutex> lk(mx->m);
         mx->owner = nullptr;
         mx->count = 0;
+        mx->handoff = nullptr;  // (local, WWHD_UBO_HANDOFF)
     }
     mx->cv.notify_all();
     st32(arg(c, 0), 0x6D557458);  // "mUtX"
@@ -2412,6 +2575,7 @@ void threads_ss_load(ss::Reader& r) {
         std::lock_guard<std::mutex> l(m->m);
         m->owner = nullptr;
         m->count = 0;
+        m->handoff = nullptr;  // (local, WWHD_UBO_HANDOFF)
     }
     for (auto& [a, v] : mxs) {
         HMutex* m = g_mutexes.get(a);
