@@ -508,13 +508,14 @@ const MenuTexts kMenuEnglish = {
     .handheld = "Handheld",
     .docked = "Docked",
     .active = "  (active)",
-    .modeHelp = "Each mode keeps its own internal resolution and dynamic resolution;\n"
-        "they apply by themselves when the console is docked or undocked.",
+    .modeHelp = "Each mode keeps its own 3D resolution and dynamic resolution;\n"
+        "they apply by themselves when the console is docked or undocked.\n"
+        "The 3D scene is drawn at the size chosen; the picture on screen is always 1920x1080.",
     .dynamicRes = "Dynamic resolution",
-    .dynamicResHelp = "Lowers the internal resolution while the GPU cannot hold 30 fps, and raises it again when it can.",
+    .dynamicResHelp = "Lowers the 3D resolution while the GPU cannot hold 30 fps, and raises it again when it can.",
     .appliesDocked = "Applies when the console is docked.",
     .appliesHandheld = "Applies when the console is in handheld mode.",
-    .resNow = "Internal resolution now: %.2f.",
+    .resNow = "3D scene now: %ux%u.",
     // Picture tab: colours and effects
     .colours = "Colours and effects",
     .exposure = "Exposure",
@@ -664,14 +665,15 @@ const MenuTexts kMenuSpanish = {
     .handheld = "Portátil",
     .docked = "En la base",
     .active = "  (activo)",
-    .modeHelp = "Cada modo guarda su propia resolución interna y su resolución dinámica;\n"
-        "se aplican solas al poner o quitar la consola de la base.",
+    .modeHelp = "Cada modo guarda su propia resolución 3D y su resolución dinámica;\n"
+        "se aplican solas al poner o quitar la consola de la base.\n"
+        "La escena 3D se dibuja al tamaño elegido; la imagen en pantalla es siempre de 1920x1080.",
     .dynamicRes = "Resolución dinámica",
-    .dynamicResHelp = "Baja la resolución interna mientras la GPU no puede mantener 30 fps, y la vuelve a subir cuando "
+    .dynamicResHelp = "Baja la resolución 3D mientras la GPU no puede mantener 30 fps, y la vuelve a subir cuando "
         "puede.",
     .appliesDocked = "Se aplica cuando la consola está en la base.",
     .appliesHandheld = "Se aplica cuando la consola está en modo portátil.",
-    .resNow = "Resolución interna ahora: %.2f.",
+    .resNow = "Escena 3D ahora: %ux%u.",
     // Picture tab: colours and effects
     .colours = "Colores y efectos",
     .exposure = "Exposición",
@@ -835,13 +837,14 @@ const MenuTexts kMenuFrench = {
     .handheld = "Portable",
     .docked = "Sur la station",
     .active = "  (actif)",
-    .modeHelp = "Chaque mode garde sa propre résolution interne et sa résolution dynamique ;\n"
-        "elles s'appliquent d'elles-mêmes quand la console est posée sur la station ou retirée.",
+    .modeHelp = "Chaque mode garde sa propre résolution 3D et sa résolution dynamique ;\n"
+        "elles s'appliquent d'elles-mêmes quand la console est posée sur la station ou retirée.\n"
+        "La scène 3D est dessinée à la taille choisie ; l'image à l'écran est toujours en 1920x1080.",
     .dynamicRes = "Résolution dynamique",
-    .dynamicResHelp = "Baisse la résolution interne tant que le GPU ne tient pas 30 fps, et la remonte quand il le peut.",
+    .dynamicResHelp = "Baisse la résolution 3D tant que le GPU ne tient pas 30 fps, et la remonte quand il le peut.",
     .appliesDocked = "S'applique quand la console est sur la station.",
     .appliesHandheld = "S'applique quand la console est en mode portable.",
-    .resNow = "Résolution interne actuelle : %.2f.",
+    .resNow = "Scène 3D actuelle : %ux%u.",
     // Picture tab: colours and effects
     .colours = "Couleurs et effets",
     .exposure = "Exposition",
@@ -1008,14 +1011,15 @@ const MenuTexts kMenuGerman = {
     .handheld = "Handheld",
     .docked = "In der Station",
     .active = "  (aktiv)",
-    .modeHelp = "Jeder Modus behält seine eigene interne und dynamische Auflösung;\n"
-        "sie gelten von selbst, wenn die Konsole in die Station gestellt oder herausgenommen wird.",
+    .modeHelp = "Jeder Modus behält seine eigene 3D-Auflösung und dynamische Auflösung;\n"
+        "sie gelten von selbst, wenn die Konsole in die Station gestellt oder herausgenommen wird.\n"
+        "Die 3D-Szene wird in der gewählten Größe gezeichnet; das Bild auf dem Bildschirm ist immer 1920x1080.",
     .dynamicRes = "Dynamische Auflösung",
-    .dynamicResHelp = "Senkt die interne Auflösung, solange die GPU keine 30 fps halten kann, und hebt sie wieder an, "
+    .dynamicResHelp = "Senkt die 3D-Auflösung, solange die GPU keine 30 fps halten kann, und hebt sie wieder an, "
         "sobald sie es kann.",
     .appliesDocked = "Gilt, wenn die Konsole in der Station steht.",
     .appliesHandheld = "Gilt, wenn die Konsole im Handheld-Modus ist.",
-    .resNow = "Interne Auflösung jetzt: %.2f.",
+    .resNow = "3D-Szene jetzt: %ux%u.",
     // Picture tab: colours and effects
     .colours = "Farben und Effekte",
     .exposure = "Belichtung",
@@ -1179,14 +1183,15 @@ const MenuTexts kMenuItalian = {
     .handheld = "Portatile",
     .docked = "Nella base",
     .active = "  (attivo)",
-    .modeHelp = "Ogni modalità conserva la propria risoluzione interna e dinamica;\n"
-        "si applicano da sole quando la console viene messa nella base o tolta.",
+    .modeHelp = "Ogni modalità conserva la propria risoluzione 3D e dinamica;\n"
+        "si applicano da sole quando la console viene messa nella base o tolta.\n"
+        "La scena 3D viene disegnata alla dimensione scelta; l'immagine sullo schermo è sempre 1920x1080.",
     .dynamicRes = "Risoluzione dinamica",
-    .dynamicResHelp = "Abbassa la risoluzione interna finché la GPU non riesce a tenere 30 fps, e la rialza quando ci "
+    .dynamicResHelp = "Abbassa la risoluzione 3D finché la GPU non riesce a tenere 30 fps, e la rialza quando ci "
         "riesce.",
     .appliesDocked = "Si applica quando la console è nella base.",
     .appliesHandheld = "Si applica quando la console è in modalità portatile.",
-    .resNow = "Risoluzione interna ora: %.2f.",
+    .resNow = "Scena 3D ora: %ux%u.",
     // Picture tab: colours and effects
     .colours = "Colori ed effetti",
     .exposure = "Esposizione",
@@ -1350,14 +1355,15 @@ const MenuTexts kMenuPortuguese = {
     .handheld = "Portátil",
     .docked = "Modo TV",
     .active = "  (ativo)",
-    .modeHelp = "Cada modo guarda sua própria resolução interna e sua resolução dinâmica;\n"
-        "elas são aplicadas sozinhas quando o console é colocado na base ou retirado dela.",
+    .modeHelp = "Cada modo guarda sua própria resolução 3D e sua resolução dinâmica;\n"
+        "elas são aplicadas sozinhas quando o console é colocado na base ou retirado dela.\n"
+        "A cena 3D é desenhada no tamanho escolhido; a imagem na tela é sempre 1920x1080.",
     .dynamicRes = "Resolução dinâmica",
-    .dynamicResHelp = "Reduz a resolução interna enquanto a GPU não consegue manter 30 fps, e aumenta de novo quando "
+    .dynamicResHelp = "Reduz a resolução 3D enquanto a GPU não consegue manter 30 fps, e aumenta de novo quando "
         "consegue.",
     .appliesDocked = "Aplicada quando o console está na base (modo TV).",
     .appliesHandheld = "Aplicada quando o console está no modo portátil.",
-    .resNow = "Resolução interna agora: %.2f.",
+    .resNow = "Cena 3D agora: %ux%u.",
     // Picture tab: colours and effects
     .colours = "Cores e efeitos",
     .exposure = "Exposição",

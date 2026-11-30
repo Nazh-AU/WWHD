@@ -306,6 +306,11 @@ PresentSource gamepad_source();
 inline uint32_t scaled_size(uint32_t v, float scale) {
     return scale == 1.0f ? v : std::max<uint32_t>(1, uint32_t(v * scale + 0.99f));
 }
+// (local, resolution by name) the final picture's size: no buffer is drawn larger than it (the TV buffer, guest
+// 1920x1080, stays at 1; the 3D scene's 1280x720 targets go up to 1.5 = 1080p), and the HUD switch (hudFull)
+// brings the shown buffer to it: native_scale(s) = the factor that fits s's guest size into it
+constexpr uint32_t kPictureW = 1920, kPictureH = 1080;
+float native_scale(const Surface* s);
 float res_scale();                // the factor render targets get this frame (render thread)
 float requested_res_scale();      // the factor asked for (any thread)
 float res_scale_shown();          // the factor in use, for the settings overlay (any thread)

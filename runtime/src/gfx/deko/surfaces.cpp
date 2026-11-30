@@ -797,6 +797,16 @@ bool screen_shaped(const Surface* s) {
     float r = float(s->width) * 9.0f / (float(s->height) * 16.0f);
     return r > 0.97f && r < 1.03f;
 }
+}  // namespace
+
+// (local, resolution by name) the factor that brings s to the final picture's size, 1920x1080 (2.4 for the Picto
+// Box's 800x450, 1.5 for 1280x720, 1 for the TV buffer's 1920x1080)
+float native_scale(const Surface* s) {
+    if (!s->width || !s->height) return 1.0f;
+    return std::min(float(kPictureW) / float(s->width), float(kPictureH) / float(s->height));
+}
+
+namespace {
 // the 1024x1024 depth shadow maps (format 0x005), rendered at the test's own scale (g_shadowFrame)
 bool is_shadow_map(const Surface* s) {
     return s->renderTarget && s->isDepth && s->format == 5 && s->width == 1024 && s->height == 1024 && s->slices <= 3 &&
@@ -804,7 +814,9 @@ bool is_shadow_map(const Surface* s) {
 }
 float wanted_scale(const Surface* s) {
     if (is_shadow_map(s)) return g_shadowFrame;
-    if (s->img.valid) return s->hudFull ? 1.0f : s->scalable ? g_resFrame : 1.0f;
+    // (local, resolution by name) never above the final picture's size: the TV buffer (guest 1920x1080) stays at
+    // 1920x1080 whatever the 3D scene's resolution; at the HUD (hudFull) a buffer goes to that size
+    if (s->img.valid) return s->hudFull ? native_scale(s) : s->scalable ? std::min(g_resFrame, native_scale(s)) : 1.0f;
     if (g_resFrame == 1.0f) return 1.0f;
     // before its image exists: a 2D one unless the description says otherwise
     Surface t;
@@ -815,7 +827,7 @@ float wanted_scale(const Surface* s) {
     t.fmt = s->fmt;
     const auto dim = static_cast<Latte::E_DIM>(s->dim);
     t.img.type = dim == Latte::E_DIM::DIM_2D || dim == Latte::E_DIM::DIM_2D_MSAA ? DkImageType_2D : DkImageType_3D;
-    return screen_shaped(&t) ? g_resFrame : 1.0f;
+    return screen_shaped(&t) ? std::min(g_resFrame, native_scale(&t)) : 1.0f;
 }
 
 // Images a rescale let go, kept for the next rescale to the same size and kind (gfx/gl's texture pool):
@@ -1020,11 +1032,13 @@ bool fxaa_scene(Surface* s) {
     // present pass encodes them (an sRGB TV format)
     const bool linear = s->fmt.srgb || R.tvSrgb.load(std::memory_order_relaxed);
     before_write(s);
-    if (s->scale < 1.0f) {
+    // (local, resolution by name) "full size" is the final picture's size (native_scale), not the guest size
+    const float native = native_scale(s);
+    if (s->scale < native) {
         // the full-size image the HUD switch would make, filled through FXAA instead of the 2D engine's upscale
         s->hudFull = true;
-        rescale_surface(s, 1.0f, false, true);
-        if (s->scale != 1.0f || !s->twin.valid) return false;
+        rescale_surface(s, native, false, true);
+        if (s->scale != native || !s->twin.valid) return false;
         if (!fxaa_pass(s->twin, s->img, linear)) {
             resample(s, s->twin, s->img);
             return false;

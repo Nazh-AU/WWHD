@@ -201,12 +201,12 @@ void tab_picture() {
     }
     help(tx.modeHelp);
     const ResProfile rp = res_profile(edit);
-    static const float scales[] = {1.0f, 1.25f, 1.5f};  // (a saved 0.75 still applies; the menu no longer offers it)
-    static const char* const names[] = {"1x  (1280x720)", "1.25x  (1600x900)", "1.5x  (1920x1080)"};
-    for (int i = 0; i < 3; i++) {
+    // (local, resolution by name) the 3D scene's size; the picture on screen is 1920x1080 at each of them. The profile
+    // holds one of these (settings_switch.cpp snaps a saved 0.75 up to 720p, anything above 1.5 down to 1080p)
+    for (int i = 0; i < kResLevels; i++) {
         if (i) ImGui::SameLine();
-        const float s = scales[i];
-        if (radio(names[i], std::fabs(rp.scale - s) < 0.01f))
+        const float s = kResLevelScales[i];
+        if (radio(kResLevelNames[i], res_level(rp.scale) == i))
             hostui::post([m = edit, rp, s] { set_res_profile(m, {s, rp.dynamic}); });
     }
     bool dyn;
@@ -214,7 +214,11 @@ void tab_picture() {
         hostui::post([m = edit, rp, dyn] { set_res_profile(m, {rp.scale, dyn}); });
     help(tx.dynamicResHelp);
     if (edit != active) note("%s", edit == kDocked ? tx.appliesDocked : tx.appliesHandheld);
-    else note(tx.resNow, gfxsw::dynamic_res_scale());
+    else {
+        // the 3D scene's size in use (dynamic resolution may have it below the chosen level)
+        const float now = gfxsw::dynamic_res_scale();
+        note(tx.resNow, unsigned(1280.0f * now + 0.5f), unsigned(720.0f * now + 0.5f));
+    }
 
     heading(tx.colours);
     gfxsw::PictureGrade g = gfxsw::picture_grade_now();

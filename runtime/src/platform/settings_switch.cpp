@@ -64,8 +64,8 @@ void apply_res_profile(const char* why) {
     g_res_mode = docked() ? kDocked : kHandheld;
     const ResProfile& p = g_res[g_res_mode];
     gfxsw::set_resolution_profile(p.scale, p.dynamic);
-    LOG("[switch] picture profile %s (%s): internal resolution %.2f, dynamic resolution %s", kModeIds[g_res_mode], why,
-        p.scale, p.dynamic ? "on" : "off");
+    LOG("[switch] picture profile %s (%s): 3D scene %s (internal resolution %.2f; the picture 1920x1080), dynamic "
+        "resolution %s", kModeIds[g_res_mode], why, kResLevelNames[res_level(p.scale)], p.scale, p.dynamic ? "on" : "off");
 }
 std::string mode_key(const char* key, int m) { return std::string(key) + "." + kModeIds[m]; }
 
@@ -172,7 +172,7 @@ ResProfile res_profile(int m) {
 void set_res_profile(int m, ResProfile p) {
     if (m < 0 || m >= kModes) return;
     std::lock_guard<std::mutex> lk(g_mu);
-    g_res[m].scale = std::clamp(p.scale, 0.5f, 2.0f);
+    g_res[m].scale = res_level_scale(p.scale);  // (local, resolution by name) 720p, 900p or 1080p
     g_res[m].dynamic = p.dynamic;
     char b[16];
     snprintf(b, sizeof b, "%.2f", g_res[m].scale);
@@ -260,7 +260,15 @@ void apply_at_start() {
     {
         std::lock_guard<std::mutex> lk(g_mu);
         for (int m = 0; m < kModes; m++) {
-            saved_float(mode_key(kKeyResScale, m).c_str(), g_res[m].scale, 0.5f, 2.0f);
+            if (saved_float(mode_key(kKeyResScale, m).c_str(), g_res[m].scale, 0.5f, 2.0f)) {
+                // (local, resolution by name) a saved factor the menu does not offer takes the level it rounds up to
+                // (0.75 -> 720p; above 1.5 -> 1080p); the file keeps it until the menu saves the mode again
+                const float level = res_level_scale(g_res[m].scale);
+                if (level != g_res[m].scale)
+                    LOG("[switch] picture profile %s: saved resolution %.2f taken as %s", kModeIds[m], g_res[m].scale,
+                        kResLevelNames[res_level(g_res[m].scale)]);
+                g_res[m].scale = level;
+            }
             std::string v;
             if (hostui::get(mode_key(kKeyDynamicRes, m).c_str(), v) && !v.empty()) g_res[m].dynamic = v != "0";
         }

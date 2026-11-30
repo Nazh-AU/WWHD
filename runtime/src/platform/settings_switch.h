@@ -16,9 +16,9 @@ int gpu_profile();                // the one in use
 // apm's handheld configuration in use ("" before the first change); its id for the log and the menu
 std::string gpu_profile_status();
 
-// Picture profiles, one per mode (as SwitchWaker's [handheld]/[docked] options): the internal resolution and
-// dynamic resolution. The active mode's profile applies by itself on dock / undock. Defaults: handheld 1x
-// (1280x720), docked 1.5x (1920x1080), dynamic resolution on in both.
+// Picture profiles, one per mode (as SwitchWaker's [handheld]/[docked] options): the 3D scene's resolution and
+// dynamic resolution. The active mode's profile applies by itself on dock / undock. Defaults: handheld 720p
+// (1280x720), docked 1080p (1920x1080), dynamic resolution on in both.
 enum Mode : int { kHandheld, kDocked, kModes };
 const char* mode_label(int m);    // "Handheld" / "Docked"
 int active_mode();
@@ -28,6 +28,18 @@ struct ResProfile {
 };
 ResProfile res_profile(int m);
 void set_res_profile(int m, ResProfile p);  // saves it; applies it now when m is the active mode
+// (local, resolution by name) the 3D scene's resolutions the menu offers: 720p, 900p, 1080p (factors of the game's
+// 1280x720). The picture on screen stays 1920x1080 at each. res_level: the level a factor counts as, rounded up
+// (a saved 0.75 is 720p), anything above 1.5 is 1080p
+constexpr int kResLevels = 3;
+constexpr float kResLevelScales[kResLevels] = {1.0f, 1.25f, 1.5f};
+constexpr const char* kResLevelNames[kResLevels] = {"720p", "900p", "1080p"};
+inline int res_level(float scale) {
+    for (int i = 0; i < kResLevels; i++)
+        if (scale <= kResLevelScales[i] + 0.01f) return i;
+    return kResLevels - 1;
+}
+inline float res_level_scale(float scale) { return kResLevelScales[res_level(scale)]; }
 
 // host loop, often: once a second, the active mode's picture profile (dock / undock)
 void tick();
