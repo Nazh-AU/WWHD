@@ -792,8 +792,8 @@ void tab_developer() {
             gfxsw::set_fsr(v);
             hostui::post([v] { hostui::set(kKeyFsr, v ? "1" : "0"); });
         }
-        help("Only where the picture is smaller than the window (the GamePad picture in Off-TV Play).\n"
-             "Sharpening is in the Picture tab.");
+        help("Only where a picture reaches the window smaller than it: in normal play none does (both are 1920x1080).\n"
+             "Sharpening is in the Video tab.");
     }
     heading("Performance tests");
     {
