@@ -977,24 +977,53 @@ void pass_start(char kind) {
 // after child 14: no bands, but the render thread then sat idle while the game prepared the next pass (outdoors
 // under 60 fps). Now child 14's end only queues a fence; the cascade job (a worker) waits, asleep, until the render
 // thread has passed it, and the next pass's child 14 waits, before it queues its draws, until the job is done
-// (shadow_sync). With frame interpolation only. debug: WWHD_SHADOW_RSYNC=0 turns it off. A [shadow] fence line
-// every 3600 passes.
+// (shadow_sync). With frame interpolation only. A [shadow] fence line every 3600 passes.
+// (local, 2026-12-01) Per room on the Switch 2: a play check with the fence off everywhere (Windfall at night with
+// lit houses, the Forsaken Fortress searchlights, Dragon Roost Cavern, Forbidden Woods) found the bands only in Beedle's
+// shop, and the fence costs the main thread ~2.6 ms a pass elsewhere. So by default the fence is on only in the stage
+// kFenceStage (every room, every visit to the ship) and off everywhere else; a [shadow] line when it switches. Other
+// platforms keep it on everywhere. debug: WWHD_SHADOW_RSYNC=0 off everywhere, =1 on everywhere (the old default).
 namespace gx2 { uint64_t render_fence_issue(); bool render_fence_wait(uint64_t id, int max_ms); void render_lag_mark(); }
 namespace shadow_rsync {
-bool on() {
-    static const bool v = [] {
+constexpr const char* kFenceStage = "Obshop";  // Beedle's shop ship
+enum Mode { kOff, kOn, kPerRoom };
+Mode mode() {
+    static const Mode v = [] {
         const char* e = getenv("WWHD_SHADOW_RSYNC");
-        const bool b = !(e && atoi(e) == 0);
-        if (!b) LOG("[shadow] WWHD_SHADOW_RSYNC=0: the cascade job does not wait for the render thread");
-        return b;
+#ifdef __SWITCH2__
+        const Mode m = !e ? kPerRoom : atoi(e) == 0 ? kOff : kOn;
+#else
+        const Mode m = e && atoi(e) == 0 ? kOff : kOn;
+#endif
+        if (m == kOff) LOG("[shadow] WWHD_SHADOW_RSYNC=0: the cascade job does not wait for the render thread");
+        if (m == kOn) LOG("[shadow] the cascade job waits for the render thread in every stage%s", e ? " (WWHD_SHADOW_RSYNC)" : "");
+        if (m == kPerRoom) LOG("[shadow] the cascade job waits for the render thread in %s only (WWHD_SHADOW_RSYNC=0|1 overrides)", kFenceStage);
+        return m;
     }();
     return v;
 }
-std::atomic<uint64_t> g_fence{0};  // the fence after the last pass's child 14
+// this pass: on everywhere, off everywhere, or (per room) whether the game is in kFenceStage; main thread, once a pass
+bool on_now() {
+    const Mode m = mode();
+    if (m != kPerRoom) return m == kOn;
+    static int last = -1;  // the last pass's answer, for the line when it switches
+    const std::string stage = mods::current_stage();
+    const bool on = stage == kFenceStage;
+    if (int(on) != last) {
+        if (last >= 0 || on) LOG("[shadow] fence %s (stage %s)", on ? "on" : "off", stage.empty() ? "-" : stage.c_str());
+        last = on;
+    }
+    return on;
+}
+std::atomic<uint64_t> g_fence{0};  // the fence after the last pass's child 14 (0: none, the job does not wait)
 std::atomic<uint64_t> g_gate_waits{0}, g_gate_ns{0}, g_gate_timeouts{0};
 uint64_t g_passes = 0;
 void after_child14() {
-    if (!on() || !interp::interp_on()) return;
+    if (mode() == kOff || !interp::interp_on()) return;
+    if (!on_now()) {
+        g_fence.store(0, std::memory_order_release);  // (per room) outside the fence stage: the job goes ahead
+        return;
+    }
     g_fence.store(gx2::render_fence_issue(), std::memory_order_release);
     if (++g_passes % 3600 == 0) {
         const uint64_t w = g_gate_waits.exchange(0), ns = g_gate_ns.exchange(0), t = g_gate_timeouts.exchange(0);
