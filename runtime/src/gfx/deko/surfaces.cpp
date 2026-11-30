@@ -1045,8 +1045,44 @@ SurfaceImage* filter_image(Surface* s, const char* who) {
     return &t;
 }
 
+// (local, item 7) s's image and the filters' second image trade places after a filter pass, but each keeps its
+// descriptor slots, which are written again for the image now behind them (in the command stream: the draws before
+// keep the old image). The draws' cached lookups (texture views by slot, render targets by Surface*; DkImage views
+// point at s->img.image, whose address stays) are still right, so the epochs are not bumped: with the bump, every
+// draw of the next frame looked its textures and targets up again (Forbidden Woods: ~0.4 ms of render thread a frame).
+// Both images were made by make_image for s (filter_image: same size, format and flags), so the views are the same.
+// false (nothing changed) for an image this cannot handle: the caller swaps and bumps the epochs as before
+bool swap_keep_slots(Surface* s, SurfaceImage& t) {
+    if (s->fmt.depth || !s->img.imageId || !t.imageId || !t.views.empty()) return false;
+    std::swap(s->img, t);
+    std::swap(s->img.imageId, t.imageId);
+    std::swap(s->img.views, t.views);
+    DkImageType viewType;
+    image_type(s, &viewType);
+    static const DkImageSwizzle map[8] = {DkImageSwizzle_Red,  DkImageSwizzle_Green, DkImageSwizzle_Blue,
+                                          DkImageSwizzle_Alpha, DkImageSwizzle_Zero, DkImageSwizzle_One,
+                                          DkImageSwizzle_Zero, DkImageSwizzle_Zero};
+    for (SurfaceImage* img : {&s->img, &t}) {
+        DkImageView v;
+        dkImageViewDefaults(&v, &img->image);
+        v.type = viewType;  // (as make_image)
+        image_descriptor_write(img->imageId, v);
+        // the sampled views (texture_view's keys: view type << 12, sRGB twin << 32, swizzle 3 bits a channel)
+        for (const auto& [key, id] : img->views) {
+            DkImageView w;
+            dkImageViewDefaults(&w, &img->image);
+            w.type = DkImageType((key >> 12) & 0xFFFFF);
+            if ((key >> 32) & 1) w.format = srgb_twin_format(s->fmt.image);
+            for (int i = 0; i < 4; i++) w.swizzle[i] = map[(key >> (i * 3)) & 7];
+            image_descriptor_write(id, w);
+        }
+    }
+    R.perf.filterSlotSwaps++;
+    return true;
+}
 // the filter's result takes the buffer's place
 void filter_result(Surface* s, SurfaceImage& t) {
+    if (swap_keep_slots(s, t)) return;
     std::swap(s->img, t);
     R.surfaceEpoch++;  // views and lookups cached by the draws
     R.textureEpoch++;  // render targets bound again
