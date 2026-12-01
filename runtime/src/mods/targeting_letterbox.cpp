@@ -23,6 +23,9 @@ uint64_t normal_step = ~0ull;
 // only within the step of that write, and the trim is not written again every step while targeting continues.)
 uint32_t targeting_trim_camera = 0;
 uint32_t g_trim_camera = 0;  // (local) the camera of the last trim calculation
+// (local, 2026-12-02) the camera whose size-2 trim a removed launch set; kept while that trim stays (size 2, mode 10 or
+// 11), cleared when it changes or an explicit or event trim replaces it (targeting_letterbox.h suppress_launch)
+uint32_t launch_trim_camera = 0;
 mods::targeting_letterbox::Context context(uint32_t camera) {
     const uint32_t play = GD(0x1046F0B0);
     const uint32_t attention = play + 0x5804;
@@ -48,7 +51,8 @@ mods::targeting_letterbox::Context context(uint32_t camera) {
             static_cast<int32_t>(ld32(camera + 0x604)) < 0 &&
                 mods::targeting_letterbox::aim_bars(mode, ld32(play + 0x5CD8)),
             static_cast<int32_t>(ld32(camera + 0x604)) < 0 &&
-                mods::targeting_letterbox::launch_bars(mode, ld32(play + 0x5CD8))};
+                mods::targeting_letterbox::launch_bars(mode, ld32(play + 0x5CD8)),
+            launch_trim_camera == camera && (mode == 10 || mode == 11)};
 }
 // (local, 2026-12-01) bars the mod leaves (mod on, bars of trim size 1 or 2, not removed): camera mode and flags, once
 // per change, so a new case is easy to name. Cutscenes and events show here too (event 1 or scripted 1).
@@ -112,6 +116,7 @@ void test_toggle() {
 extern "C" void hook_02515280(Cpu* c) {
     normal_camera = 0;
     if (c->r[3] == targeting_trim_camera) targeting_trim_camera = 0;  // (local) a scripted trim replaces it
+    if (c->r[3] == launch_trim_camera) launch_trim_camera = 0;
     if (trace_on() && c->r[4] == 1) {
         const uint32_t camera = c->r[3];
         trace("trim explicit: caller %08X camera %08X mode %u event %u target %08X height %.6f",
@@ -138,6 +143,11 @@ extern "C" void site_024FF8C0(Cpu* c) {
     g_trim_camera = c->r[31];  // (local) the camera whose trim is computed (letterbox_mute_se)
     // (local) the trim is no longer Vista: targeting is over, and its provenance ends (suppress_any_target)
     if (c->r[31] == targeting_trim_camera && ld32(c->r[31] + 0x600) != 1) targeting_trim_camera = 0;
+    // (local) the launch's size 2 is gone (another size, or the camera left modes 10 and 11)
+    if (c->r[31] == launch_trim_camera) {
+        const uint32_t mode = ld32(c->r[31] + 0x13C);
+        if (ld32(c->r[31] + 0x600) != 2 || (mode != 10 && mode != 11)) launch_trim_camera = 0;
+    }
     if (!trace_on()) return;
     const uint32_t camera = c->r[31];
     const auto state = context(camera);
@@ -149,6 +159,7 @@ extern "C" void site_024FF8C0(Cpu* c) {
 static void event_trim(Cpu* c) {
     normal_camera = 0;
     if (c->r[31] == targeting_trim_camera) targeting_trim_camera = 0;  // (local) an event trim replaces it
+    if (c->r[31] == launch_trim_camera) launch_trim_camera = 0;
     if (trace_on() && c->r[5] == 1) trace("trim event VISTA: camera %08X mode %u event %u",
         c->r[31], ld32(c->r[31] + 0x13C), ld8(GD(0x1046F0B0) + 0x5292));
 }
@@ -176,6 +187,9 @@ extern "C" void site_024FF93C(Cpu* c) {
     const auto state = context(camera);
     const bool suppressed = targeting_letterbox::suppress_launch(letterbox_while_targeting(), state);
     if (suppressed) c->f[12].ps0 = c->f[12].ps1 = 0.0;
+    // (local) a removed launch's size 2 stays removed while it stays in place (hanging or swinging on the grapple)
+    if (suppressed && state.launch) launch_trim_camera = camera;
+    else if (!suppressed && camera == launch_trim_camera) launch_trim_camera = 0;
     static uint32_t last = ~0u;
     const uint32_t status0 = ld32(GD(0x1046F0B0) + 0x5CD8);
     const uint32_t now = suppressed ? (state.mode << 24 | (status0 & (targeting_letterbox::kAimStatus | targeting_letterbox::kLaunchStatus))) : 0;

@@ -8,6 +8,7 @@ struct Context {
     bool attention = false;  // (local) the attention system is targeting (L held: lock state 1 or 2)
     bool aim = false;        // (local) defaultTriming's aim bars: camera mode 10 or 11 with an aim status (kAimStatus)
     bool launch = false;     // (local) defaultTriming's size-2 bars: camera mode 10 or 11 with kLaunchStatus
+    bool launch_latched = false;  // (local) this camera's size 2 is still the one a launch set (see suppress_launch)
 };
 // (local, 2026-12-01) defaultTriming (024FBF9C) sets the Vista trim itself in camera modes 10 and 11 when the player's
 // status 0 (play + 0x5CD8) has one of these aims: bow 0x1000, hookshot 0x4000, grappling hook 0x20000, boomerang
@@ -42,9 +43,14 @@ constexpr bool suppress(bool enabled, const Context& c) {
 constexpr bool targeting_bars(const Context& c) {
     return !c.event && !c.scripted && (!c.minigame || c.attention) && (c.normal_write || c.attention || c.mode == 12 || c.aim);
 }
-// (local) the size-2 launch bars: defaultTriming's own, outside events, scripted trims and minigames
+// (local) the size-2 launch bars: defaultTriming's own, outside events, scripted trims and minigames.
+// (local, 2026-12-02) In modes 10 and 11 defaultTriming keeps the trim size it had when status 0 holds neither the launch
+// bit nor an aim (024FC06C): after a launch the size 2 stays while the camera stays in mode 10, so hanging or swinging on
+// the grapple (status0 0x00800000, Dragon Roost boss room M_DragB, 2026-12-01 19:59) kept the bars. launch_latched: the
+// size 2 a removed launch set, still in place (targeting_letterbox.cpp: until the size or the mode changes, or an
+// explicit or event trim replaces it).
 constexpr bool suppress_launch(bool enabled, const Context& c) {
-    return !enabled && c.size == 2 && c.launch && !c.event && !c.scripted && !c.minigame;
+    return !enabled && c.size == 2 && (c.launch || c.launch_latched) && !c.event && !c.scripted && !c.minigame;
 }
 constexpr bool suppress_any_target(bool enabled, const Context& c) {
     return !enabled && c.size == 1 && targeting_bars(c);
