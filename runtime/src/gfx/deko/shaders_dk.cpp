@@ -1940,11 +1940,16 @@ UniformCache* uniform_cache(bool vertex, Shader& sh) {
 }  // namespace
 
 StreamSlice pack_uniforms_cached(int mode, bool vertex, Shader& sh, const uint32_t* regs, float scaleX, float scaleY,
-                                 const float (*texScale)[2], bool aoNoise) {
+                                 const float (*texScale)[2], bool aoNoise, uint64_t* dryHash) {
     if (sh.bindings.ufBlockSlot < 0 || !sh.dec) return {};
     UniformCache& c = *uniform_cache(vertex, sh);
-    g_ufStats.blocks++;
     uint8_t* data = c.data.data();
+    static std::vector<uint8_t> dryData;  // (repeat-draw check mode) a scratch copy the dry run packs into
+    if (dryHash) {
+        dryData.assign(c.data.begin(), c.data.end());
+        data = dryData.data();
+    } else
+        g_ufStats.blocks++;
     // changed 16-byte granules (the pieces mode 2 pushes)
     static uint64_t dirty[(0x10000 / 16) / 64];
     uint32_t lo = ~0u, hi = 0;
@@ -2022,6 +2027,13 @@ StreamSlice pack_uniforms_cached(int mode, bool vertex, Shader& sh, const uint32
     auto clear_dirty = [&] {
         for (uint32_t w = lo >> 6; w < ((hi + 63) >> 6); w++) dirty[w] = 0;
     };
+    if (dryHash) {
+        if (changed) clear_dirty();
+        uint64_t h = 0xCBF29CE484222325ull;
+        for (uint32_t i = 0; i < c.size; i++) h = (h ^ data[i]) * 0x100000001B3ull;
+        *dryHash = h;
+        return {};
+    }
     const uint64_t frame = R.frame + 1;  // the frame being recorded: its stream slice
     StreamSlice out;
     if (mode == 1) {
@@ -2077,6 +2089,13 @@ StreamSlice pack_uniforms_cached(int mode, bool vertex, Shader& sh, const uint32
     }
     if (changed) clear_dirty();
     return c.gpu ? out : StreamSlice{};
+}
+
+uint64_t uniform_image_hash(const Shader& sh) {
+    if (!sh.uf) return 0;
+    uint64_t h = 0xCBF29CE484222325ull;
+    for (uint32_t i = 0; i < sh.uf->size; i++) h = (h ^ sh.uf->data[i]) * 0x100000001B3ull;
+    return h;
 }
 
 void prefetch_shader(const Shader* sh) {

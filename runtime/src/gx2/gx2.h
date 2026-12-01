@@ -32,6 +32,15 @@ extern std::atomic<const char*> g_render_stage;
 // Render thread only. (At most 5 categories: gx2_core.cpp keeps them in a register's kind byte, above 3 bits.)
 enum RegCategory : int { kRegCatTargets, kRegCatTargetState, kRegCatFixed, kRegCatViewport, kRegCats };
 extern uint64_t g_reg_gen[kRegCats];
+// Repeat-draw fast path (deko3d draw.cpp, WWHD_DK_REPEAT_DRAW): the first thing the render thread executed since the
+// last draw that was not a write of uniform-block resource words (SQ_VTX/PS_UNIFORM_BLOCK_*, GX2SetVertex/
+// PixelUniformBlock's 7 words). Writes are tracked, not value changes: a register written with the value it had
+// counts too (kRbSameValue only says so, for the statistics). Any command other than register writes and draws
+// counts (kRbCommand), and so does presenting a held frame between commands. The renderer resets it to kRbNone
+// after each draw. Render thread only; off (never set) unless g_repeat_tracking.
+enum RepeatBreak : uint8_t { kRbNone, kRbAluConst, kRbRegister, kRbSameValue, kRbCommand };
+extern uint8_t g_repeat_break;
+extern bool g_repeat_tracking;
 uint32_t color_buffer_address(const GX2::GX2ColorBuffer* cb);
 // the layers a color buffer is drawn as: a 2D array's slices, a 3D buffer's depth slices at its view's level, else 1
 uint32_t color_buffer_slices(const GX2::GX2ColorBuffer* cb);

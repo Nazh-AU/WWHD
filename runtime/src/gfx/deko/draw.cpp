@@ -423,11 +423,79 @@ struct UboMemo {
 };
 UboMemo uboMemo[2][LATTE_NUM_MAX_UNIFORM_BUFFERS];
 
-// false: the stream slice is full (the draw is skipped)
-bool prepare_stage(const uint32_t* r, Shader* sh, const std::array<Surface*, 8>& colors, Surface* depth,
-                   StageBindings& out, Lap& lap) {
+// ---- Repeat-draw fast path (WWHD_DK_REPEAT_DRAW=1; 2 = verify; off by default). A draw that repeats the last draw
+// (the same draw arguments) while the render thread executed nothing since but writes of uniform-block resource words
+// (gx2.h g_repeat_break: writes, not value changes) reuses that draw's resolved state: shaders, index list, render
+// targets and their checks, textures and samplers, the bound pipeline state and vertex streams. Done again, as for
+// any draw: the uniform blocks (the registers that were written), the loose uniforms (ufBlock: packed again, as some
+// of its values are copied out of the uniform blocks, so a block pointer change changes them), each sampled
+// texture's once-a-frame CPU-change check and the notes on it, the GPU ordering (barriers, dk_sync.h), the GamePad/TV classification, the draw call and the marks on its targets. Only in the
+// same frame with no surface, texture, shader, state-cache, stream, index or zcull epoch moved and the same
+// settings; never after a draw that sampled its own target or its bound depth buffer, used a substitute texture
+// (volume or mip chain), wrote without a depth buffer (the HUD switch's draws), took the target checks (not
+// settled for the frame), was traced or captured, or cleared the occlusion mask. (The Vulkan renderer's continued
+// draw, gfx/vulkan/draw.cpp, is the model; it compares register values, this one tracks writes.)
+// WWHD_DK_REPEAT_DRAW=2 (check mode): every draw that would repeat takes the full path, and its result is compared
+// with what the repeat would use and make ("[dk] repeat draws verify" line: mismatches by kind): the reused state, the
+// ufBlock bytes (a dry pack predicts the repeat's) and the deko3d calls (rd_calllog.h: only uniform-buffer binds,
+// ufBlock pushes and one draw with the repeat's arguments; "[dk] repeat calls" lines). Any change to what the full
+// path does for a draw must keep this check passing (0 mismatches) before the fast path is trusted again.
+const int g_rdMode = [] {
+    const char* e = getenv("WWHD_DK_REPEAT_DRAW");
+    const int v = e && *e ? atoi(e) : 0;
+    return v >= 1 && v <= 4 ? v : 0;
+}();
+// (test) =3: repeats of shadow-map draws only, =4: of other draws only
+const bool g_rdFast = g_rdMode == 1 || g_rdMode == 3 || g_rdMode == 4;
+const bool g_rdTracking = (gx2::g_repeat_tracking = g_rdMode != 0);
+struct RdSample {
+    Surface* orig;  // the surface the lookup found (its CPU-change check, the notes)
+    Surface* s;     // the one sampled (the same: substitutes are never repeated)
+};
+constexpr int kRdMaxSamples = 32;
+struct RdSamples {
+    RdSample items[kRdMaxSamples];
+    int n = 0;
+    bool overflow = false, substituted = false;
+};
+RdSamples g_rdSamples;  // the draw being prepared (prepare_stage)
+enum RdCheck : uint8_t {
+    kRdTake, kRdNoRecord, kRdAlu, kRdRegister, kRdSameValue, kRdCommand, kRdArgs, kRdEpoch, kRdUpload, kRdClass,
+    kRdReasons
+};
+enum RdMismatch : uint8_t { kRmShaders, kRmTargets, kRmIndices, kRmTextures, kRmUfBlock, kRmSamples, kRmVertices,
+                            kRmNotRepeatable, kRmUfBytes, kRmCalls, kRmKinds };
+uint64_t g_rdUfWant[2];  // (verify) the ufBlock bytes' hash a repeat would leave, per stage (0: none)
+enum RdNotRepeatable : uint8_t { kRnNotSettled, kRnNoDepth, kRnTraced, kRnAo, kRnBoundDepth, kRnOverflow,
+                                 kRnSubstituted, kRnKinds };
+struct RdStats {
+    // [1]: draws into the shadow maps, [0]: the others
+    uint64_t full[2] = {}, fast[2] = {};          // draws by path
+    uint64_t reasons[kRdReasons][2] = {};         // why a draw took the full path (counted when it completes)
+    uint64_t notRepeatable[kRnKinds][2] = {};     // full-path draws a repeat may not follow, by the first cause
+    uint64_t verified[2] = {}, mismatches = 0, kinds[kRmKinds] = {};
+} g_rdStats;
+uint8_t g_rdReason = kRdNoRecord;  // the draw being prepared: why it takes the full path (kRdTake: verify)
+
+// what a draw notes on a texture it samples (prepare_stage; a repeat's replay)
+void note_sampled(Surface* s, const std::array<Surface*, 8>& colors) {
+    s->useFrame = R.frame + 1;  // (texture eviction: in use)
+    if (g_gamepadDrawing) {  // a texture of the GamePad picture
+        if (!s->gamepadSource) s->gamepadSourceSince = R.frame;
+        s->gamepadSource = true;
+    } else if (s->drcScanFrame != ~0ull && gamepad_only(s)) {
+        // the GamePad picture itself read by another draw (gfx/gl draw.cpp): it counts as a read once
+        // something else reads what this draw renders
+        for (auto* c : colors)
+            if (c && c != s) c->derivedFrom = s;
+    } else
+        note_read(s);
+}
+
+// the guest uniform blocks' slots of out (prepare_stage; a repeat draw, for its new block addresses); false: the
+// stream slice is full (the draw is skipped)
+bool prepare_ubos(const uint32_t* r, Shader* sh, StageBindings& out, Lap& lap) {
     const int stage = sh->vertex ? kVertexStage : kPixelStage;
-    out.texMask = out.uboMask = 0;
     // ---- uniform blocks: the guest's bytes, then zeros up to a 256-byte multiple (as gfx/gl: shaders must
     // read zeros past the guest's data, and the hardware rounds a constant buffer's bound size up to 256
     // bytes, so unpadded it would read the next upload's data). Reads past the bound range return zero.
@@ -465,6 +533,14 @@ bool prepare_stage(const uint32_t* r, Shader* sh, const std::array<Surface*, 8>&
         out.uboMask |= 1u << slot;
     }
     lap.sub(g_res.uboNs);
+    return true;
+}
+
+bool prepare_stage(const uint32_t* r, Shader* sh, const std::array<Surface*, 8>& colors, Surface* depth,
+                   StageBindings& out, Lap& lap) {
+    const int stage = sh->vertex ? kVertexStage : kPixelStage;
+    out.texMask = out.uboMask = 0;
+    if (!prepare_ubos(r, sh, out, lap)) return false;
     // ---- textures
     const uint32_t texbase = sh->vertex ? REGADDR::SQ_TEX_RESOURCE_WORD0_N_VS : REGADDR::SQ_TEX_RESOURCE_WORD0_N_PS;
     for (int i = 0; i < sh->texCount; i++) {  // (the hot copies of the decompiler's lists, dk_shaders.h)
@@ -538,17 +614,8 @@ bool prepare_stage(const uint32_t* r, Shader* sh, const std::array<Surface*, 8>&
             if (cached.epoch) texture_table_entry(words, samplerWords, compare) = cached;
             if (lap.on) g_res.textureMissNs += (now_ns() - missStart) * kDrawTimeSample;
         }
-        s->useFrame = R.frame + 1;  // (texture eviction: in use)
-        if (g_gamepadDrawing) {  // a texture of the GamePad picture
-            if (!s->gamepadSource) s->gamepadSourceSince = R.frame;
-            s->gamepadSource = true;
-        } else if (s->drcScanFrame != ~0ull && gamepad_only(s)) {
-            // the GamePad picture itself read by another draw (gfx/gl draw.cpp): it counts as a read once
-            // something else reads what this draw renders
-            for (auto* c : colors)
-                if (c && c != s) c->derivedFrom = s;
-        } else
-            note_read(s);
+        Surface* const orig = s;  // (repeat-draw fast path)
+        note_sampled(s, colors);
         if (g_traceFrame) {
             trace_draw(s);
             if (g_traceDraws || g_captureDraws) {
@@ -588,6 +655,11 @@ bool prepare_stage(const uint32_t* r, Shader* sh, const std::array<Surface*, 8>&
                 s = m;
                 view = sampled_view_id(s, words);
             }
+        }
+        if (g_rdMode) {  // (repeat-draw fast path) what a repeat replays; a substitute is never repeated
+            if (g_rdSamples.n < kRdMaxSamples) g_rdSamples.items[g_rdSamples.n++] = {orig, s};
+            else g_rdSamples.overflow = true;
+            if (s != orig || aliases || g_drawSamplesBoundDepth) g_rdSamples.substituted = true;
         }
         sync_draw_sample(s);
         if (s->gpuWritten) g_drawSamplesRendered = true;
@@ -978,7 +1050,120 @@ void draw_frame_start() {
     }
 }
 
+// the call log (rd_calllog.h): always on in check mode
+namespace rdlog {
+bool g_on = [] {  // (always in verify mode: part of the check)
+    const char* e = getenv("WWHD_DK_RD_CALLLOG");
+    return g_rdMode == 2 || (e && *e == '1');
+}();
+int g_window = 0;
+uint64_t g_windows[2] = {};
+// verify window: what a repeat would make is only the uniform-buffer binds, the ufBlock's pushes (their bytes are
+// compared as a whole, g_rdUfWant) and one draw call with the repeat's arguments; anything else is a mismatch
+uint64_t g_expectDraw = 0;
+bool g_windowBad = false, g_windowDrawn = false;
+uint64_t g_bad[kFnCount];
+namespace {
+std::unordered_map<uint64_t, uint64_t> g_last;  // (fn, key) -> the arguments' hash last seen
+uint64_t g_calls[2][kFnCount], g_changed[2][kFnCount];
+const char* const kNames[kFnCount] = {
+    "Barrier", "BindShaders", "BindUniformBuffers", "BindTextures", "BindRenderTargets", "BindRasterizerState",
+    "BindDepthStencilState", "BindColorState", "BindColorWriteState", "BindBlendStates", "BindVtxAttribState",
+    "BindVtxBufferState", "BindVtxBuffers", "BindIdxBuffer", "SetViewports", "SetViewportSwizzles", "SetScissors",
+    "SetPrimitiveRestart", "SetDepthBias", "SetPointSize", "SetStencil", "SetBlendConst", "PushConstants", "PushData",
+    "Draw", "DrawIndexed", "ClearColorFloat"};
+}  // namespace
+void note(Fn fn, uint64_t key, uint64_t h) {
+    uint64_t& last = g_last[(uint64_t(fn) << 56) ^ key];
+    const bool changed = last != h;
+    last = h;
+    if (!g_window) return;
+    if (g_window == 1) {
+        bool ok = fn == kPushConstants || fn == kBindUniformBuffers;
+        if (fn == kDraw || fn == kDrawIndexed) {
+            ok = h == g_expectDraw && !g_windowDrawn;
+            g_windowDrawn = true;
+        }
+        if (!ok) {
+            g_windowBad = true;
+            g_bad[fn]++;
+        }
+    }
+    g_calls[g_window - 1][fn]++;
+    g_changed[g_window - 1][fn] += changed;
+}
+void report() {
+    if (!g_on) return;
+    if (g_last.size() > 200000) g_last.clear();  // (push addresses: bounded)
+    for (int w = 0; w < 2; w++) {
+        std::string t;
+        for (int f = 0; f < kFnCount; f++)
+            if (g_calls[w][f]) {
+                char b[96];
+                snprintf(b, sizeof b, " %s %llu (changed %llu);", kNames[f], (unsigned long long)g_calls[w][f],
+                         (unsigned long long)g_changed[w][f]);
+                t += b;
+            }
+        LOG("[dk] repeat calls (%s, %llu draws):%s", w ? "fast path: repeated draws" : "verify: full path of draws that would repeat",
+            (unsigned long long)g_windows[w], t.empty() ? " none" : t.c_str());
+        if (!w) {
+            std::string m;
+            for (int f = 0; f < kFnCount; f++)
+                if (g_bad[f]) {
+                    char b[64];
+                    snprintf(b, sizeof b, " %s %llu;", kNames[f], (unsigned long long)g_bad[f]);
+                    m += b;
+                }
+            if (g_rdMode == 2)
+                LOG("[dk] repeat calls verify: calls a repeat would not make (or other draw arguments):%s",
+                    m.empty() ? " none" : m.c_str());
+            memset(g_bad, 0, sizeof g_bad);
+        }
+        g_windows[w] = 0;
+        memset(g_calls[w], 0, sizeof g_calls[w]);
+        memset(g_changed[w], 0, sizeof g_changed[w]);
+    }
+}
+}  // namespace rdlog
+
+// (repeat-draw fast path) two lines per report while it is on (shadow maps, other draws)
+void log_repeat_stats(uint64_t frames) {
+    if (!g_rdMode || !frames) return;
+    const RdStats s = g_rdStats;
+    g_rdStats = {};
+    const double f = double(frames);
+    for (int c = 1; c >= 0; c--) {
+        const uint64_t all = s.full[c] + s.fast[c];
+        const uint64_t would = g_rdMode == 2 ? s.verified[c] : s.fast[c];
+        auto r = [&](int k) { return s.reasons[k][c] / f; };
+        auto n = [&](int k) { return s.notRepeatable[k][c] / f; };
+        LOG("[dk] repeat draws (WWHD_DK_REPEAT_DRAW=%d%s), %s: %.0f of %.0f/frame %s (%.0f%%); full path because (per "
+            "frame): no repeatable draw before %.0f, loose constants written %.0f, other registers changed %.0f, other "
+            "registers rewritten with their value %.0f, another command %.0f, other draw arguments %.0f, an epoch or "
+            "setting moved %.0f, a texture upload %.0f, GamePad/TV classification %.0f; full-path draws a repeat may not "
+            "follow (per frame): targets not settled %.0f, no depth buffer %.0f, traced %.0f, occlusion clear %.0f, bound "
+            "depth sampled %.0f, too many textures %.0f, substitute or own target sampled %.0f",
+            g_rdMode, g_rdMode == 2 ? ": verify, full path always" : "", c ? "shadow maps" : "other", would / f,
+            all / f, g_rdMode == 2 ? "would repeat" : "repeated", all ? 100.0 * would / all : 0.0, r(kRdNoRecord),
+            r(kRdAlu), r(kRdRegister), r(kRdSameValue), r(kRdCommand), r(kRdArgs), r(kRdEpoch), r(kRdUpload),
+            r(kRdClass), n(kRnNotSettled), n(kRnNoDepth), n(kRnTraced), n(kRnAo), n(kRnBoundDepth), n(kRnOverflow),
+            n(kRnSubstituted));
+    }
+    rdlog::report();
+    if (g_rdMode == 2)
+        LOG("[dk] repeat draws verify: %llu compared, %llu mismatched (shaders %llu, targets %llu, indices %llu, "
+            "textures %llu, ufBlock %llu, samples %llu, vertices %llu, not repeatable %llu, ufBlock bytes %llu, "
+            "call log %llu)",
+            (unsigned long long)(s.verified[0] + s.verified[1]), (unsigned long long)s.mismatches,
+            (unsigned long long)s.kinds[kRmShaders], (unsigned long long)s.kinds[kRmTargets],
+            (unsigned long long)s.kinds[kRmIndices], (unsigned long long)s.kinds[kRmTextures],
+            (unsigned long long)s.kinds[kRmUfBlock], (unsigned long long)s.kinds[kRmSamples],
+            (unsigned long long)s.kinds[kRmVertices], (unsigned long long)s.kinds[kRmNotRepeatable],
+            (unsigned long long)s.kinds[kRmUfBytes], (unsigned long long)s.kinds[kRmCalls]);
+}
+
 void log_resource_stats(uint64_t executed, uint64_t frames) {
+    log_repeat_stats(frames);
     const ResourcePerf p = g_res;
     const UniformPackStats u = uniform_pack_stats_take();
     g_res = {};
@@ -1186,6 +1371,7 @@ void draw(const uint32_t* r, uint32_t prim, uint32_t count, uint32_t indexType, 
           uint32_t instances) {
     R.counts.draws++;
     draw_impl(r, prim, count, indexType, indexAddr, baseVertex, instances);
+    gx2::g_repeat_break = gx2::kRbNone;  // (repeat-draw fast path: writes are tracked from here to the next draw)
     // the GPU starts on the frame before it is complete: every g_submitDraws executed draws go to it
     static uint64_t lastSubmit = 0;
     const uint32_t submitDraws = g_submitDraws.load(std::memory_order_relaxed);
@@ -1271,8 +1457,257 @@ inline bool target_trace_on() {
     return g_targetTraceOn;
 }
 
+// ---- repeat-draw fast path (see g_rdMode): the last full-path draw's resolved state
+struct RdRecord {
+    bool valid = false;
+    // what a repeat must find unchanged
+    uint64_t frame = 0, surfaceEpoch = 0, textureEpoch = 0, shaderEpoch = 0, stateEpoch = 0, streamGen = 0,
+             indexGen = 0, zcullEpoch = 0;
+    uint32_t prim = 0, count = 0, indexType = 0, indexAddr = 0, baseVertex = 0, instances = 0;
+    bool depthOnlySetting = false, skipAoSetting = false;
+    // what it reuses
+    Shader *vs = nullptr, *ps = nullptr;
+    const DkShader* fsh = nullptr;
+    bool depthOnly = false, indexed = false, stripRestart = false, gamepadDraw = false, depthWrites = false;
+    bool shadow = false;  // into the shadow maps (statistics)
+    DkPrimitive mode = DkPrimitive_Triangles;
+    IndexList indices;
+    uint32_t trim = 0;
+    std::array<Surface*, 8> colors{};
+    uint32_t slices[8]{}, depthSlice = 0;
+    Surface *depth = nullptr, *target = nullptr;
+    float drawScale = 1.0f;
+    StageBindings stages[2];  // textures, samplers and ufBlock as bound; the guest blocks' slots are refreshed
+    RdSample samples[kRdMaxSamples];
+    int sampleCount = 0;
+    DkBufExtents vtx[kVtxBuffers];  // (verify only)
+    uint32_t vtxMask = 0;
+};
+RdRecord g_rd, g_rdNew;  // g_rdNew: the full path's record in verify mode, compared with g_rd
+
+bool rd_shadow(const Surface* depth, const std::array<Surface*, 8>& colors) {  // (as surfaces.cpp is_shadow_map)
+    return depth && !colors[0] && depth->renderTarget && depth->isDepth && depth->format == 5 && depth->width == 1024 &&
+           depth->height == 1024 && depth->slices <= 3 && depth->mips <= 1;
+}
+
+RdCheck rd_check(bool had, uint32_t prim, uint32_t count, uint32_t indexType, uint32_t indexAddr, uint32_t baseVertex,
+                 uint32_t instances) {
+    if (!had) return kRdNoRecord;
+    switch (gx2::g_repeat_break) {
+    case gx2::kRbNone: break;
+    case gx2::kRbAluConst: return kRdAlu;
+    case gx2::kRbRegister: return kRdRegister;
+    case gx2::kRbSameValue: return kRdSameValue;
+    default: return kRdCommand;
+    }
+    const RdRecord& d = g_rd;
+    if (d.prim != prim || d.count != count || d.indexType != indexType || d.indexAddr != indexAddr ||
+        d.baseVertex != baseVertex || d.instances != instances)
+        return kRdArgs;
+    if (d.frame != R.frame || d.surfaceEpoch != R.surfaceEpoch || d.textureEpoch != R.textureEpoch ||
+        d.shaderEpoch != R.shaderEpoch || d.stateEpoch != R.stateEpoch || d.streamGen != R.streamGen ||
+        d.indexGen != g_indexGen || d.zcullEpoch != R.zcullEpoch ||
+        d.depthOnlySetting != g_depthOnly.load(std::memory_order_relaxed) ||
+        d.skipAoSetting != g_skipAo.load(std::memory_order_relaxed) || g_capture || g_traceFrame || target_trace_on())
+        return kRdEpoch;
+    return kRdTake;
+}
+
+// the repeat; false: take the full path (nothing of the draw recorded yet)
+bool rd_draw(const uint32_t* r, Lap& lap, uint64_t drawStart) {
+    RdRecord& d = g_rd;
+    // CPU changes to the sampled textures, as a texture-cache hit checks them (once a frame): an upload means the
+    // full path
+    for (int i = 0; i < d.sampleCount; i++) {
+        Surface* s = d.samples[i].orig;
+        if (s->img.valid && !s->gpuWritten && s->lastCheckedFrame != R.frame) upload_surface(s);
+    }
+    if (d.surfaceEpoch != R.surfaceEpoch || d.textureEpoch != R.textureEpoch || d.zcullEpoch != R.zcullEpoch ||
+        d.stateEpoch != R.stateEpoch) {
+        g_rdReason = kRdUpload;
+        return false;
+    }
+    // the GamePad / TV classification, as the full path makes it (it can change within a frame): any change or skip
+    // means the full path
+    bool gamepadDraw = d.target != d.depth;
+    for (auto* c : d.colors)
+        if (c && !gamepad_only(c)) gamepadDraw = false;
+    bool tvSkip = false;
+    if (d.target != d.depth && skip_tv()) {
+        tvSkip = true;
+        for (auto* c : d.colors)
+            if (c && !tv_only(c)) tvSkip = false;
+    }
+    if (gamepadDraw != d.gamepadDraw || (gamepadDraw && skip_gamepad()) || tvSkip) {
+        g_rdReason = kRdClass;
+        return false;
+    }
+    Shader* const vs = d.vs;
+    Shader* const ps = d.ps;
+    vs->drawnFrame = ps->drawnFrame = uint32_t(R.frame);
+    if (gamepadDraw) R.perf.gamepadDraws++;
+    lap(R.perf.lookupNs);
+    g_drawScale = d.drawScale;
+    g_gamepadDrawing = gamepadDraw;
+    g_drawSamplesRendered = false;
+    g_drawSamplesBoundDepth = false;
+    g_drawDepthWrites = d.depthWrites;
+    sync_draw_begin();
+    // the uniform blocks: the registers written since the last draw (the guest blocks' slots; the rest as bound)
+    StageBindings stages[2] = {d.stages[0], d.stages[1]};
+    if (!prepare_ubos(r, vs, stages[kVertexStage], lap) ||
+        (!d.depthOnly && !prepare_ubos(r, ps, stages[kPixelStage], lap))) {
+        R.perf.streamFullSkips++;
+        skip(g_drawSkips.streamFull);
+        return true;  // (g_rd stays invalid: the next draw takes the full path)
+    }
+    // the sampled textures: as the full path notes them (eviction, GamePad sources, reads) and the GPU ordering
+    for (int i = 0; i < d.sampleCount; i++) {
+        note_sampled(d.samples[i].orig, d.colors);
+        Surface* s = d.samples[i].s;
+        sync_draw_sample(s);
+        if (s->gpuWritten) g_drawSamplesRendered = true;
+    }
+    lap.sub(g_res.textureNs);
+    // the loose uniforms (ufBlock), packed again as the full path packs them: part of them is copied out of the
+    // uniform blocks, whose pointers may have changed (the push of the changed bytes, or a new slice)
+    for (Shader* sh : {vs, ps}) {
+        if (d.depthOnly && !sh->vertex) continue;
+        const int slot = sh->ufBlockSlot;
+        if (slot < 0) continue;
+        const bool aoNoise = g_aoMode == 2 && sh->vertex && is_occlusion(r, true);
+        const float(*texScale)[2] = g_unitScale[sh->vertex ? kVertexStage : kPixelStage];
+        const StreamSlice u =
+            g_ufMode ? pack_uniforms_cached(g_ufMode, sh->vertex, *sh, r, g_drawScale, g_drawScale, texScale, aoNoise)
+                     : pack_uniforms(sh->vertex, *sh, r, g_drawScale, g_drawScale, texScale, aoNoise);
+        if (!u) {
+            R.perf.streamFullSkips++;
+            skip(g_drawSkips.streamFull);
+            return true;  // (g_rd stays invalid)
+        }
+        StageBindings& b = stages[sh->vertex ? kVertexStage : kPixelStage];
+        b.ubo[slot] = {u.gpu, u.size};
+        b.uboMask |= 1u << slot;
+    }
+    lap.sub(g_res.uniformNs);
+    commit_descriptors();
+    lap.sub(g_res.descriptorNs);
+    sync_draw_check(d.colors, d.depth, d.depthWrites, false);
+    sync_cache();  // (the same state epoch: nothing)
+    sync_draw_mark(d.colors, d.depth, d.depthWrites);
+    // targets, shaders, viewport, scissor, fixed state, vertex streams and the index buffer: bound by the last draw
+    bind_stage(kVertexStage, stages[kVertexStage]);
+    bind_stage(kPixelStage, stages[kPixelStage]);
+    lap(R.perf.stateNs);
+    if (g_shaderCodeLoaded) {  // shader code loaded mid-frame: the shader caches forget it (dk.h)
+        g_shaderCodeLoaded = false;
+        dkCmdBufBarrier(R.cmd, DkBarrier_None, DkInvalidateFlags_Shader);
+    }
+    if (d.indexed) {
+        const int restart = d.stripRestart ? 1 : 0;
+        const uint32_t hostRestart = d.indices.format == DkIdxFormat_Uint16 ? 0xFFFFu : 0xFFFFFFFFu;
+        if (gs.restart != restart || (restart && gs.restartIndex != hostRestart)) {
+            dkCmdBufSetPrimitiveRestart(R.cmd, restart != 0, hostRestart);
+            gs.restart = restart;
+            gs.restartIndex = hostRestart;
+        }
+        if (gs.indexAddr != d.indices.slice.gpu || gs.indexFormat != d.indices.format) {
+            dkCmdBufBindIdxBuffer(R.cmd, DkIdxFormat(d.indices.format), d.indices.slice.gpu);
+            gs.indexAddr = d.indices.slice.gpu;
+            gs.indexFormat = d.indices.format;
+        }
+        dkCmdBufDrawIndexed(R.cmd, d.mode, d.indices.count, d.instances, 0, int32_t(d.baseVertex) - int32_t(d.trim), 0);
+    } else
+        dkCmdBufDraw(R.cmd, d.mode, d.count, d.instances, d.baseVertex - d.trim, 0);
+    gpu_draw_mark(r[mmSQ_PGM_START_PS] << 8, r[mmSQ_PGM_START_VS] << 8, d.indexed ? d.indices.count : d.count,
+                  d.instances);
+    lap(R.perf.submitNs);
+    auto tally = [&](Surface* s) {
+        if (s->drawFrame != R.frame) {
+            s->drawFrame = R.frame;
+            s->frameDraws = 0;
+        }
+        s->frameDraws++;
+    };
+    for (auto* c : d.colors)
+        if (c) {
+            mark_gpu_written(c);
+            tally(c);
+        }
+    if (d.depth) {
+        mark_gpu_written(d.depth);
+        tally(d.depth);
+    }
+    g_frameDraws++;
+    if (gamepadDraw && lap.on) R.perf.gamepadDrawNs += (now_ns() - drawStart) * kDrawTimeSample;
+    R.drawCount++;
+    g_rdStats.fast[d.shadow]++;
+    d.valid = true;  // (the next draw may repeat it again)
+    return true;
+}
+
+// verify mode: the full path's result (got) against what a repeat would have reused (want)
+void rd_verify(const RdRecord& want, const RdRecord& got) {
+    bool k[kRmKinds] = {};
+    k[kRmShaders] = want.vs != got.vs || want.ps != got.ps || want.fsh != got.fsh || want.depthOnly != got.depthOnly;
+    k[kRmTargets] = want.colors != got.colors || memcmp(want.slices, got.slices, sizeof want.slices) ||
+                    want.depth != got.depth || want.depthSlice != got.depthSlice || want.target != got.target ||
+                    want.drawScale != got.drawScale || want.gamepadDraw != got.gamepadDraw ||
+                    want.depthWrites != got.depthWrites;
+    k[kRmIndices] = want.indexed != got.indexed || want.mode != got.mode || want.stripRestart != got.stripRestart ||
+                    want.trim != got.trim || (want.indexed && (want.indices.slice.gpu != got.indices.slice.gpu ||
+                                                               want.indices.count != got.indices.count ||
+                                                               want.indices.format != got.indices.format));
+    for (int st = 0; st < 2; st++) {
+        const StageBindings &a = want.stages[st], &b = got.stages[st];
+        if (a.texMask != b.texMask) k[kRmTextures] = true;
+        for (uint32_t m = a.texMask & b.texMask; m; m &= m - 1)
+            if (memcmp(&a.tex[__builtin_ctz(m)], &b.tex[__builtin_ctz(m)], sizeof a.tex[0])) k[kRmTextures] = true;
+        const Shader* sh = st == kVertexStage ? got.vs : got.ps;
+        const int slot = sh ? sh->ufBlockSlot : -1;
+        if (slot >= 0 && ((a.uboMask ^ b.uboMask) >> slot & 1)) k[kRmUfBlock] = true;
+        else if (slot >= 0 && (b.uboMask >> slot & 1) && memcmp(&a.ubo[slot], &b.ubo[slot], sizeof a.ubo[0]))
+            k[kRmUfBlock] = true;
+    }
+    k[kRmSamples] = want.sampleCount != got.sampleCount ||
+                    memcmp(want.samples, got.samples, sizeof(RdSample) * size_t(std::min(want.sampleCount, got.sampleCount)));
+    k[kRmVertices] = want.vtxMask != got.vtxMask;
+    for (uint32_t m = want.vtxMask & got.vtxMask; m; m &= m - 1)
+        if (memcmp(&want.vtx[__builtin_ctz(m)], &got.vtx[__builtin_ctz(m)], sizeof want.vtx[0])) k[kRmVertices] = true;
+    k[kRmNotRepeatable] = !got.valid;
+    if (g_ufMode)  // the ufBlock bytes the full path left against the ones the repeat would have packed
+        for (const Shader* sh : {got.vs, got.ps}) {
+            if ((got.depthOnly && !sh->vertex) || sh->ufBlockSlot < 0) continue;
+            if (uniform_image_hash(*sh) != g_rdUfWant[sh->vertex ? kVertexStage : kPixelStage]) k[kRmUfBytes] = true;
+        }
+    k[kRmCalls] = rdlog::g_windowBad || !rdlog::g_windowDrawn;
+    bool any = false;
+    for (int i = 0; i < kRmKinds; i++) {
+        g_rdStats.kinds[i] += k[i];
+        any |= k[i];
+    }
+    g_rdStats.verified[got.shadow]++;
+    g_rdStats.mismatches += any;
+    if (any && g_rdStats.mismatches <= 3) {  // the first few of a report, for a look
+        char t[96] = "";
+        for (int i = 0; i < kRmKinds; i++)
+            if (k[i]) {
+                static const char* const names[kRmKinds] = {"shaders", "targets", "indices", "textures", "ufBlock",
+                                                            "samples", "vertices", "not repeatable", "ufBlock bytes",
+                                                            "call log"};
+                strncat(t, names[i], sizeof t - strlen(t) - 3);
+                strncat(t, " ", sizeof t - strlen(t) - 1);
+            }
+        LOG("[dk] repeat draw verify: mismatch in frame %llu (%s): %s", (unsigned long long)R.frame,
+            got.shadow ? "shadow map" : "other", t);
+    }
+}
+
 void draw_impl(const uint32_t* r, uint32_t prim, uint32_t count, uint32_t indexType, uint32_t indexAddr,
                uint32_t baseVertex, uint32_t instances) {
+    // (repeat-draw fast path) the last draw's record holds only for the draw right after it
+    const bool rdHad = g_rd.valid;
+    g_rd.valid = false;
     static uint32_t drawSample = 0;
     const bool timed = R.timedDraw = (++drawSample % kDrawTimeSample) == 0;
     SampledTime timer{R.perf.drawNs, timed};
@@ -1282,6 +1717,47 @@ void draw_impl(const uint32_t* r, uint32_t prim, uint32_t count, uint32_t indexT
     Lap lap{timed, timed ? now_ns() : 0};
     const uint64_t drawStart = lap.at;
     ((uint32_t*)r)[REGADDR::VGT_PRIMITIVE_TYPE] = prim;
+    // (repeat-draw fast path, g_rdMode)
+    bool rdVerify = false;
+    if (g_rdMode) {
+        const RdCheck c = rd_check(rdHad, prim, count, indexType, indexAddr, baseVertex, instances);
+        g_rdReason = c;
+        if (c == kRdTake && g_rdFast && (g_rdMode == 1 || g_rd.shadow == (g_rdMode == 3))) {
+            rdlog::g_window = 2;
+            const bool done = rd_draw(r, lap, drawStart);
+            rdlog::g_window = 0;
+            if (done) {
+                rdlog::g_windows[1]++;
+                return;
+            }
+        }
+        if (c == kRdTake && g_rdMode == 2) rdVerify = true;
+        g_rdSamples.n = 0;
+        g_rdSamples.overflow = g_rdSamples.substituted = false;
+    }
+    struct RdlWindow {  // (check mode, rd_calllog.h) the full path of a draw that would repeat
+        ~RdlWindow() { rdlog::g_window = 0; }
+    } rdlWindow;
+    if (rdVerify) {
+        // what the repeat would make: its draw call's arguments and the ufBlock bytes it would pack (a dry run)
+        const RdRecord& d = g_rd;
+        rdlog::g_expectDraw =
+            d.indexed ? rdlog::draw_indexed_hash(d.mode, d.indices.count, d.instances, 0,
+                                                 int32_t(d.baseVertex) - int32_t(d.trim), 0)
+                      : rdlog::draw_hash(d.mode, d.count, d.instances, d.baseVertex - d.trim, 0);
+        g_rdUfWant[0] = g_rdUfWant[1] = 0;
+        if (g_ufMode)
+            for (Shader* sh : {d.vs, d.ps}) {
+                if ((d.depthOnly && !sh->vertex) || sh->ufBlockSlot < 0) continue;
+                const int st = sh->vertex ? kVertexStage : kPixelStage;
+                const bool aoNoise = g_aoMode == 2 && sh->vertex && is_occlusion(r, true);
+                pack_uniforms_cached(g_ufMode, sh->vertex, *sh, r, d.drawScale, d.drawScale, g_unitScale[st], aoNoise,
+                                     &g_rdUfWant[st]);
+            }
+        rdlog::g_windowBad = rdlog::g_windowDrawn = false;
+        rdlog::g_window = 1;
+        rdlog::g_windows[0]++;
+    }
 
     // ---- shaders: the last draw's, a recent combination of programs and register state, or translate
     Shader *vs, *ps;
@@ -2323,7 +2799,9 @@ void draw_impl(const uint32_t* r, uint32_t prim, uint32_t count, uint32_t indexT
     // whose red and green channels hold the occlusion (1 = none, as on open ground), gets those channels set to 1
     // instead (the draw's own scissor, the targets already bound), so the blur and the composite see no occlusion
     // and the real shadows (the other channels) stay. The pass's inputs are still made.
+    bool aoCleared = false;  // (repeat-draw fast path: never repeated)
     if (g_skipAo.load(std::memory_order_relaxed) && is_occlusion(r, false) && is_occlusion(r, true)) {
+        aoCleared = true;
         int slot = 0;
         for (int i = 0; i < 8; i++)
             if (colors[i]) {
@@ -2373,6 +2851,41 @@ void draw_impl(const uint32_t* r, uint32_t prim, uint32_t count, uint32_t indexT
     }
     const uint32_t drawIndex = g_frameDraws++;
     if (g_capture) capture_note_draw(drawIndex, colors, slices, depth, depthSlice);
+    if (g_rdMode) {  // (repeat-draw fast path) this draw's resolved state, for a repeat right after it
+        RdRecord& d = rdVerify ? g_rdNew : g_rd;
+        const bool settled = memo2 && tc.serial == tm.serial && tc.frame == R.frame && tc.depth == depth;
+        const int notRepeatable = !settled ? kRnNotSettled : !depth ? kRnNoDepth
+                                  : targetTraced || g_capture || g_traceFrame ? kRnTraced : aoCleared ? kRnAo
+                                  : g_drawSamplesBoundDepth ? kRnBoundDepth : g_rdSamples.overflow ? kRnOverflow
+                                  : g_rdSamples.substituted ? kRnSubstituted : -1;
+        d.valid = notRepeatable < 0;
+        d.frame = R.frame, d.surfaceEpoch = R.surfaceEpoch, d.textureEpoch = R.textureEpoch;
+        d.shaderEpoch = R.shaderEpoch, d.stateEpoch = R.stateEpoch, d.streamGen = R.streamGen;
+        d.indexGen = g_indexGen, d.zcullEpoch = R.zcullEpoch;
+        d.prim = prim, d.count = count, d.indexType = indexType, d.indexAddr = indexAddr;
+        d.baseVertex = baseVertex, d.instances = instances;
+        d.depthOnlySetting = g_depthOnly.load(std::memory_order_relaxed);
+        d.skipAoSetting = g_skipAo.load(std::memory_order_relaxed);
+        d.vs = vs, d.ps = ps, d.fsh = fsh, d.depthOnly = depthOnly, d.indexed = indexed, d.stripRestart = stripRestart;
+        d.gamepadDraw = gamepadDraw, d.depthWrites = g_drawDepthWrites, d.shadow = rd_shadow(depth, colors);
+        d.mode = mode, d.indices = indices, d.trim = trim, d.colors = colors;
+        memcpy(d.slices, slices, sizeof slices);
+        d.depthSlice = depthSlice, d.depth = depth, d.target = target, d.drawScale = g_drawScale;
+        d.stages[0] = stages[0], d.stages[1] = stages[1];
+        d.sampleCount = g_rdSamples.n;
+        memcpy(d.samples, g_rdSamples.items, sizeof(RdSample) * size_t(g_rdSamples.n));
+        if (g_rdMode == 2) {  // (verify)
+            memcpy(d.vtx, vtx, sizeof vtx);
+            d.vtxMask = vtxMask;
+        }
+        if (rdVerify) {
+            rd_verify(g_rd, d);
+            g_rd = d;
+        }
+        g_rdStats.full[d.shadow]++;
+        if (notRepeatable >= 0) g_rdStats.notRepeatable[notRepeatable][d.shadow]++;
+        if (g_rdReason != kRdTake) g_rdStats.reasons[g_rdReason][d.shadow]++;
+    }
     if (gamepadDraw && timed) R.perf.gamepadDrawNs += (now_ns() - drawStart) * kDrawTimeSample;
     if (g_traceFrame) {
         trace_draw(nullptr);

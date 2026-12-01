@@ -273,3 +273,6 @@ template <class Entry> struct FrameTable {
 };
 
 }  // namespace gfxdk
+
+// the repeat-draw check mode's call log (WWHD_DK_REPEAT_DRAW=2): deko3d command calls wrapped
+#include "rd_calllog.h"

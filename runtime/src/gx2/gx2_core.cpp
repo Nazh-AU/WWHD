@@ -76,6 +76,8 @@ static RegisterBlocks<kNumRegs> g_register_blocks;
 uint32* regs() { return g_regs; }
 
 uint64_t g_reg_gen[kRegCats];
+uint8_t g_repeat_break = kRbCommand;  // (gx2.h: the repeat-draw fast path)
+bool g_repeat_tracking = false;
 // the categories of each register (gx2.h RegCategory), a bit each
 static const std::vector<uint8> g_reg_cat = [] {
     std::vector<uint8> c(kNumRegs, 0);
@@ -277,8 +279,18 @@ static void apply_small_regs(uint32 first, const uint32* v, uint32 n) {
 }
 #endif
 
+// (repeat-draw fast path, gx2.h) a register write since the last draw: only whole writes inside the vertex and pixel
+// uniform-block resource words keep a repeat possible; the renderer reads their address and size again at every draw
+static void note_repeat_write(uint32 first, const uint32* v, uint32 n) {
+    for (uint32 base : {uint32(mmSQ_VTX_UNIFORM_BLOCK_START), uint32(mmSQ_PS_UNIFORM_BLOCK_START)})
+        if (first >= base && first + n <= base + 7 * 16) return;
+    if (first >= mmSQ_ALU_CONSTANT0_0 && first < mmSQ_ALU_CONSTANT0_0 + 0x1000) g_repeat_break = kRbAluConst;
+    else g_repeat_break = same_words(&g_regs[first], v, n) ? kRbSameValue : kRbRegister;
+}
+
 static void apply_regs(uint32 first, const uint32* v, uint32 n) {
     if (first >= kNumRegs || n > kNumRegs - first) return;
+    if (g_repeat_tracking && g_repeat_break == kRbNone) note_repeat_write(first, v, n);
     ensure_reg_tables();
     g_register_blocks.touch(first, n);
     // ALU constants (uniform registers, most of the register traffic): continued state (one dirty
@@ -1197,6 +1209,11 @@ static void execute_op(Op op, const uint32* p, uint32 n);
 // calls are not timed themselves: their ops are
 static void execute_one(Op op, const uint32* p, uint32 n) {
     rprof::Op kind;
+    // (repeat-draw fast path, gx2.h) every command other than register writes and draws ends a repeat; OP_CALL's
+    // commands are seen one by one
+    if (g_repeat_tracking && g_repeat_break == kRbNone && op != OP_NOP && op != OP_CALL && op != OP_SET_REGS &&
+        op != OP_SET_REG_PAIRS && op != OP_SET_PROJ_REGS && op != OP_DRAW && op != OP_DRAW_INDEXED)
+        g_repeat_break = kRbCommand;
     switch (op) {
     case OP_DEBUG_CONTEXT: g_draw_context.store(n ? p[0] : 0, std::memory_order_relaxed); return;
     case OP_SUBMITTED_UNIFORMS:
@@ -1220,7 +1237,10 @@ static void execute_one(Op op, const uint32* p, uint32 n) {
     // draw, clear and copy, which is fine-grained enough: one takes a few microseconds)
     if (kind != rprof::kOpOther && kind != rprof::kOpRegs) {
         const int64_t due = render::present_due();
-        if (due && steady_ns() >= due) render::service_present();
+        if (due && steady_ns() >= due) {
+            render::service_present();
+            g_repeat_break = kRbCommand;  // (repeat-draw fast path: presenting runs between two draws)
+        }
     }
     const uint64_t started = rprof::op_begin(kind);
     execute_op(op, p, n);
@@ -2186,6 +2206,7 @@ bool gx2_ss_check(ss::Reader r, std::string& why) {
 }
 
 void gx2_ss_load(ss::Reader& r) {
+    g_repeat_break = kRbCommand;  // (repeat-draw fast path: the registers are replaced)
     std::lock_guard<std::recursive_mutex> lk(g_exec_mutex);
     r.u32();
     r.bytes(g_regs, sizeof g_regs);
