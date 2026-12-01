@@ -24,13 +24,17 @@ here for anyone who'd like to try them and help test.
 > [ZeldaWWHDRecomp](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp). The recompiler, the runtime, the renderer
 > and the Switch 2 port are theirs; everything below is built on top of their work.
 
-## What's new in v0.2.0
+## What's new in v0.3.0
 
-- **No more poor sessions:** some starts used to run 12 to 15 fps worse for the whole session; fixed.
-- **Shadow flicker fix only in Beedle's shop**, the only place it showed: Outset village 54 -> 59 fps.
-- **Resolution by name** (720p, 900p, 1080p), with the picture always the native 1920x1080.
-- **New Sharpening option** (Off, Low, Medium, High), leaving the HUD untouched.
-- **No letterbox for the grappling hook**, and a faster render thread (the copy helper is off).
+- **Dynamic resolution by frame-rate tier:** lowers the 3D resolution only when the GPU alone keeps the game from the
+  next frame rate. Forbidden Woods: about 93 -> 120 fps (it settles at 900p).
+- **New Upscaler option:** Stretch, FSR 1 or SGSR (the default), for 720p, 900p and dynamic resolution.
+- **New defaults:** a fresh install starts at 1080p in handheld and docked, with dynamic resolution on and SGSR.
+  Saved settings keep what you chose.
+- **No more 5 ms shadow-sync stalls** (about one a minute before).
+
+v0.2.0 brought the end of poor sessions, the shadow flicker fix limited to Beedle's shop, resolution by name,
+Sharpening and no letterbox for the grappling hook.
 
 The full list, with the numbers: [CHANGELOG-WWHD.md](CHANGELOG-WWHD.md).
 
@@ -106,6 +110,11 @@ The full list, with the numbers: [CHANGELOG-WWHD.md](CHANGELOG-WWHD.md).
 - **Resolution by name** (Video tab, v0.2.0): 720p, 900p or 1080p for the 3D scene. The picture on screen is
   always the native 1920x1080 and the HUD is always drawn at 1920x1080, also at 720p and 900p. Nothing is drawn
   larger than the screen any more, which also made screenshots at 1080p work.
+- **Dynamic resolution by frame-rate tier** (Video tab, v0.3.0). Lowers the 3D resolution one level (1080p to 900p,
+  900p to 720p) only when the GPU alone keeps the game from the next frame rate (60, 90 or 120 fps), and raises it
+  again when there is room; never when the CPU is the limit. Forbidden Woods goes from about 93 to 120 fps at 900p;
+  the open sea (about 2 fps short of 120) and Outset village (CPU-limited) stay at 1080p. On by default (with
+  1080p as the default level) in handheld and docked; tested in handheld only, docked is untested.
 - **Faster render thread** (v0.2.0). A helper thread for vertex copies ran too seldom to help and cost the render
   thread more than it saved; it is off on the Switch 2, about 0.8 ms (5%) less render-thread time a frame.
 - **Uses the Switch 2's extra CPU cores.** The Switch 2 gives the game two more cores (4 and 5) that nothing used. The
@@ -118,8 +127,9 @@ The full list, with the numbers: [CHANGELOG-WWHD.md](CHANGELOG-WWHD.md).
 
 - **Sharpening** (Video tab, v0.2.0): Off, Low, Medium or High. Crisper detail in the 3D world at any resolution,
   1080p included, and the HUD is left as it is. About 0.5 ms of GPU time a frame at every level; off by default.
-  It replaces the sharpening of the FSR 1 option, which moved to the Dev tab; FSR's upscaling does nothing in
-  normal play now, since every picture reaches the screen at 1920x1080.
+- **Upscaler** (Video tab, v0.3.0): Stretch, FSR 1 or SGSR (the default). Enlarges the 3D scene to 1920x1080 at 720p
+  and 900p and whenever dynamic resolution lowers it, before the HUD is drawn. SGSR keeps edges sharper than Stretch
+  for about 0.9 ms of GPU time a frame (FSR 1 about 2.5 ms). Nothing to do at 1080p.
 - **Dark button style** (Controls tab > Button style > Dark): every button prompt in the dark grey of the HUD's A
   button. That covers the prompts in dialogue (A B X Y, L R ZL ZR, the sticks, the D-pad, + and -), which are
   recoloured from the game's own icons, the HUD's L/R/ZL/ZR plates and stick icons, and the X on the file select
@@ -165,6 +175,7 @@ under a `[dev]` line:
 | `WWHD_SHADOW_SYNC=0` | The other half of the shadow flicker fix off. |
 | `WWHD_UBO_HANDOFF=0` | The poor-session fix off (poor sessions can come back). |
 | `WWHD_DK_ASYNC_COPY=1` | The vertex copy helper thread back on. |
+| `WWHD_DK_REPEAT_DRAW=1` | The repeat-draw fast path on (off by default, still being tested). |
 
 More testing and developer options, and the details behind each change, are in
 [docs/local-changes.md](docs/local-changes.md).
@@ -172,7 +183,7 @@ More testing and developer options, and the details behind each change, are in
 ## Status
 
 **Testing.** It plays well on my console, but it needs more people and more hours on it. Expect bugs. Latest
-version: v0.2.0 ([CHANGELOG-WWHD.md](CHANGELOG-WWHD.md)).
+version: v0.3.0 ([CHANGELOG-WWHD.md](CHANGELOG-WWHD.md)).
 
 Known issues:
 

@@ -6,6 +6,46 @@ changelog (ZeldaWWHDRecomp), kept as it comes with each upstream sync.
 Frame rates below were measured in handheld on one Switch 2, at 1080p with the 120 fps setting, unless a line says
 otherwise. Your numbers will differ by spot and by session.
 
+## v0.3.0 (1 December 2026)
+
+### Frame rate and smoothness
+
+- **Dynamic resolution by frame-rate tier** (Video tab, "Dynamic resolution"). It used to act only when the game fell
+  below 30 fps, so it never did anything in normal play. Now it lowers the 3D resolution one level (1080p to 900p, 900p
+  to 720p) when the GPU alone keeps the game from the next frame rate (60, 90 or 120 fps), and raises it again when
+  there is room. It never lowers it when the CPU is the limit, and a small shortfall is not enough: 10% or more of the
+  game's steps must miss the higher rate for several seconds. Forbidden Woods at 1080p: about 93 fps with it off; with
+  it on, it settles at 900p and holds 120 (118.6 fps over a whole test run). The open sea, which is only about 2 fps
+  short of 120 at 1080p, stays at 1080p. Outset village, where the CPU is the limit, stays at 1080p. No hitch at the
+  changes. It works at 900p and 1080p (720p is the lowest level). Tested in handheld only; docked is untested.
+- **New defaults: 1080p with dynamic resolution, in handheld and docked.** A fresh install now starts at 1080p in
+  handheld too (it was 720p), with dynamic resolution on in both modes and the SGSR upscaler. Settings you saved
+  keep what you chose.
+- **No more 5 ms stalls from the shadow sync.** At the start of each frame the game could wait up to 5 ms for shadow
+  work that never came (about once a minute, each a likely late frame). It now waits only while that work is actually
+  running: 0 waits in every test since.
+
+### Picture
+
+- **New: Upscaler: Stretch, FSR 1 or SGSR** (Video tab). At 720p and 900p, and whenever dynamic resolution lowers the
+  resolution, the 3D scene is enlarged to the screen's 1920x1080 before the HUD is drawn. SGSR (Snapdragon Game Super
+  Resolution, the default) keeps edges sharper than a plain stretch for about 0.9 ms of GPU time a frame; FSR 1 costs
+  about 2.5 ms, Stretch about 0.35 ms. At 1080p the upscaler does nothing. This replaces the FSR checkbox in the Dev
+  tab.
+
+### For testers and developers
+
+- **Repeat-draw fast path** (`WWHD_DK_REPEAT_DRAW=1` under `[dev]`, off by default): the render thread skips repeating
+  the setup of a draw that is the same object as the one before. It saves about 1.1 ms of render-thread time a frame
+  at Outset village and passes its picture checks; it stays off until its slightly higher 95th-percentile frame time
+  there is understood.
+- **Clock texts corrected.** The log line `[switch] gpu profile 384 (fixed)` and the docs said the game runs the GPU
+  at 384 MHz: that is the original Switch's profile. On the Switch 2 the game sets no clock; it runs at the system's
+  own clocks (measured: handheld CPU 1100, GPU 561, memory 2133 MHz; docked CPU 998, GPU 1007, memory 3200). Only the
+  texts changed; the game behaves as before.
+- Debug server: `upscaler 0-2` (Stretch, FSR 1, SGSR, not saved); the `fsr` command is gone. The dynamic resolution
+  line in the log (every 5 s while it is on) shows the frames a step the threads, the GPU and the planner carry.
+
 ## v0.2.0 (1 December 2026)
 
 ### Frame rate and smoothness
