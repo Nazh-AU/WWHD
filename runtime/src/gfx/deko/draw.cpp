@@ -74,6 +74,7 @@ void hud_mark_missed(Surface* shown) {
         !hud_marks_trusted() || shown->readFrame != R.frame)
         return;
     const bool smoothed = fxaa_enabled() && fxaa_scene(shown);
+    if (shown->scale < native_scale(shown)) upscale_scene(shown);  // (local, item 7 phase 2) before sharpening
     const bool sharpened = sharpen_scene(shown);  // (local, item 7)
     if (!smoothed && !sharpened) return;
     R.perf.hudMarkMissed++;
@@ -2293,12 +2294,10 @@ void draw_impl(const uint32_t* r, uint32_t prim, uint32_t count, uint32_t indexT
             const float native = native_scale(target);
             const bool scaled = target->scale < native;
             if (marked) g_hudMarkUsed = R.frame;  // (the next frame waits for its mark too)
+            // (local, item 7 phase 2) FXAA on the scene at its own size, the upscaler to the picture's size (Stretch:
+            // the 2D engine's blit, as before), sharpening at that size, then the HUD
             const bool smoothed = smooth && fxaa_enabled() && fxaa_scene(target);
-            if (!smoothed && target->scale < native) {
-                target->hudFull = true;
-                fit_scale(target, true, true);
-            }
-            // (local, item 7) at the full size, after FXAA or the scale-up, before the HUD
+            if (target->scale < native) upscale_scene(target);
             const bool sharpened = smooth && sharpen_scene(target);
             if ((smoothed || sharpened) && marked) {
                 R.perf.hudMarks++;

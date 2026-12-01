@@ -270,6 +270,23 @@ void tab_picture() {
         help(tx.fxaaHelp);
     }
     {
+        // (local, item 7 phase 2) the upscaler below 1080p: Stretch, FSR 1, SGSR (the default); saved as switchUpscaler
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(tx.upscalerLabel);
+        const int cur = gfxsw::upscaler();
+        const char* names[] = {tx.upscalerStretch, "FSR 1", "SGSR"};
+        const char* tips[] = {tx.upscalerStretchTip, tx.upscalerFsrTip, tx.upscalerSgsrTip};
+        for (int n = 0; n < 3; n++) {
+            ImGui::SameLine();
+            char id[16];
+            snprintf(id, sizeof id, "upscaler%d", n);
+            if (radio_tip(lbl(names[n], id).c_str(), cur == n, tips[n])) {
+                gfxsw::set_upscaler(n);
+                hostui::post([n] { hostui::set(kKeyUpscaler, std::to_string(n)); });
+            }
+        }
+    }
+    {
         // (local, item 7) sharpening before the HUD: Off (the default), Low, Medium, High; saved as switchSharpen
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(tx.sharpenLabel);
@@ -783,17 +800,6 @@ void tab_developer() {
         help("With Edge smoothing (FXAA) on: the picture is smoothed where the game begins drawing its HUD and menus.\n"
              "Off: where the renderer guesses it from the draws (as before), which a fade or a 2D pass before the HUD\n"
              "can start too early. Nothing changes with FXAA off. Not saved: on again at the next start.");
-    }
-    {
-        // (local, item 7) FSR 1's EASU in the present pass, until phase 2's Upscaler replaces it (its sharpening at
-        // the window's size gave way to the Picture tab's Sharpening); saved as switchFsr
-        bool v;
-        if (check("FSR 1 upscale (EASU)##fsr", gfxsw::fsr(), &v)) {
-            gfxsw::set_fsr(v);
-            hostui::post([v] { hostui::set(kKeyFsr, v ? "1" : "0"); });
-        }
-        help("Only where a picture reaches the window smaller than it: in normal play none does (both are 1920x1080).\n"
-             "Sharpening is in the Video tab.");
     }
     heading("Performance tests");
     {

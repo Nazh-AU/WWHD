@@ -90,12 +90,16 @@ struct MenuTexts {
     const char* sharpenHigh;
     const char* sharpenOffTip;
     const char* sharpenTip;
+    // (local, item 7 phase 2) Upscaler: Stretch, FSR 1, SGSR (the last two names are not translated)
+    const char* upscalerLabel;
+    const char* upscalerStretch;
+    const char* upscalerStretchTip;
+    const char* upscalerFsrTip;
+    const char* upscalerSgsrTip;
     const char* bloom;
     const char* bloomHelp;
     const char* blur;
     const char* blurHelp;
-    const char* fsr;
-    const char* fsrHelp;
     // Picture tab: frame rate counter
     const char* fpsHeading;
     const char* fpsOff;

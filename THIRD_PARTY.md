@@ -20,6 +20,8 @@ build recompiles the game from the player's own dump.
 | `runtime/third_party/metal-cpp/` | [metal-cpp](https://developer.apple.com/metal/cpp/) (Apple; macOS builds only) | Apache-2.0 |
 | `tools/wudextract/zarchive.cpp` | Written from the format of [ZArchive](https://github.com/Exzap/ZArchive) (Exzap); nothing of it is vendored | project's (MPL-2.0); format: MIT No Attribution |
 | `runtime/src/platform/saltynx_switch.cpp` | Written from the shared-memory block and IPC of [SaltyNX](https://github.com/masagrator/SaltyNX) and how [Status Monitor Overlay](https://github.com/masagrator/Status-Monitor-Overlay) reads it (masagrator), and the approach of [NFSMW-NX](https://github.com/StevensND/nfsmw-nx)'s `docs/console-overlays.md` (Stevens); nothing of them is vendored | project's (MPL-2.0); SaltyNX states no license, NFSMW-NX is GPL-3.0 (its template was not used) |
+| `runtime/src/gfx/deko/shaders/upscale_fsh.glsl` (EASU), `sharpen_fsh.glsl` (RCAS's limiter) | GLSL ports of [AMD FidelityFX Super Resolution 1.0](https://github.com/GPUOpen-Effects/FidelityFX-FSR) `ffx_fsr1.h` (Advanced Micro Devices) | MIT |
+| `runtime/src/gfx/deko/shaders/upscale_fsh.glsl` (SGSR) | GLSL port of [Snapdragon Game Super Resolution 1](https://github.com/SnapdragonGameStudios/snapdragon-gsr) `sgsr/v1/include/glsl/sgsr1_shader_mobile.frag`, last changed in `d926f07` (Qualcomm Innovation Center) | BSD-3-Clause (its notice, conditions and disclaimer in the shader's header) |
 | `tools/switch/forwarder/nx-hbloader-forwarder.patch` | Patch to nx-hbloader | same as nx-hbloader (ISC) |
 
 ## Fetched at build time (not in the repository)

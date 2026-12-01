@@ -1017,18 +1017,27 @@ void rescale_surface(Surface* s, float scale, bool keepContents, bool keepOld) {
 // full-resolution path uses it (surfaces_frame_start frees it when FXAA is turned off, or after kFxaaImageIdle
 // frames without that path: below internal resolution 1 the pass draws into the buffer's own full-size image), and
 // swapped with the buffer's image after each pass, so no copy back is needed. surface_memory counts it.
+// (local, item 7 phase 2) two second images, one per size in use: FXAA runs at the scene's size and sharpening at the
+// picture's, so one shared image would be freed and remade twice a frame below 1080p. Each is freed when both filters
+// are off or after kFxaaImageIdle frames unused.
 namespace {
-SurfaceImage g_fxaaImage;
-uint64_t g_fxaaImageUsed = 0;  // the last frame the full-resolution path used it
+SurfaceImage g_filterImages[2];
+uint64_t g_filterImageUsed[2] = {0, 0};  // the last frame each was used
 constexpr uint64_t kFxaaImageIdle = 300;
 
-// the filters' second image (FXAA at full resolution, and (local, item 7) sharpening): of s's image's size and
-// format, made on first use
+// the filters' second image (FXAA, and (local, item 7) sharpening): of s's image's size and format, made on first use
 SurfaceImage* filter_image(Surface* s, const char* who) {
     static uint64_t noImageUntil = 0;
-    SurfaceImage& t = g_fxaaImage;
-    if (t.valid && (t.pw != s->img.pw || t.ph != s->img.ph || t.format != s->img.format || t.flags != s->img.flags))
-        free_image(t);
+    auto fits = [&](const SurfaceImage& t) {
+        return t.valid && t.pw == s->img.pw && t.ph == s->img.ph && t.format == s->img.format && t.flags == s->img.flags;
+    };
+    int i = fits(g_filterImages[0]) ? 0 : fits(g_filterImages[1]) ? 1 : -1;
+    if (i < 0) {
+        i = !g_filterImages[0].valid ? 0 : !g_filterImages[1].valid ? 1
+            : g_filterImageUsed[0] <= g_filterImageUsed[1] ? 0 : 1;
+        if (g_filterImages[i].valid) free_image(g_filterImages[i]);
+    }
+    SurfaceImage& t = g_filterImages[i];
     if (!t.valid) {
         if (R.frame < noImageUntil) return nullptr;
         try {
@@ -1041,7 +1050,7 @@ SurfaceImage* filter_image(Surface* s, const char* who) {
         }
         LOG("[dk] %s: an image of %ux%u for the TV picture (%s)", who, t.pw, t.ph, describe(s).c_str());
     }
-    g_fxaaImageUsed = R.frame;
+    g_filterImageUsed[i] = R.frame;
     return &t;
 }
 
@@ -1098,24 +1107,13 @@ bool fxaa_scene(Surface* s) {
     // present pass encodes them (an sRGB TV format)
     const bool linear = s->fmt.srgb || R.tvSrgb.load(std::memory_order_relaxed);
     before_write(s);
-    // (local, resolution by name) "full size" is the final picture's size (native_scale), not the guest size
-    const float native = native_scale(s);
-    if (s->scale < native) {
-        // the full-size image the HUD switch would make, filled through FXAA instead of the 2D engine's upscale
-        s->hudFull = true;
-        rescale_surface(s, native, false, true);
-        if (s->scale != native || !s->twin.valid) return false;
-        if (!fxaa_pass(s->twin, s->img, linear)) {
-            resample(s, s->twin, s->img);
-            return false;
-        }
-    } else {
-        SurfaceImage* t = filter_image(s, "FXAA");
-        if (!t || !fxaa_pass(s->img, *t, linear)) return false;
-        filter_result(s, *t);
-    }
+    // (local, item 7 phase 2) at the scene's own size, before the upscaler (FSR and SGSR expect an anti-aliased
+    // input; below 1080p FXAA was the scale-up itself, drawing the full-size image from the scene)
+    SurfaceImage* t = filter_image(s, "FXAA");
+    if (!t || !fxaa_pass(s->img, *t, linear)) return false;
+    filter_result(s, *t);
     // the pass wrote the buffer: a later draw that samples it gets the barrier it needs (dk_sync.h). Its read needs
-    // no mark: fxaa_pass's own barrier comes before it, and the image it read (g_fxaaImage, or the twin below 1) is
+    // no mark: fxaa_pass's own barrier comes before it, and the image it read (the second image) is
     // not drawn into again this frame (the next FXAA pass, or the next frame's scene once the HUD switch's full
     // size ends at the frame start, come after the frame-start barrier; rescales are transfers, with their own).
     // A read mark would give the first HUD draw a write-after-read barrier it does not need.
@@ -1142,6 +1140,46 @@ bool sharpen_scene(Surface* s) {
     s->syncWrite = sync_epoch();  // (as fxaa_scene)
     R.perf.sharpenPasses++;
     return true;
+}
+
+// (local, item 7 phase 2) the scene enlarged to the picture's size (native_scale) by the chosen upscaler, once a
+// frame, after FXAA and before sharpening and the HUD: Stretch is the HUD switch's 2D-engine blit (as before); FSR 1
+// and SGSR draw the full-size image from the scene's, which rescale_surface keeps as the twin. A format other than
+// UNORM (the filters expect 0..1) takes the blit. true: s is at the picture's size now
+bool upscale_scene(Surface* s) {
+    static uint64_t doneFrame = ~0ull;
+    if (!s || !s->img.valid || doneFrame == R.frame) return false;
+    const float native = native_scale(s);
+    if (s->scale >= native) return false;
+    doneFrame = R.frame;
+    s->hudFull = true;
+    const int mode = upscaler();
+    if (!mode || !unorm_surface(*s)) {
+        fit_scale(s, true, true);  // Stretch
+        return true;
+    }
+    const bool linear = s->fmt.srgb || R.tvSrgb.load(std::memory_order_relaxed);
+    before_write(s);
+    rescale_surface(s, native, false, true);  // the scene's image stays as the twin
+    if (s->scale != native || !s->twin.valid) return false;
+    if (!upscale_pass(s->twin, s->img, linear, mode)) {
+        resample(s, s->twin, s->img);  // the blit after all
+        return true;
+    }
+    // (as fxaa_scene) the pass wrote the buffer; the twin it read is not drawn into again this frame
+    s->syncWrite = sync_epoch();
+    R.perf.upscalePasses++;
+    return true;
+}
+
+// (local, item 7 phase 2) a frame without the HUD switch (no HUD drawn: a cutscene, a fade) whose picture is still
+// the scene's size: with FSR or SGSR chosen, the same filters run at the frame's end (FXAA, the upscaler,
+// sharpening), so the present pass no longer scales it. Stretch leaves it to the present pass's bilinear scale-up,
+// as before
+void upscale_at_end(Surface* s) {
+    if (!upscaler() || !s || !s->img.valid || s->hudFull || s->scale >= native_scale(s)) return;
+    if (fxaa_enabled()) fxaa_scene(s);
+    if (upscale_scene(s)) sharpen_scene(s);
 }
 
 // ---------------------------------------------------------------- eviction (issue #11, docs/texture-eviction-plan.md)
@@ -2111,8 +2149,10 @@ void copy_to_scan(uint32_t cb, uint32_t target) {
     R.counts.scans++;
     Surface* src = surface_from_color_buffer(cb);
     // (this fork, #58) the picture shown, finished: FXAA here when this frame's HUD mark did not come
-    if (src && !src->fmt.depth && src->img.valid && (g_padShown.load(std::memory_order_relaxed) ? target != 1 : target == 1))
+    if (src && !src->fmt.depth && src->img.valid && (g_padShown.load(std::memory_order_relaxed) ? target != 1 : target == 1)) {
         hud_mark_missed(src);
+        upscale_at_end(src);  // (local, item 7 phase 2) a frame without the HUD switch
+    }
     if (g_traceFrame && target != 1) trace_event("GamePad scan copy of %s", trace_name(src).c_str());
     if (src && target != 1) {  // the GamePad picture: copied while it is drawn (gfxsw::gamepad_picture_drawn)
         if (src->drcScanFrame == ~0ull)
@@ -2430,10 +2470,13 @@ void surfaces_frame_start() {
     S.scanSrc = nullptr;
     if (S.tvSource) S.tvSource->hudFull = false;
     if (S.drcSource) S.drcSource->hudFull = false;
-    if (g_fxaaImage.valid && (!scene_filters_on() || R.frame - g_fxaaImageUsed > kFxaaImageIdle)) {
-        LOG("[dk] FXAA / sharpening: their %ux%u image freed (%s)", g_fxaaImage.pw, g_fxaaImage.ph,
-            scene_filters_on() ? "unused at full resolution for a while" : "both off");
-        free_image(g_fxaaImage);
+    for (int i = 0; i < 2; i++) {  // (local, item 7 phase 2) the filters' two second images
+        SurfaceImage& t = g_filterImages[i];
+        if (t.valid && (!scene_filters_on() || R.frame - g_filterImageUsed[i] > kFxaaImageIdle)) {
+            LOG("[dk] FXAA / sharpening: their %ux%u image freed (%s)", t.pw, t.ph,
+                scene_filters_on() ? "unused for a while" : "both off");
+            free_image(t);
+        }
     }
     evict_idle();
     surface_stats();
@@ -2450,9 +2493,10 @@ void surface_memory(size_t& total, size_t& targets, size_t& count) {
         if (s->renderTarget || s->gpuWritten) targets += bytes;
         count++;
     }
-    if (g_fxaaImage.valid) {  // (FXAA's second image: a render target of the TV buffer's size)
-        total += g_fxaaImage.mem.size;
-        targets += g_fxaaImage.mem.size;
+    for (const SurfaceImage& t : g_filterImages) {  // (the filters' second images: render targets)
+        if (!t.valid) continue;
+        total += t.mem.size;
+        targets += t.mem.size;
     }
 }
 

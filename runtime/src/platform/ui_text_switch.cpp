@@ -556,15 +556,17 @@ const MenuTexts kMenuEnglish = {
     .sharpenHigh = "High",
     .sharpenOffTip = "Off, as the game draws it. Default.",
     .sharpenTip = "Crisper detail in the 3D world; the HUD stays as it is. At every resolution. Costs a little GPU time (about 0.5 ms a frame).",
+    .upscalerLabel = "Upscaler:",
+    .upscalerStretch = "Stretch",
+    .upscalerStretchTip = "A plain scale-up. Used only when the 3D world is drawn below 1080p (720p, 900p, dynamic resolution, the GamePad picture).",
+    .upscalerFsrTip = "AMD FSR 1: sharper edges when the 3D world is drawn below 1080p. Costs about 2.5 ms of GPU time a frame. Does nothing at 1080p. Pairs with Sharpening.",
+    .upscalerSgsrTip = "Snapdragon Game Super Resolution: an edge-aware scale-up with its own mild sharpening. Default. Costs about 0.9 ms of GPU time a frame. Does nothing at 1080p.",
     .bloom = "Bloom",
     .bloomHelp = "The glow around the sky and bright places, as on the Wii U.\n"
         "Costs a little GPU time.",
     .blur = "Distance blur",
     .blurHelp = "Far places softly out of focus, as on the Wii U.\n"
         "Costs a little GPU time.",
-    .fsr = "FSR 1 upscale and sharpening",
-    .fsrHelp = "Sharper picture and cleaner upscaling (AMD FSR 1). Below the window size (docked 720p on 1080p,\n"
-        "or dynamic resolution) it upscales along edges; at window size it only sharpens. Costs GPU time.",
     // Picture tab: frame rate counter
     .fpsHeading = "Frame rate counter",
     .fpsOff = "Off",
@@ -727,15 +729,17 @@ const MenuTexts kMenuSpanish = {
     .sharpenHigh = "Alta",
     .sharpenOffTip = "Desactivada, como lo dibuja el juego. Por defecto.",
     .sharpenTip = "Más detalle en el mundo 3D; el HUD no cambia. En cualquier resolución. Cuesta un poco de GPU (unos 0,5 ms por fotograma).",
+    .upscalerLabel = "Escalado:",
+    .upscalerStretch = "Estirar",
+    .upscalerStretchTip = "Escalado simple. Solo cuando el mundo 3D se dibuja por debajo de 1080p (720p, 900p, resolución dinámica, la imagen del GamePad).",
+    .upscalerFsrTip = "AMD FSR 1: bordes más nítidos cuando el mundo 3D se dibuja por debajo de 1080p. Cuesta unos 2,5 ms de GPU por fotograma. No hace nada a 1080p. Combina con Nitidez.",
+    .upscalerSgsrTip = "Snapdragon Game Super Resolution: un escalado que respeta los bordes, con su propia nitidez suave. Por defecto. Cuesta unos 0,9 ms de GPU por fotograma. No hace nada a 1080p.",
     .bloom = "Resplandor (bloom)",
     .bloomHelp = "El brillo alrededor del cielo y de los lugares luminosos, como en Wii U.\n"
         "Cuesta un poco de GPU.",
     .blur = "Desenfoque lejano",
     .blurHelp = "Los lugares lejanos, ligeramente desenfocados, como en Wii U.\n"
         "Cuesta un poco de GPU.",
-    .fsr = "Escalado y nitidez FSR 1",
-    .fsrHelp = "Imagen más nítida y mejor escalada (AMD FSR 1). Por debajo del tamaño de la ventana (720p en base\n"
-        "con 1080p, o resolución dinámica) escala siguiendo los bordes; a tamaño completo solo afina. Cuesta tiempo de GPU.",
     // Picture tab: frame rate counter
     .fpsHeading = "Contador de fps",
     .fpsOff = "No",
@@ -906,16 +910,17 @@ const MenuTexts kMenuFrench = {
     .sharpenHigh = "Élevée",
     .sharpenOffTip = "Désactivée, comme le jeu le dessine. Par défaut.",
     .sharpenTip = "Détails plus nets dans le monde 3D ; l'interface ne change pas. À toutes les résolutions. Coûte un peu de temps GPU (environ 0,5 ms par image).",
+    .upscalerLabel = "Mise à l'échelle :",
+    .upscalerStretch = "Étirer",
+    .upscalerStretchTip = "Agrandissement simple. Seulement quand le monde 3D est dessiné sous 1080p (720p, 900p, résolution dynamique, l'image du GamePad).",
+    .upscalerFsrTip = "AMD FSR 1 : des contours plus nets quand le monde 3D est dessiné sous 1080p. Coûte environ 2,5 ms de GPU par image. Sans effet en 1080p. Va avec Netteté.",
+    .upscalerSgsrTip = "Snapdragon Game Super Resolution : une mise à l'échelle qui suit les contours, avec sa propre netteté douce. Par défaut. Coûte environ 0,9 ms de GPU par image. Sans effet en 1080p.",
     .bloom = "Halo lumineux (bloom)",
     .bloomHelp = "La lueur autour du ciel et des endroits lumineux, comme sur Wii U.\n"
         "Coûte un peu de temps GPU.",
     .blur = "Flou de distance",
     .blurHelp = "Les lieux lointains légèrement flous, comme sur Wii U.\n"
         "Coûte un peu de temps GPU.",
-    .fsr = "Upscaling et netteté FSR 1",
-    .fsrHelp = "Image plus nette et mise à l'échelle plus propre (AMD FSR 1). Sous la taille de la fenêtre (720p sur\n"
-        "1080p en dock, ou résolution dynamique) elle suit les contours ; à taille de fenêtre elle ne fait que\n"
-        "rendre l'image plus nette. Coûte du temps GPU.",
     // Picture tab: frame rate counter
     .fpsHeading = "Compteur de fps",
     .fpsOff = "Non",
@@ -1087,15 +1092,17 @@ const MenuTexts kMenuGerman = {
     .sharpenHigh = "Hoch",
     .sharpenOffTip = "Aus, wie das Spiel es zeichnet. Standard.",
     .sharpenTip = "Schärfere Details in der 3D-Welt; die Anzeige bleibt, wie sie ist. Bei jeder Auflösung. Kostet etwas GPU-Zeit (etwa 0,5 ms pro Bild).",
+    .upscalerLabel = "Hochskalierung:",
+    .upscalerStretch = "Strecken",
+    .upscalerStretchTip = "Einfaches Hochskalieren. Nur wenn die 3D-Welt unter 1080p gezeichnet wird (720p, 900p, dynamische Auflösung, das GamePad-Bild).",
+    .upscalerFsrTip = "AMD FSR 1: schärfere Kanten, wenn die 3D-Welt unter 1080p gezeichnet wird. Kostet etwa 2,5 ms GPU-Zeit pro Bild. Bei 1080p ohne Wirkung. Passt zu Schärfe.",
+    .upscalerSgsrTip = "Snapdragon Game Super Resolution: kantenbewusstes Hochskalieren mit eigener sanfter Schärfung. Standard. Kostet etwa 0,9 ms GPU-Zeit pro Bild. Bei 1080p ohne Wirkung.",
     .bloom = "Leuchten (Bloom)",
     .bloomHelp = "Das Leuchten um den Himmel und helle Orte, wie auf der Wii U.\n"
         "Kostet etwas GPU-Zeit.",
     .blur = "Ferne Unschärfe",
     .blurHelp = "Ferne Orte leicht unscharf, wie auf der Wii U.\n"
         "Kostet etwas GPU-Zeit.",
-    .fsr = "FSR-1-Hochskalierung und Schärfe",
-    .fsrHelp = "Schärferes Bild und sauberere Hochskalierung (AMD FSR 1). Unter der Fenstergröße (720p am Dock auf\n"
-        "1080p oder dynamische Auflösung) entlang der Kanten; in Fenstergröße nur Schärfen. Kostet GPU-Zeit.",
     // Picture tab: frame rate counter
     .fpsHeading = "Bildratenanzeige",
     .fpsOff = "Aus",
@@ -1267,15 +1274,17 @@ const MenuTexts kMenuItalian = {
     .sharpenHigh = "Alta",
     .sharpenOffTip = "Disattivata, come lo disegna il gioco. Predefinito.",
     .sharpenTip = "Dettagli più nitidi nel mondo 3D; l'interfaccia non cambia. A ogni risoluzione. Costa un po' di tempo di GPU (circa 0,5 ms per fotogramma).",
+    .upscalerLabel = "Upscaling:",
+    .upscalerStretch = "Allunga",
+    .upscalerStretchTip = "Ingrandimento semplice. Solo quando il mondo 3D è disegnato sotto 1080p (720p, 900p, risoluzione dinamica, l'immagine del GamePad).",
+    .upscalerFsrTip = "AMD FSR 1: bordi più nitidi quando il mondo 3D è disegnato sotto 1080p. Costa circa 2,5 ms di GPU per fotogramma. Nessun effetto a 1080p. Si abbina a Nitidezza.",
+    .upscalerSgsrTip = "Snapdragon Game Super Resolution: un upscaling che segue i bordi, con una propria nitidezza leggera. Predefinito. Costa circa 0,9 ms di GPU per fotogramma. Nessun effetto a 1080p.",
     .bloom = "Bagliore (bloom)",
     .bloomHelp = "Il bagliore intorno al cielo e ai luoghi luminosi, come su Wii U.\n"
         "Costa un po' di tempo di GPU.",
     .blur = "Sfocatura in lontananza",
     .blurHelp = "I luoghi lontani leggermente sfocati, come su Wii U.\n"
         "Costa un po' di tempo di GPU.",
-    .fsr = "Upscaling e nitidezza FSR 1",
-    .fsrHelp = "Immagine più nitida e ridimensionamento più pulito (AMD FSR 1). Sotto la dimensione della finestra (720p\n"
-        "in dock su 1080p, o risoluzione dinamica) segue i bordi; a dimensione piena rende solo più nitido. Costa tempo di GPU.",
     // Picture tab: frame rate counter
     .fpsHeading = "Contatore di fps",
     .fpsOff = "No",
@@ -1441,17 +1450,17 @@ const MenuTexts kMenuPortuguese = {
     .sharpenHigh = "Alta",
     .sharpenOffTip = "Desativada, como o jogo desenha. Padrão.",
     .sharpenTip = "Detalhes mais nítidos no mundo 3D; o HUD não muda. Em qualquer resolução. Custa um pouco de tempo de GPU (cerca de 0,5 ms por quadro).",
+    .upscalerLabel = "Upscale:",
+    .upscalerStretch = "Esticar",
+    .upscalerStretchTip = "Ampliação simples. Só quando o mundo 3D é desenhado abaixo de 1080p (720p, 900p, resolução dinâmica, a imagem do GamePad).",
+    .upscalerFsrTip = "AMD FSR 1: bordas mais nítidas quando o mundo 3D é desenhado abaixo de 1080p. Custa cerca de 2,5 ms de GPU por quadro. Sem efeito em 1080p. Combina com Nitidez.",
+    .upscalerSgsrTip = "Snapdragon Game Super Resolution: um upscale que respeita as bordas, com nitidez leve própria. Padrão. Custa cerca de 0,9 ms de GPU por quadro. Sem efeito em 1080p.",
     .bloom = "Brilho (bloom)",
     .bloomHelp = "O brilho em volta do céu e dos lugares claros, como no Wii U.\n"
         "Custa um pouco de tempo de GPU.",
     .blur = "Desfoque à distância",
     .blurHelp = "Lugares distantes levemente fora de foco, como no Wii U.\n"
         "Custa um pouco de tempo de GPU.",
-    .fsr = "Upscale e nitidez FSR 1",
-    .fsrHelp = "Imagem mais nítida e upscale mais limpo (AMD FSR 1). Abaixo do tamanho da janela (720p no modo TV em "
-        "1080p,\n"
-        "ou resolução dinâmica) faz o upscale seguindo as bordas; no tamanho da janela só aumenta a nitidez. "
-        "Custa tempo de GPU.",
     // Picture tab: frame rate counter
     .fpsHeading = "Contador de fps",
     .fpsOff = "Desligado",

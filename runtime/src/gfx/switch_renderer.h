@@ -37,11 +37,11 @@ void set_sharpen_level(int level);
 // at the per-draw guess alone (off, as before)
 bool fxaa_hud_marks();
 void set_fxaa_hud_marks(bool on);
-// FSR 1 in the present pass when the game's picture is smaller than the window (EASU: docked 720p -> 1080p, or
-// dynamic resolution below 1.0) or the same size (RCAS sharpening only): any thread, from the next frame. Test
-// option, off by default
-bool fsr();
-void set_fsr(bool on);
+// (local, item 7 phase 2) the upscaler: how the 3D scene is enlarged into the 1920x1080 picture when it is smaller
+// (720p, 900p, dynamic resolution, the GamePad picture in Off-TV Play), before sharpening and the HUD: 0 Stretch, 1 FSR 1
+// (EASU), 2 SGSR (the default); any thread, from the next frame. Saved (switchUpscaler)
+int upscaler();  // (local, item 7 phase 2) the scale-up below 1080p: 0 Stretch, 1 FSR 1, 2 SGSR
+void set_upscaler(int mode);
 // (local) Night mode: the present pass warms the picture and cuts blue light, at night_strength percent (10..100, in
 // steps of 10 in the menu); any thread, from the next frame. Saved (switchNightMode, switchNightStrength)
 bool night_mode();

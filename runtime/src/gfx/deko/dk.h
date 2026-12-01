@@ -181,6 +181,7 @@ struct Renderer {
         uint64_t fxaaPasses = 0;   // frames whose scene went through FXAA before the HUD (fxaa_scene)
         uint64_t filterSlotSwaps = 0;  // (local) filter results that kept the descriptor slots (no epoch bump)
         uint64_t sharpenPasses = 0;  // (local) frames whose scene was sharpened before the HUD (sharpen_scene)
+        uint64_t upscalePasses = 0;  // (local, item 7 phase 2) frames whose scene went through FSR 1 / SGSR (upscale_scene)
         uint64_t hudMarks = 0;     // ... whose HUD start was the game's mark, not the guess (draw.cpp, #58)
         uint64_t hudMarkMissed = 0;  // ... at the frame's end: its mark did not come (draw.cpp hud_mark_missed)
         // shader lane (shaders_dk.cpp; the worker's own figures are in ShaderStats)
@@ -203,7 +204,8 @@ void overlay_draw(ImDrawData* d, int ww, int wh);
 // ---- the renderer's own shaders (embedded DKSH, backend.cpp)
 // kDepthOnlyFs: an empty pixel shader for the game's depth-only draws (draw.cpp, WWHD_DK_DEPTH_ONLY)
 // kFxaaFs: edge smoothing before the HUD (fxaa_pass, dk_draw.h), with the present pass's vertex shader
-enum ShaderId { kTextVs, kTextFs, kImguiVs, kImguiFs, kDepthOnlyFs, kFxaaFs, kSharpenFs, kShaderCount };
+// kUpscaleFs: (local, item 7 phase 2) the upscaler before the HUD (upscale_pass: FSR 1 EASU, SGSR)
+enum ShaderId { kTextVs, kTextFs, kImguiVs, kImguiFs, kDepthOnlyFs, kFxaaFs, kSharpenFs, kUpscaleFs, kShaderCount };
 const DkShader* shader(ShaderId id);  // null if it did not load (logged)
 
 // the draw path times its stages: on the Switch the tick counter is read directly

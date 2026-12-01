@@ -214,6 +214,7 @@ void __libnx_exit(int rc) {
 #include "depth_fsh_dksh.h"
 #include "fxaa_fsh_dksh.h"
 #include "sharpen_fsh_dksh.h"
+#include "upscale_fsh_dksh.h"
 #include "imgui_fsh_dksh.h"
 #include "imgui_vsh_dksh.h"
 #include "present_fsh_dksh.h"
@@ -360,7 +361,7 @@ void load_shaders() {
         {text_vsh_dksh, text_vsh_dksh_size, "text_vsh"},          {text_fsh_dksh, text_fsh_dksh_size, "text_fsh"},
         {imgui_vsh_dksh, imgui_vsh_dksh_size, "imgui_vsh"},       {imgui_fsh_dksh, imgui_fsh_dksh_size, "imgui_fsh"},
         {depth_fsh_dksh, depth_fsh_dksh_size, "depth_fsh"},        {fxaa_fsh_dksh, fxaa_fsh_dksh_size, "fxaa_fsh"},
-        {sharpen_fsh_dksh, sharpen_fsh_dksh_size, "sharpen_fsh"},
+        {sharpen_fsh_dksh, sharpen_fsh_dksh_size, "sharpen_fsh"},      {upscale_fsh_dksh, upscale_fsh_dksh_size, "upscale_fsh"},
     };
     size_t bytes = 0;
     int ok = 0;
@@ -691,18 +692,17 @@ gfxsw::PictureGrade picture_grade() {
 // the picture adjustments and, for an sRGB TV format, sRGB encoding (as gfx/gl present)
 struct PresentUbo {  // present_fsh.glsl, std140
     float grade[4];
-    int32_t encode[4];  // x: encode as sRGB (sRGB TV format); y: the image is sRGB (sampling decoded it); z: FSR 1 (1 EASU, 2 RCAS)
+    int32_t encode[4];  // x: encode as sRGB (sRGB TV format); y: the image is sRGB (sampling decoded it); z: unused (was FSR 1)
 };
 // where the picture went in the window (GamePad touch, gfxsw::gamepad_touch): x, y, w, h; w 0 while the
 // GamePad picture is not the one shown
 std::atomic<int> g_padRect[4] = {0, 0, 0, 0};
 std::atomic<bool> g_gamepadView{true};  // the GamePad picture (the controller acts as the GamePad by default)
-std::atomic<bool> g_fsr{false};  // FSR 1's EASU for a picture smaller than the window (gfxsw::fsr)
 // (local) Night mode (gfxsw::night_mode): a warm tint with less blue in the present pass, its strength in percent
 std::atomic<bool> g_nightOn{false};
 std::atomic<int> g_nightStrength{50};
 std::atomic<bool> g_gamepadPip{false};  // the GamePad picture in a corner of the TV's (gfxsw::gamepad_pip)
-// FSR's taps expect values in 0..1 and the exposure after them (present_fsh.glsl): UNORM and sRGB pictures only.
+// the scene filters' taps expect values in 0..1 (FXAA, sharpening, the upscaler): UNORM and sRGB pictures only.
 // (FormatInfo::FLOAT is the type the shader sees: UNORM, SNORM and float formats alike)
 bool unorm_picture(const Surface& s) {
     if (s.fmt.kind != FormatInfo::FLOAT || (s.format & 0x200)) return false;  // integer, or SNORM (GX2 flag 0x200)
@@ -734,22 +734,12 @@ bool draw_picture(const PresentSource& src, bool capture, bool corner = false) {
     if (!u) return false;
     const gfxsw::PictureGrade g = picture_grade();
     const bool encode = R.tvSrgb.load(std::memory_order_relaxed);
-    // a picture of the window's size is copied pixel for pixel; others are filtered (or, with FSR, upscaled by EASU
-    // when the picture is smaller than its place in the window)
+    // a picture of the window's size is copied pixel for pixel; others are filtered. (local, item 7 phase 2) FSR 1
+    // moved before the HUD (the upscaler, surfaces.cpp upscale_scene): with it the picture comes here at full size
     const bool exact = src.pw == uint32_t(w) && src.ph == uint32_t(h);
-    const bool unorm = unorm_picture(*src.surface);
-    // (local, item 7) EASU only: RCAS alone at the window's size gave way to Sharpening (sharpen_scene, before the HUD)
-    const int fsr = g_fsr.load(std::memory_order_relaxed) && unorm && src.pw < uint32_t(w) && src.ph < uint32_t(h) ? 1 : 0;
-    static int fsrLogged = -1;
-    if (!corner && fsr != fsrLogged) {
-        fsrLogged = fsr;
-        LOG("[dk] present: FSR 1 %s (%s picture %ux%u%s in %dx%d)",
-            fsr == 1 ? "EASU upscale" : fsr == 2 ? "RCAS sharpening" : "not applied", pad ? "GamePad" : "TV", src.pw, src.ph,
-            unorm ? "" : ", not UNORM", w, h);
-    }
     // (local) encode.w: Night mode's strength in percent (0: off; never in captures, so debug pictures keep the game's colours)
     const int night = !capture && g_nightOn.load(std::memory_order_relaxed) ? g_nightStrength.load(std::memory_order_relaxed) : 0;
-    PresentUbo p{{g.exposure, g.contrast, g.saturation, g.gamma}, {encode ? 1 : 0, src.srgb ? 1 : 0, fsr, night}};
+    PresentUbo p{{g.exposure, g.contrast, g.saturation, g.gamma}, {encode ? 1 : 0, src.srgb ? 1 : 0, 0, night}};
     memcpy(u.cpu, &p, sizeof p);
     static int encoded = -1;
     if (!pad && int(encode) * 2 + int(src.srgb) != encoded) {
@@ -1412,12 +1402,14 @@ void frame_stats() {
             (unsigned long long)ds.samplerEvictions, (unsigned long long)g_hitches);
         LOG("[dk] internal resolution %.2f (requested %.2f; dynamic %s); %llu render targets resampled, %llu from kept "
             "images (%zu MiB kept); HUD at full resolution in %.0f%% of frames; FXAA %s, in %.0f%% of frames (at the "
-            "game's HUD start in %.0f%%, at the frame's end in %.0f%%%s); sharpening %d, in %.0f%% of frames; filter results with their slots kept %.0f%% of frames",
+            "game's HUD start in %.0f%%, at the frame's end in %.0f%%%s); sharpening %d, in %.0f%% of frames; upscaler %s, "
+            "FSR 1 / SGSR in %.0f%% of frames; filter results with their slots kept %.0f%% of frames",
             double(res_scale()), double(requested_res_scale()), dynamicRes.on ? "on" : "off", (unsigned long long)p.rescales,
             (unsigned long long)p.poolHits, rescale_pool_bytes() >> 20, 100.0 * perFrame(p.hudSwitches),
             fxaa_enabled() ? "on" : "off", 100.0 * perFrame(p.fxaaPasses), 100.0 * perFrame(p.hudMarks),
             100.0 * perFrame(p.hudMarkMissed), hud_marks_on() ? "" : ", marks off", sharpen_level(),
-            100.0 * perFrame(p.sharpenPasses), 100.0 * perFrame(p.filterSlotSwaps));
+            100.0 * perFrame(p.sharpenPasses), upscaler_name(upscaler()), 100.0 * perFrame(p.upscalePasses),
+            100.0 * perFrame(p.filterSlotSwaps));
         {  // (this fork, #37) what grows over a long session: malloc in use against its arena, and the containers
             // (this fork) no mallinfo here: it walks every free chunk with malloc's lock held, stalling every
             // allocating thread, and the heap fragments as the game plays (console, 10 min warp tour: 2,300 ->
@@ -1555,6 +1547,58 @@ bool sharpen_pass(const SurfaceImage& src, const SurfaceImage& dst, bool linear,
     dkCmdBufBindShaders(R.cmd, DkStageFlag_GraphicsMask, sh, 2);
     const DkBufExtents ubo = {u.gpu, kUboSize};
     dkCmdBufBindUniformBuffers(R.cmd, DkStage_Fragment, 0, &ubo, 1);
+    const DkResHandle tex = dkMakeTextureHandle(src.imageId, kPresentLinearSamplerId);
+    dkCmdBufBindTextures(R.cmd, DkStage_Fragment, 0, &tex, 1);
+    dkCmdBufBindVtxAttribState(R.cmd, nullptr, 0);
+    dkCmdBufBindVtxBufferState(R.cmd, nullptr, 0);
+    dkCmdBufDraw(R.cmd, DkPrimitive_Triangles, 3, 1, 0, 0);
+    return true;
+}
+
+// ---- (local, item 7 phase 2) the upscaler: how the 3D scene is enlarged into the 1920x1080 picture when it is
+// smaller (720p, 900p, dynamic resolution below the level, the GamePad's picture in Off-TV Play): 0 Stretch (the 2D
+// engine's bilinear blit, as before), 1 FSR 1 (EASU), 2 SGSR 1 (the default: the owner's pick by eye, 1 Dec 2026).
+// GPU a frame at sea_totg, 720p and 900p: Stretch ~0.35 ms, SGSR ~0.9, FSR 1 ~2.5. switchUpscaler, the Video tab
+std::atomic<int> g_upscaler{2};
+int upscaler() { return g_upscaler.load(std::memory_order_relaxed); }
+const char* upscaler_name(int mode) {
+    static const char* const kNames[] = {"Stretch", "FSR 1", "SGSR"};
+    return kNames[std::clamp(mode, 0, 2)];
+}
+void set_upscaler(int mode) {
+    mode = std::clamp(mode, 0, 2);
+    if (g_upscaler.exchange(mode) != mode) LOG("[dk] upscaler %s (from the next frame)", upscaler_name(mode));
+}
+// one full-screen triangle (present_vsh) through upscale_fsh, from the scene's image src into all of dst (larger)
+bool upscale_pass(const SurfaceImage& src, const SurfaceImage& dst, bool linear, int mode) {
+    if (!g_presentOk || !g_shaderOk[kUpscaleFs] || !src.valid || !dst.valid || mode < 1) return false;
+    constexpr uint32_t kUboSize = 256;
+    StreamAlloc u = stream_alloc(kUboSize, DK_UNIFORM_BUF_ALIGNMENT);
+    if (!u) return false;
+    const int32_t m[4] = {mode, linear ? 1 : 0, 0, 0};  // upscale_fsh.glsl, std140
+    memcpy(u.cpu, m, sizeof m);
+    if (g_traceFrame)
+        trace_event("upscale %ux%u -> %ux%u (%s)", src.pw, src.ph, dst.pw, dst.ph, upscaler_name(mode));
+    gpu_pass_mark(mode == 1 ? "upscale FSR 1" : "upscale SGSR", nullptr, nullptr);
+    forget_state();  // the game's next draw binds its targets and state again
+    // the scene (and FXAA's pass) complete, the texture cache current
+    sync_barrier(DkBarrier_Fragments, DkInvalidateFlags_Image, SyncWhy::ReadAfterWrite);
+    commit_descriptors();
+    static const DkViewportSwizzle kIdentity = {DkSwizzle_PositiveX, DkSwizzle_PositiveY, DkSwizzle_PositiveZ,
+                                                DkSwizzle_PositiveW};
+    dkCmdBufSetViewportSwizzles(R.cmd, 0, &kIdentity, 1);
+    dkCmdBufSetPrimitiveRestart(R.cmd, false, 0);
+    DkImageView color;
+    dkImageViewDefaults(&color, &dst.image);
+    const DkImageView* colors[] = {&color};
+    dkCmdBufBindRenderTargets(R.cmd, colors, 1, nullptr);
+    bind_pass_state(false, false);
+    set_view(0, 0, dst.pw, dst.ph);
+    const DkShader* sh[] = {&g_presentShaders[0], &g_shaders[kUpscaleFs]};
+    dkCmdBufBindShaders(R.cmd, DkStageFlag_GraphicsMask, sh, 2);
+    const DkBufExtents ubo = {u.gpu, kUboSize};
+    dkCmdBufBindUniformBuffers(R.cmd, DkStage_Fragment, 0, &ubo, 1);
+    // linear: SGSR's base colour is the bilinear sample at the pixel's centre (EASU gathers, the filter is unused)
     const DkResHandle tex = dkMakeTextureHandle(src.imageId, kPresentLinearSamplerId);
     dkCmdBufBindTextures(R.cmd, DkStage_Fragment, 0, &tex, 1);
     dkCmdBufBindVtxAttribState(R.cmd, nullptr, 0);
@@ -2352,15 +2396,13 @@ bool gamepad_view() { return gfxdk::g_gamepadView.load(std::memory_order_relaxed
 void set_gamepad_view(bool on) {
     if (gfxdk::g_gamepadView.exchange(on) != on) LOG("[dk] window: %s picture asked for", on ? "GamePad" : "TV");
 }
-bool fsr() { return gfxdk::g_fsr.load(std::memory_order_relaxed); }
+int upscaler() { return gfxdk::upscaler(); }  // (local, item 7 phase 2)
 int async_copy_spin_us() { return int(gfxdk::g_copySpinUs.load(std::memory_order_relaxed)); }
 void set_async_copy_spin_us(int us) {
     gfxdk::g_copySpinUs = uint32_t(std::clamp(us, 0, 2000));
     LOG("[dk] A/B: async copy spin %d us from frame %llu", async_copy_spin_us(), (unsigned long long)gfxdk::R.frame + 1);
 }
-void set_fsr(bool on) {
-    if (gfxdk::g_fsr.exchange(on) != on) LOG("[dk] present: FSR 1 %s", on ? "on" : "off");
-}
+void set_upscaler(int mode) { gfxdk::set_upscaler(mode); }
 bool night_mode() { return gfxdk::g_nightOn.load(std::memory_order_relaxed); }
 void set_night_mode(bool on) {
     if (gfxdk::g_nightOn.exchange(on) != on) LOG("[dk] present: Night mode %s", on ? "on" : "off");

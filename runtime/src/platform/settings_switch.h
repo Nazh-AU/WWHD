@@ -64,7 +64,7 @@ constexpr const char* kKeyFxaa = "switchFxaa";                   // gfxsw::fxaa 
 constexpr const char* kKeyNightMode = "switchNightMode";  // (local) Night mode on ("1") or off (gfxsw::night_mode)
 constexpr const char* kKeyNightStrength = "switchNightStrength";  // (local) its strength in percent, 10..100
 constexpr const char* kKeySharpen = "switchSharpen";  // (local, item 7) sharpening before the HUD: 0 off (the default) to 3 High
-constexpr const char* kKeyFsr = "switchFsr";  // FSR 1 in the present pass (gfxsw::fsr), a developer option, off by default
+constexpr const char* kKeyUpscaler = "switchUpscaler";  // (local, item 7 phase 2) the scale-up below 1080p: 0 Stretch, 1 FSR 1, 2 SGSR (the default)
 constexpr const char* kKeyBloom = "switchBloom";                 // gfxsw::bloom
 constexpr const char* kKeyDistanceBlur = "switchDistanceBlur";  // gfxsw::distance_blur
 // which Wii U controller the Switch controller is (Debug section): single (the GamePad, single screen; the default),

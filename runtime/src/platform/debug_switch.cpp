@@ -259,10 +259,11 @@ debugsrv::Reply res(const debugsrv::Args& a) {
              dyn ? "on" : "off");
     return debugsrv::ok(buf);
 }
-// "fsr [0|1]": FSR 1 in the present pass (gfxsw::set_fsr), not saved
-debugsrv::Reply fsr(const debugsrv::Args& a) {
-    if (!a.empty()) gfxsw::set_fsr(a[0] != "0");
-    return debugsrv::ok(std::string("fsr ") + (gfxsw::fsr() ? "on" : "off"));
+// (local, item 7 phase 2) "upscaler [0-2]": the Video tab's upscaler (Stretch, FSR 1, SGSR), not saved
+debugsrv::Reply upscaler(const debugsrv::Args& a) {
+    if (!a.empty()) gfxsw::set_upscaler(atoi(a[0].c_str()));
+    static const char* const kNames[] = {"stretch", "fsr", "sgsr"};
+    return debugsrv::ok(std::string("upscaler ") + kNames[std::clamp(gfxsw::upscaler(), 0, 2)]);
 }
 // "fxaa [0|1]": the Picture tab's edge smoothing (gfxsw::set_fxaa), not saved (a known picture change for lockstep.py)
 debugsrv::Reply fxaa(const debugsrv::Args& a) {
@@ -582,7 +583,7 @@ void start() {
     debugsrv::add_command("res", "res [scale] [dyn 0|1]  internal resolution 0.5..2, from the next frame (test; not saved)", res);
     debugsrv::add_command("bloom", "bloom [0|1]            the Switch tab's Bloom (not saved)", bloom);
     debugsrv::add_command("blur", "blur [0|1]             the Switch tab's Distance blur (not saved)", blur);
-    debugsrv::add_command("fsr", "fsr [0|1]              FSR 1 in the present pass (not saved)", fsr);
+    debugsrv::add_command("upscaler", "upscaler [0-2]         scale-up below 1080p (stretch, fsr, sgsr; not saved)", upscaler);
     debugsrv::add_command("fxaa", "fxaa [0|1]             edge smoothing (FXAA, not saved)", fxaa);
     debugsrv::add_command("sharpen", "sharpen [0-3]          sharpening before the HUD (off, low, medium, high; not saved)", sharpen);
     debugsrv::add_command("stall", "stall <ms> [core] [n] [gap]  spin above the game threads (audio guard tests)", stall);

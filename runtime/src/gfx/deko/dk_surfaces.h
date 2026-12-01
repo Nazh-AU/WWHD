@@ -326,9 +326,9 @@ void rescale_surface(Surface* s, float scale, bool keepContents, bool keepOld = 
 bool fit_scale(Surface* s, bool keepContents, bool force = false);
 // fit_scale would leave s as it is (its scale is the one it should have now): draw.cpp's target memo (WWHD_DK_TARGET_MEMO2)
 bool scale_settled(const Surface* s);
-// FXAA on the TV picture's scene before the HUD is drawn into it (draw.cpp's HUD switch, issue #21): at a lower
-// internal resolution the scene goes to the full-size image through FXAA instead of the 2D engine's upscale; at
-// full resolution it goes through FXAA into a kept image of the same size, which takes the buffer's place.
+// FXAA on the TV picture's scene before the HUD is drawn into it (draw.cpp's HUD switch, issue #21): (local, item 7
+// phase 2) at the scene's own size, before the upscaler, into a kept image of the same size, which takes the
+// buffer's place.
 // Once a frame; false when it did not run (the shader did not load, or out of memory: the scene as it was)
 bool fxaa_scene(Surface* tv);
 // one FXAA pass (backend.cpp): src sampled at its own grid, drawn over all of dst; linear: the samples are linear
@@ -343,6 +343,15 @@ bool scene_filters_on();
 bool unorm_surface(const Surface& s);
 bool sharpen_pass(const SurfaceImage& src, const SurfaceImage& dst, bool linear, int level);
 bool sharpen_scene(Surface* tv);
+// (local, item 7 phase 2) the upscaler (backend.cpp): 0 Stretch, 1 FSR 1, 2 SGSR; one pass from the scene's image src
+// into dst (larger; forgets the draw state); the scene enlarged to the picture's size once a frame (surfaces.cpp: true
+// when it is at that size now), and the same filters at the frame's end for a frame without the HUD switch
+int upscaler();
+const char* upscaler_name(int mode);
+void set_upscaler(int mode);
+bool upscale_pass(const SurfaceImage& src, const SurfaceImage& dst, bool linear, int mode);
+bool upscale_scene(Surface* tv);
+void upscale_at_end(Surface* tv);
 size_t rescale_pool_bytes();      // images a rescale let go, kept for the next one (stats)
 
 // once per frame from begin_commands: retire freed descriptor slots and images the GPU is done with
