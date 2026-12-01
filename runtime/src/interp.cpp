@@ -1788,8 +1788,9 @@ extern "C" void hook_027F5018(Cpu* c) {
 // Per-frame function (0203593C): WWHD's own per-frame systems (HD menus, system UI, lighting setup)
 // around the loop body. On hold passes the whole frame is held back and only redrawn, so these
 // systems stay in step with the game logic at 30 steps per second.
+namespace envlight { void pass_start(bool logic); }  // (this fork, option B) interp_envlight.cpp
 namespace interp {
-void fx_pass_start();          // interp_fx.cpp: puts back the values drawn blended
+void fx_pass_start();         // interp_fx.cpp: puts back the values drawn blended
 void fx_anm_settle(Cpu* c);    // interp_fx.cpp: material animations exact again before a logic pass
 void fx_hold_blend(float t);   // interp_fx.cpp: blended hold pass: logic-time effect blends at t
 void fx_ss_reset();
@@ -2427,6 +2428,7 @@ extern "C" void hook_0203593C(Cpu* c) {
         fx_ss_reset();
         reticle_reset();
     }
+    envlight::pass_start(!enabled() || !g_hold_next);  // (this fork, option B) a logic pass follows or not
     if (!enabled() || !g_hold_next) {
         g_logic_steps++;
         true60_test::logic_step(g_logic_steps);

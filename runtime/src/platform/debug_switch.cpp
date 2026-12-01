@@ -42,6 +42,7 @@ namespace pgo { void register_commands(); }
 #include "settings_switch.h"
 
 namespace render { uint64_t frame_count(); }
+namespace envlight { void request(int mode); std::string describe(); }  // (this fork, option B) interp_envlight.cpp
 
 #ifdef WWHD_HEAP_CENSUS
 namespace heap_census {
@@ -442,6 +443,10 @@ debugsrv::Reply noao(const debugsrv::Args& a) {
     if (!a.empty()) gfxsw::set_skip_ao(atoi(a[0].c_str()) != 0);
     return debugsrv::ok(std::string("noao ") + (gfxsw::skip_ao() ? "1" : "0"));
 }
+debugsrv::Reply envlight_cmd(const debugsrv::Args& a) {
+    if (!a.empty()) envlight::request(atoi(a[0].c_str()));
+    return debugsrv::ok(envlight::describe());
+}
 debugsrv::Reply miiverse(const debugsrv::Args& a) {
     if (!a.empty()) hle_olv::set_parked(atoi(a[0].c_str()) == 0);  // miiverse 0 = the thread stopped
     return debugsrv::ok(std::string("miiverse ") + (hle_olv::parked() ? "0 (parked)" : "1 (running, 1 ms nap per step)"));
@@ -564,6 +569,8 @@ void start() {
     debugsrv::add_command("aniso", "aniso [1|2|4|8|16]    anisotropic filtering level (not saved)", aniso);
     debugsrv::add_command("noao", "noao [0|1]             (test) skip the ambient-occlusion pass", noao);
     debugsrv::add_command("miiverse", "miiverse [0|1]         (test) 0 parks the Miiverse thread", miiverse);
+    debugsrv::add_command("envlight", "envlight [0|1|2]       (test) in-between passes' light sets: 0 off, 1 reuse, 2 check",
+                          envlight_cmd);
     debugsrv::add_command("profile", "profile [s] | status   sample the main and render threads (logs/prof_*.samples)",
                           profile);
     debugsrv::add_command("dspguard", "dspguard [0|1]         the game's DSP-overload guard: 1 its own, 0 off", dspguard);

@@ -635,11 +635,12 @@ uint64_t origin_step() { return g_origin_step; }
 // debug: WWHD_TEVLOG=path: dScnKy_env_light_c::settingTevStruct (025626A4) calls: step, full, type (r4), tevStr (r6)
 extern "C" void f_025626A4_orig(Cpu* c);
 void interp_tevstr_keep(uint32_t tevstr);
+namespace envlight { void setting(Cpu* c, void (*orig)(Cpu*)); }  // interp_envlight.cpp
 extern "C" void hook_025626A4(Cpu* c) {
     static FILE* f = getenv("WWHD_TEVLOG") ? fopen(getenv("WWHD_TEVLOG"), "w") : nullptr;
     if (f) fprintf(f, "%llu %d %d %08X %08X %08X\n", (unsigned long long)interp::logic_steps(), interp::hold_pass() ? 0 : 1, (int)c->r[4], c->r[5], c->r[6], c->lr);
     interp_tevstr_keep(c->r[6]);  // (interp.cpp: passes without logic leave it as the step's logic left it)
-    f_025626A4_orig(c);
+    envlight::setting(c, f_025626A4_orig);  // (this fork, option B: in-between passes may reuse the logic pass's)
 }
 void interp_exact_cull(Cpu* c, void (*orig)(Cpu*));  // interp.cpp
 // debug: WWHD_CULLLOG=path: fopAcM_cullingCheck (025D6CE8): step, full, actor, result
