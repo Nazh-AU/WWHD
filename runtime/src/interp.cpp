@@ -2075,10 +2075,23 @@ static int sticky_steps() {
     return v;
 }
 static int g_sticky_n = 0, g_sticky_up = 0;
+static std::atomic<int> g_dr_planned{0};  // (local, item 10) the in-between frames plan_step chose for the step
+static std::atomic<int> g_dr_fit{0};      // (local, item 10) and the count that fitted, before the sticky count
+static std::atomic<bool> g_dr_retry{false};  // (local, item 10) the resolution stepped down: try what fits at once
+static std::atomic<uint64_t> g_dr_steps[5];  // (local, item 10) paced steps by the frames they drew (1..4)
 static uint64_t g_sticky_drops = 0, g_sticky_rises = 0;
 static int sticky_in_between(int n) {
     const int steps = sticky_steps();
     if (steps <= 0) return n;
+    // (local, item 10) dynamic resolution stepped down: the count that fits now, without waiting for 30 steps in a row
+    // (near the GPU's limit, drawing fewer frames makes each read heavier, so the count would stay low: Forbidden
+    // Woods at 900p holds 120 fps started there, but stayed at 90 when stepped down to)
+    if (g_dr_retry.exchange(false, std::memory_order_relaxed) && n > g_sticky_n) {
+        g_sticky_rises++;
+        g_sticky_n = n;
+        g_sticky_up = 0;
+        return n;
+    }
     if (g_sticky_n <= 0 || n < g_sticky_n) {  // fewer fit: at once
         g_sticky_drops += g_sticky_n > 0 && n < g_sticky_n;
         g_sticky_n = n;
@@ -2108,9 +2121,11 @@ static int plan_step() {
         if (g_even_pacing && present_vsync() && display_hz() > 0 && !g_display_vrr.load(std::memory_order_relaxed) &&
             !uneven_90())
             n = pacing::even_in_between(n, int(std::lround(display_hz() * std::chrono::duration<double>(kPacedStep).count())));
+        g_dr_fit.store(n, std::memory_order_relaxed);  // (local, item 10) what fits, before the sticky count
         n = sticky_in_between(n);  // (local, 120 fps)
         g_paced_planned += n;
     }
+    g_dr_planned.store(n, std::memory_order_relaxed);  // (local, item 10) the count dynamic resolution compares against
     if (g_exact_step) n = pacing::exact_step_holds(g_step_capacity, false, g_resume_step);
     g_step_holds = 0;
     return n;
@@ -2118,6 +2133,7 @@ static int plan_step() {
 // a paced step ended after `holds` in-between frames
 static void paced_step_done(int holds) {
     const int n = g_step_capacity;
+    g_dr_steps[std::clamp(holds + 1, 1, 4)].fetch_add(1, std::memory_order_relaxed);  // (local, item 10)
     g_paced_holds += holds;
     g_paced_possible += n;
     g_paced_steps++;
@@ -2242,7 +2258,41 @@ std::string pass_cpu_report() {
     g_pass_cpu = PassCpu{};
     return b;
 }
+// (local, item 10) the main thread's CPU time per pass for dynamic resolution, from one pass start to the next (the
+// painter included, unlike PassTimer), logic and in-between passes apart; and the step start (a logic pass begins),
+// where a change of the internal resolution waits so that all frames of a step are drawn at one level
+std::atomic<float> g_dr_logic_ms{0}, g_dr_hold_ms{0};
+void dynres_pass_start(bool logic) {
+    static double last = -1;
+    static bool lastLogic = true;
+    const double now = thread_cpu_ms();
+    if (last >= 0) {
+        std::atomic<float>& a = lastLogic ? g_dr_logic_ms : g_dr_hold_ms;
+        const float v = a.load(std::memory_order_relaxed), s = float(now - last);
+        // a running average (a single long pass, a load, counts at most four times the average)
+        a.store(v > 0 ? v * 0.9f + std::min(s, 4 * v) * 0.1f : s, std::memory_order_relaxed);
+    }
+    last = now;
+    lastLogic = logic;
+    if (logic) gx2::step_start();
+}
 }  // namespace
+// (local, item 10) for dynamic resolution (gfx/deko/backend.cpp)
+int dynres_in_between_cap() { return paced() && interp_on() && !fps40() ? std::max(0, in_between()) : 0; }
+bool dynres_allowed(int n) {
+    if (n <= 1) return true;
+    if (g_even_pacing && present_vsync() && display_hz() > 0 && !g_display_vrr.load(std::memory_order_relaxed) && !uneven_90())
+        return pacing::even_in_between(n, int(std::lround(display_hz() * std::chrono::duration<double>(kPacedStep).count()))) == n;
+    return true;
+}
+int dynres_planned() { return g_dr_planned.load(std::memory_order_relaxed); }
+int dynres_fit() { return g_dr_fit.load(std::memory_order_relaxed); }
+void dynres_retry() { g_dr_retry.store(true, std::memory_order_relaxed); }
+void dynres_steps(uint64_t out[5]) {
+    for (int i = 0; i < 5; i++) out[i] = g_dr_steps[i].load(std::memory_order_relaxed);
+}
+float dynres_logic_ms() { return g_dr_logic_ms.load(std::memory_order_relaxed); }
+float dynres_hold_ms() { return g_dr_hold_ms.load(std::memory_order_relaxed); }
 }  // namespace interp
 
 static void fader_between_passes();  // debug (WWHD_INTERP_FADER_TRACE), below
@@ -2320,6 +2370,7 @@ extern "C" void hook_0203593C(Cpu* c) {
     perf::game_frame();
     fx_pass_start();
     if (enabled() && !g_hold_next) fx_anm_settle(c);  // (a logic pass follows)
+    dynres_pass_start(!enabled() || !g_hold_next);       // (local, item 10) main-thread CPU per pass, the step start
     ss::service(c);  // save states: exact values are back in guest memory, all other threads idle
     interp::NativeResumeBoundaryIssuer::after_service(c); // before any resumed native/game service
     mods::cheats_service();

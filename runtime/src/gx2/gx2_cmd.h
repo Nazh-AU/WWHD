@@ -62,6 +62,9 @@ enum Op : uint32_t {
     // (local, diagnostic) host-only, never recorded: a late-read check (late_read_diag.h; payload: kind, address,
     // size, hash low, hash high, pass)
     OP_LATE_CHECK,
+    // (local, item 10) host-only, never recorded: a logic pass begins (a step start); no payload. A pending change of
+    // the internal resolution (dynamic resolution) takes effect here, before the logic frame's first command
+    OP_STEP_START,
     OP_COUNT
 };
 

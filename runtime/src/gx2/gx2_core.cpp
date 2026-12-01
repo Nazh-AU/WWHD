@@ -1058,6 +1058,11 @@ static void emit_host(Op op, std::initializer_list<uint32> payload) {
     std::lock_guard<std::recursive_mutex> lk(g_exec_mutex);
     host::with_autorelease_pool([&] { execute_one(op, payload.begin(), (uint32)payload.size()); });
 }
+// (local, item 10) gx2.h
+void (*g_step_start_hook)() = nullptr;
+void step_start() {
+    if (g_step_start_hook) emit_host(OP_STEP_START, {});
+}
 // (local, diagnostic) late_read_diag.cpp: an OP_LATE_CHECK in front of the command it checks
 void emit_late_check(const uint32_t* payload, uint32_t n) {
     if (!g_render_thread) return;  // (executed at once: nothing can change in between)
@@ -1221,6 +1226,9 @@ static void execute_one(Op op, const uint32* p, uint32 n) {
         return;
     case OP_CALL: execute_op(op, p, n); return;
     case OP_LATE_CHECK: late_diag_check(p, n); return;  // (local, diagnostic) WWHD_LATE_READ_DIAG
+    case OP_STEP_START:  // (local, item 10)
+        if (g_step_start_hook) g_step_start_hook();
+        return;
     case OP_SET_REGS: case OP_SET_PROJ_REGS: case OP_SET_REG_PAIRS: kind = rprof::kOpRegs; break;
     case OP_DRAW: case OP_DRAW_INDEXED: kind = rprof::kOpDraw; rprof::classify_draw(); break;
     case OP_CLEAR_COLOR: case OP_CLEAR_DEPTH: case OP_CLEAR_BUFFERS: kind = rprof::kOpClear; break;

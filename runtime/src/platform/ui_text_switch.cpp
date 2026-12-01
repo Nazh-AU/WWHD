@@ -512,7 +512,7 @@ const MenuTexts kMenuEnglish = {
         "they apply by themselves when the console is docked or undocked.\n"
         "The 3D scene is drawn at the size chosen; the picture on screen is always 1920x1080.",
     .dynamicRes = "Dynamic resolution",
-    .dynamicResHelp = "Lowers the 3D resolution while the GPU cannot hold 30 fps, and raises it again when it can.",
+    .dynamicResHelp = "Only at 900p and 1080p. Lowers the 3D resolution, not below 720p, when the GPU alone keeps the game from the next frame rate (60, 90 or 120 fps), and raises it again when there is room. Never lowers it when the CPU is the limit.",
     .appliesDocked = "Applies when the console is docked.",
     .appliesHandheld = "Applies when the console is in handheld mode.",
     .resNow = "3D scene now: %ux%u.",
@@ -678,8 +678,7 @@ const MenuTexts kMenuSpanish = {
         "se aplican solas al poner o quitar la consola de la base.\n"
         "La escena 3D se dibuja al tamaño elegido; la imagen en pantalla es siempre de 1920x1080.",
     .dynamicRes = "Resolución dinámica",
-    .dynamicResHelp = "Baja la resolución 3D mientras la GPU no puede mantener 30 fps, y la vuelve a subir cuando "
-        "puede.",
+    .dynamicResHelp = "Solo a 900p y 1080p. Baja la resolución 3D, nunca por debajo de 720p, cuando solo la GPU impide alcanzar la siguiente tasa de fotogramas (60, 90 o 120 fps), y la vuelve a subir cuando hay margen. Nunca la baja si el límite es la CPU.",
     .appliesDocked = "Se aplica cuando la consola está en la base.",
     .appliesHandheld = "Se aplica cuando la consola está en modo portátil.",
     .resNow = "Escena 3D ahora: %ux%u.",
@@ -859,7 +858,7 @@ const MenuTexts kMenuFrench = {
         "elles s'appliquent d'elles-mêmes quand la console est posée sur la station ou retirée.\n"
         "La scène 3D est dessinée à la taille choisie ; l'image à l'écran est toujours en 1920x1080.",
     .dynamicRes = "Résolution dynamique",
-    .dynamicResHelp = "Baisse la résolution 3D tant que le GPU ne tient pas 30 fps, et la remonte quand il le peut.",
+    .dynamicResHelp = "Seulement en 900p et 1080p. Baisse la résolution 3D, jamais sous 720p, quand seul le GPU empêche d'atteindre la fréquence d'images suivante (60, 90 ou 120 fps), et la remonte quand il y a de la marge. Ne la baisse jamais quand la limite est le CPU.",
     .appliesDocked = "S'applique quand la console est sur la station.",
     .appliesHandheld = "S'applique quand la console est en mode portable.",
     .resNow = "Scène 3D actuelle : %ux%u.",
@@ -1041,8 +1040,7 @@ const MenuTexts kMenuGerman = {
         "sie gelten von selbst, wenn die Konsole in die Station gestellt oder herausgenommen wird.\n"
         "Die 3D-Szene wird in der gewählten Größe gezeichnet; das Bild auf dem Bildschirm ist immer 1920x1080.",
     .dynamicRes = "Dynamische Auflösung",
-    .dynamicResHelp = "Senkt die 3D-Auflösung, solange die GPU keine 30 fps halten kann, und hebt sie wieder an, "
-        "sobald sie es kann.",
+    .dynamicResHelp = "Nur bei 900p und 1080p. Senkt die 3D-Auflösung, nie unter 720p, wenn allein die GPU die nächste Bildrate (60, 90 oder 120 fps) verhindert, und hebt sie wieder an, wenn Luft ist. Senkt sie nie, wenn die CPU die Grenze ist.",
     .appliesDocked = "Gilt, wenn die Konsole in der Station steht.",
     .appliesHandheld = "Gilt, wenn die Konsole im Handheld-Modus ist.",
     .resNow = "3D-Szene jetzt: %ux%u.",
@@ -1222,8 +1220,7 @@ const MenuTexts kMenuItalian = {
         "si applicano da sole quando la console viene messa nella base o tolta.\n"
         "La scena 3D viene disegnata alla dimensione scelta; l'immagine sullo schermo è sempre 1920x1080.",
     .dynamicRes = "Risoluzione dinamica",
-    .dynamicResHelp = "Abbassa la risoluzione 3D finché la GPU non riesce a tenere 30 fps, e la rialza quando ci "
-        "riesce.",
+    .dynamicResHelp = "Solo a 900p e 1080p. Abbassa la risoluzione 3D, mai sotto 720p, quando è solo la GPU a impedire il frame rate successivo (60, 90 o 120 fps), e la rialza quando c'è margine. Non la abbassa mai se il limite è la CPU.",
     .appliesDocked = "Si applica quando la console è nella base.",
     .appliesHandheld = "Si applica quando la console è in modalità portatile.",
     .resNow = "Scena 3D ora: %ux%u.",
@@ -1403,8 +1400,7 @@ const MenuTexts kMenuPortuguese = {
         "elas são aplicadas sozinhas quando o console é colocado na base ou retirado dela.\n"
         "A cena 3D é desenhada no tamanho escolhido; a imagem na tela é sempre 1920x1080.",
     .dynamicRes = "Resolução dinâmica",
-    .dynamicResHelp = "Reduz a resolução 3D enquanto a GPU não consegue manter 30 fps, e aumenta de novo quando "
-        "consegue.",
+    .dynamicResHelp = "Só em 900p e 1080p. Reduz a resolução 3D, nunca abaixo de 720p, quando só a GPU impede a taxa de quadros seguinte (60, 90 ou 120 fps), e aumenta de novo quando há folga. Nunca a reduz quando o limite é a CPU.",
     .appliesDocked = "Aplicada quando o console está na base (modo TV).",
     .appliesHandheld = "Aplicada quando o console está no modo portátil.",
     .resNow = "Cena 3D agora: %ux%u.",

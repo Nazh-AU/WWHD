@@ -61,6 +61,10 @@ void set_uncapped(bool on);
 bool next_step_time(std::chrono::steady_clock::time_point& at);
 void drop_step_slot();  // a logic pass more than a step late: the schedule starts anew
 int step_frames();      // 40 fps: frames the next logic step has before the one after it (1 or 2; 0: no slot)
+// (local, item 10) a logic pass begins (interp.cpp): OP_STEP_START into the command stream; the renderer's hook
+// (set by the Switch 2 renderer for dynamic resolution) runs on the render thread when it gets there
+void step_start();
+extern void (*g_step_start_hook)();
 #ifdef __ANDROID__
 // The XR session first gates new presents, then waits for existing surface writes.
 void quiesce_quest_presentation();

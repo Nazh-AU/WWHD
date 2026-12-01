@@ -43,6 +43,7 @@ namespace interp { int output_fps(); bool interp_on(); int fps(); void set_displ
 #include "gx2/shader_key_dirty.h"
 #include "gfx/switch_renderer.h"
 #include "gx2/gx2.h"
+#include "../../interp.h"  // (local, item 10) dynamic resolution by frame-rate tier
 #include "imgui.h"
 #include "input.h"
 #include "overlay/hostui.h"
@@ -816,49 +817,139 @@ bool dynamic_res_requested() {
     return on;
 }
 
-// ---- dynamic resolution (as gfx/gl's DynamicRes; WWHD_DYNAMIC_RES, on unless =0; =0.x sets the lowest factor,
-// default 0.75): when the GPU is the limit (frames below 30 per second with the GPU still on the previous frame
-// at present), screen-shaped render targets drop to a lower internal resolution, in steps of 0.05, by what the
-// frame rate says is missing; with GPU time to spare at the start of frames (GpuPasses, below) it steps back up.
-// A step up that the GPU cannot hold is undone, and the next try waits twice as long (up to a minute). The HUD
-// stays at full resolution (draw.cpp). Starts at the requested factor (WWHD_RES_SCALE, at most 1 by default).
-// The handheld / docked profiles (gfxsw::set_resolution_profile) set the top factor and on / off at any time.
+// ---- dynamic resolution (WWHD_DYNAMIC_RES, on unless =0; =0.x sets the lowest factor for tests, default 1 = 720p).
+// (local, item 10) by frame-rate tier: the internal resolution steps between the named levels (720p, 900p, 1080p,
+// at most the profile's) only when that wins a frame-rate tier the game's threads already carry. At each sampled
+// frame (GpuPasses, every 29th while it is on; the mean of the last four) it compares, in frames a paced step (33.37 ms) can hold: what the main thread (CPU
+// per logic and in-between pass) and the render thread (CPU per frame) carry, what the GPU's own work (busy time
+// minus its waits for the render thread's next submit) carries, and what the planner (interp.cpp) drew. Down (10% or more of
+// the steps of the last ~5 s short of the threads' tier, 8 s after a change or a load (a frame over 100 ms); the
+// planner first retries the higher rate once at each level): the GPU alone keeps the planner below the threads' tier, and a lower level is predicted
+// to win a tier (one level at a time, each measured before the next). From the lowest level the one above is retried
+// after 30 s (doubling to 4 min while it fails). Up, slowly (12 samples in a row, at least 4 s after
+// a step down, longer after a step up that did not hold): the level above is predicted to keep the tier held now,
+// with 10% to spare; so when the threads are the limit it climbs back to the chosen level. A step down after which
+// half the steps still miss the frames it was to win (4 s after, 8 s after a load; checked again after a planner
+// retry) is undone and no step down follows for a minute. Predictions: 65% of the GPU's
+// own work follows the pixel count, the rest (shadow maps, the small bloom passes, the HUD, the present pass) does
+// not; the upscaler's cost (Stretch 0.35, FSR 1 2.5, SGSR 0.9 ms) is added below 1080p; a level measured in the last
+// minute is taken as measured. A change waits for the next step start (gx2 OP_STEP_START, the logic pass's
+// first command) so that all frames of a step have one level. Without paced interpolation (one frame a step) the
+// tier is 30 fps and the frame rate measured over half a second decides the step down, as before.
+// The handheld / docked profiles (gfxsw::set_resolution_profile) set the top level and on / off at any time.
 std::atomic<uint32_t> g_profileSeq{0};
 std::atomic<float> g_profileScale{1.0f};
 std::atomic<bool> g_profileDynamic{true};
+void dynamic_res_step_start();  // below
 struct DynamicRes {
+    static constexpr float kLevels[3] = {1.0f, 1.25f, 1.5f};  // 720p, 900p, 1080p (settings_switch.h kResLevelScales)
+    static constexpr float kFull = 1.5f;                       // 1080p: below it the upscaler runs
+    static constexpr double kStepMs = 33.367;                  // a paced step (interp.cpp kPacedStep)
+    // the share of a frame each part may use (the GPU's own work: the sea holds 120 fps at 7.7 to 8.1 ms of 8.34)
+    static constexpr double kCpuShare = 0.90, kGpuShare = 0.97;
+    static constexpr int kHist = 8;  // GPU own work samples kept
     bool on = false, ready = false;
-    float lo = 0.75f, hi = 1.0f, scale = 1.0f, loAsked = 0.75f;
+    float lo = 1.0f, hi = 1.0f, scale = 1.0f, loAsked = 1.0f;
     uint32_t profileSeen = 0;
+    // the 30 fps rule (no paced interpolation): frames and GPU-behind presents in a half-second window
     uint64_t windowStart = 0, frames = 0, behind = 0;
-    uint64_t lastDown = 0, lastUp = 0, backoff = 4'000'000'000ull, calmSince = 0;
-    uint32_t idleSamples = 0;  // sampled frames in a row with enough GPU time to spare
-    bool settle = false;
-    uint64_t idleSeen = 0;     // GpuPasses frames already looked at
+    // the tier rule
+    double own[kHist] = {};  // the last sampled frames' GPU own work (ms)
+    int ownN = 0;
+    // the paced steps of the last kWin samples (~5 s at 120 fps): all, those that drew fewer frames than the threads
+    // carry, and those short of the frames the last step down was to win
+    static constexpr int kWin = 20;
+    struct Win {
+        uint32_t steps = 0, miss = 0, short_ = 0;
+    } win[kWin];
+    int winN = 0;
+    uint64_t stepsSeen[5] = {};
+    uint64_t kickedAt = 0;
+    uint64_t lastFrameAt = 0, loadAt = 0;
+    bool gainKicked = false;  // the gain check already had the planner retry once  // the last frame, the last load (a frame over 100 ms)                                     // the planner last retried before a step down
+    uint64_t probeAt = 0, probeDelay = 30'000'000'000ull;      // the next retry of the level above the lowest
+    bool probing = false;
+    double lastShare = 0;
+    uint32_t upOk = 0;       // samples in a row in which the level above was predicted to keep the tier
+    struct Seen {
+        double ms = 0;
+        uint64_t at = 0;
+    } seen[3];               // GPU own work measured at each level (median of the samples there)
+    uint64_t ownSeen = 0, lastChange = 0, lastDown = 0, lastUp = 0, noDownUntil = 0, gainCheckAt = 0;
+    uint64_t backoff = 4'000'000'000ull;
+    int gainFrames = 0;      // the frames a step the last step down was to win
+    double renderCpuMs = 0;  // the render thread's CPU per frame (averaged, at present)
+    // pending: a level waiting for the next step start
+    float pending = 0;
+    uint64_t pendingAt = 0;
+    uint64_t downs = 0, ups = 0, atStep = 0, lastReport = 0;
+    // the last decision's inputs, for the report line
+    int lastT = 0, lastG = 0, lastPlanned = 0, lastFit = 0, maxSeen = 0;
+    double lastMed = 0;
     void setup() {
         ready = true;
         hi = res_scale();
         const char* e = getenv("WWHD_DYNAMIC_RES");
         on = dynamic_res_requested();
-        if (e && atof(e) > 0) lo = std::clamp(float(atof(e)), 0.5f, 1.0f);
-        loAsked = lo;
-        lo = std::min(lo, hi);
+        if (e && atof(e) > 0) loAsked = std::clamp(float(atof(e)), 0.5f, 1.0f);
+        lo = std::min(loAsked, hi);
         scale = hi;
-        if (on) LOG("[dk] dynamic resolution: %.2f to %.2f when the GPU is the limit (WWHD_DYNAMIC_RES)", lo, hi);
+        gx2::g_step_start_hook = dynamic_res_step_start;  // the logic passes mark their start in the command stream
+        if (on) LOG("[dk] dynamic resolution: %.2f to %.2f by frame-rate tier (WWHD_DYNAMIC_RES)", lo, hi);
         else LOG("[dk] dynamic resolution: off (WWHD_DYNAMIC_RES=0); internal resolution stays %.2f", hi);
     }
-    static float step_down(float s) { return std::floor(s * 20.0f - 0.01f) / 20.0f; }
-    void apply(float s, const char* why, double fps, double behindPct) {
+    static int level_index(float s) {
+        for (int i = 0; i < 3; i++)
+            if (s <= kLevels[i] + 0.01f) return i;
+        return 2;
+    }
+    static const char* level_name(float s) {
+        static const char* const names[3] = {"720p", "900p", "1080p"};
+        return std::fabs(s - kLevels[level_index(s)]) < 0.01f ? names[level_index(s)] : "between levels";
+    }
+    // the next level below / above s within lo..hi (s itself when there is none)
+    float level_below(float s) const {
+        for (int i = 2; i >= 0; i--)
+            if (kLevels[i] < s - 0.01f && kLevels[i] >= lo - 0.01f) return kLevels[i];
+        return s;
+    }
+    float level_above(float s) const {
+        for (int i = 0; i < 3; i++)
+            if (kLevels[i] > s + 0.01f && kLevels[i] <= hi + 0.01f) return kLevels[i];
+        return s < hi ? hi : s;
+    }
+    void apply(float s, const char* why) {
         s = std::clamp(s, lo, hi);
         if (s == scale) return;
-        LOG("[dk] dynamic resolution %.2f -> %.2f (%s: %.1f fps, GPU still busy at %.0f%% of presents)", scale, s, why, fps,
-            behindPct);
+        LOG("[dk] dynamic resolution %s -> %s (%s)", level_name(scale), level_name(s), why);
         scale = s;
         set_res_scale(s);
-        settle = true;
+        lastChange = now_ns();
+        upOk = 0;
+        ownN = 0;  // samples from the old level no longer count
+        winN = 0;
+        kickedAt = 0;  // each level gets its planner retry
     }
-    // once a frame at present
-    // a new profile (handheld / docked, or the menu): its factor from the next frame, the measures start again
+    // a change for the next step start (the tier rule); applied at once when no step starts come (not paced)
+    void request(float s, const char* why) {
+        if (s == scale) return;
+        pending = s;
+        pendingAt = now_ns();
+        LOG("[dk] dynamic resolution: %s -> %s at the next step start (%s)", level_name(scale), level_name(s), why);
+    }
+    // the render thread, at a logic pass's start (gx2 OP_STEP_START). The game swaps the previous frame early in
+    // its pass, so the mark comes after the step's last in-between frame was drawn and before its swap (measured:
+    // ~2,500 draws, a whole frame, between the last present and the mark): the latch at that swap's present makes
+    // the logic frame the first one at the new level
+    void step_start() {
+        if (pending <= 0) return;
+        const float s = pending;
+        pending = 0;
+        if (s < scale) interp::dynres_retry();  // the planner tries the frames that fit now, at once
+        apply(s, "step start");
+        atStep++;
+    }
+    // a new profile (handheld / docked, or the menu): its level from the next frame, the measures start again
     void take_profile() {
         const uint32_t seq = g_profileSeq.load(std::memory_order_acquire);
         if (seq == profileSeen) return;
@@ -869,73 +960,258 @@ struct DynamicRes {
         LOG("[dk] resolution profile: internal resolution %.2f, dynamic resolution %s (%.2f to %.2f)", hi,
             on ? "on" : "off", lo, hi);
         scale = hi;
+        pending = 0;
         set_res_scale(hi);
         windowStart = frames = behind = 0;
-        lastDown = lastUp = calmSince = 0;
+        ownN = 0;
+        upOk = 0;
+        lastChange = now_ns();
+        lastDown = lastUp = noDownUntil = gainCheckAt = 0;
         backoff = 4'000'000'000ull;
-        idleSamples = 0;
-        settle = true;
+        winN = 0;
+        kickedAt = probeAt = 0;
+        probeDelay = 30'000'000'000ull;
+        probing = false;
+        for (Seen& m : seen) m = Seen{};
     }
-    void frame(uint64_t now, bool gpuBehind, double idleMs, double busyMs, uint64_t passFrames) {
+    // frames a step (in-between frames + 1) that work of ms a frame fits, at most maxFrames, only counts the planner
+    // would draw; 0: not even one frame a step
+    static int frames_for(double ms, double share, int maxFrames) {
+        for (int f = maxFrames; f >= 1; f--)
+            if (interp::dynres_allowed(f - 1) && ms <= share * kStepMs / f) return f;
+        return 0;
+    }
+    int thread_frames(int maxFrames) const {
+        const double logic = interp::dynres_logic_ms(), hold = interp::dynres_hold_ms();
+        for (int f = maxFrames; f >= 1; f--) {
+            if (!interp::dynres_allowed(f - 1)) continue;
+            if (logic + (f - 1) * hold <= kCpuShare * kStepMs && renderCpuMs <= kCpuShare * kStepMs / f) return f;
+        }
+        return 0;
+    }
+    static double upscale_ms() {
+        switch (upscaler()) {
+        case 1: return 2.5;
+        case 2: return 0.9;
+        default: return 0.35;
+        }
+    }
+    // the GPU's own work at level `to`, from `ms` measured at `from`
+    double predict(double ms, float from, float to, uint64_t now) const {
+        const Seen& m = seen[level_index(to)];
+        if (m.at && now - m.at < 60'000'000'000ull) return m.ms;
+        const double base = ms - (from < kFull - 0.01f ? upscale_ms() : 0.0);
+        const double r = double(to) * to / (double(from) * from);
+        return std::max(0.0, base) * (0.35 + 0.65 * r) + (to < kFull - 0.01f ? upscale_ms() : 0.0);
+    }
+    // one sampled frame's GPU own work (the tier rule)
+    void sample(uint64_t now, double ownMs) {
+        const int maxFrames = interp::dynres_in_between_cap() + 1;
+        maxSeen = maxFrames;
+        // the steps since the last sample, by frames drawn (always, so that a window starts from the sample before)
+        uint64_t steps[5];
+        interp::dynres_steps(steps);
+        uint64_t d[5];
+        for (int i = 0; i < 5; i++) d[i] = steps[i] - stepsSeen[i], stepsSeen[i] = steps[i];
+        if (maxFrames <= 1) return;  // not paced: the 30 fps rule
+        if (now - lastChange < 1'000'000'000ull || pending > 0) return;  // the targets resampled, the queue draining
+        for (int i = kHist - 1; i > 0; i--) own[i] = own[i - 1];
+        own[0] = ownMs;
+        ownN = std::min(ownN + 1, kHist);
+        // the mean of the last four (consecutive samples land on different frames of a step: GpuPasses samples
+        // every 29th frame while dynamic resolution is on)
+        const int m4 = std::min(ownN, 4);
+        double med = 0;
+        for (int i = 0; i < m4; i++) med += own[i] / m4;
+        seen[level_index(scale)] = {med, now};
+        const int T = thread_frames(maxFrames), G = frames_for(med, kGpuShare, maxFrames);
+        const int planned = interp::dynres_planned() + 1, fit = interp::dynres_fit() + 1;
+        // the window: steps, and steps that drew fewer frames than the threads carry (and than gainFrames)
+        for (int i = kWin - 1; i > 0; i--) win[i] = win[i - 1];
+        win[0] = Win{};
+        for (int k = 1; k <= 4; k++) {
+            win[0].steps += uint32_t(d[k]);
+            if (k < T) win[0].miss += uint32_t(d[k]);
+            if (k < gainFrames) win[0].short_ += uint32_t(d[k]);
+        }
+        winN = std::min(winN + 1, kWin);
+        uint32_t wSteps = 0, wMiss = 0, wShort = 0;
+        for (int i = 0; i < winN; i++) wSteps += win[i].steps, wMiss += win[i].miss, wShort += win[i].short_;
+        const double share = wSteps ? double(wMiss) / wSteps : 0.0;
+        lastT = T, lastG = G, lastPlanned = planned, lastFit = fit, lastMed = med, lastShare = share;
+        // a step down that won nothing (half the steps or more still short of the frames it was to win): back up,
+        // and no step down for a minute
+        if (gainCheckAt && now >= gainCheckAt) {
+            if (wSteps < 60) gainCheckAt = now + 1'000'000'000ull;  // not enough steps yet
+            else {
+                gainCheckAt = 0;
+                // (the first time, the planner retries the frames that fit and the check runs again 4 s later: right
+                // after a change or a load it can stay at the lower rate at a level that holds the higher one)
+                if (wShort * 2 >= wSteps && scale < hi && !gainKicked) {
+                    gainKicked = true;
+                    interp::dynres_retry();
+                    winN = 0;
+                    gainCheckAt = now + 4'000'000'000ull;
+                } else if (wShort * 2 >= wSteps && scale < hi) {
+                    noDownUntil = now + 60'000'000'000ull;
+                    request(level_above(scale), "the step down won no frames: back, no step down for a minute");
+                    return;
+                }
+            }
+        }
+        // Down: the GPU's own work misses the threads' tier, 10% or more of the steps of the last ~5 s drew fewer
+        // frames than the threads carry, and 8 s at the level (the planner raises its count one frame a second, so
+        // right after a change or a load it is still low: the sea read 83-92% of steps short then, ~11% later)
+        if (G < T && share >= 0.10 && wSteps >= 100 && now >= noDownUntil && now - lastChange >= 8'000'000'000ull &&
+            now - loadAt >= 8'000'000'000ull &&
+            scale > lo + 0.001f) {
+            // first the planner tries the frames that fit at once (near the GPU's limit a level can hold either
+            // rate: Forbidden Woods at 900p holds 120 fps started there, but stays at 90 when it arrives at 90);
+            // only if the steps still miss after that does the level step down
+            if (!kickedAt || now - kickedAt > 15'000'000'000ull) {
+                interp::dynres_retry();
+                kickedAt = now;
+                winN = 0;
+                LOG("[dk] dynamic resolution: %.0f%% of steps below %d fps at %s; the planner retries %d fps before a step down",
+                    100.0 * share, 30 * T, level_name(scale), 30 * T);
+                return;
+            }
+            // one level at a time, if any level down to the lowest is predicted to win a frame: the GPU's work
+            // measured while the planner draws fewer frames runs high (Forbidden Woods: 9.0 to 9.2 ms a frame at
+            // 1080p and 90 fps, so 900p was predicted to miss, yet 900p holds 120 fps at 7.5 ms), so each level is
+            // measured before the next step down
+            float want = 0;
+            for (float s = level_below(scale); s < scale; s = level_below(s)) {
+                if (frames_for(predict(med, scale, s, now), kGpuShare, maxFrames) > G) {
+                    want = level_below(scale);
+                    break;
+                }
+                if (s <= lo + 0.001f) break;
+            }
+            if (want > 0) {
+                if (lastUp && now - lastUp < 20'000'000'000ull) {
+                    backoff = std::min<uint64_t>(backoff * 2, 64'000'000'000ull);
+                    if (probing) probeDelay = std::min<uint64_t>(probeDelay * 2, 240'000'000'000ull);  // the retry failed
+                }
+                probing = false;
+                char why[192];
+                snprintf(why, sizeof why, "%.0f%% of steps below %d fps; GPU own work %.1f ms a frame: %d fps; %s predicted %.1f ms",
+                         100.0 * share, 30 * T, med, 30 * G, level_name(want), predict(med, scale, want, now));
+                request(want, why);
+                lastDown = now;
+                gainFrames = G + 1;  // at least one more frame a step
+                gainCheckAt = now + 4'000'000'000ull;
+                gainKicked = false;
+                if (want <= lo + 0.001f) probeAt = now + probeDelay;
+                downs++;
+                return;
+            }
+        }
+        if (probing && now - lastUp > 30'000'000'000ull) probing = false, probeDelay = 30'000'000'000ull;  // it held
+        if (scale < hi && now - lastDown >= std::max<uint64_t>(backoff, 4'000'000'000ull)) {
+            const float up = level_above(scale);
+            const int held = std::min(T, std::max(G, planned));
+            upOk = frames_for(predict(med, scale, up, now) * 1.1, kGpuShare, maxFrames) >= held ? upOk + 1 : 0;
+            if (upOk >= 12) {
+                char why[128];
+                snprintf(why, sizeof why, "%s predicted %.1f ms a frame keeps %d fps (threads %d fps)", level_name(up),
+                         predict(med, scale, up, now), 30 * held, 30 * T);
+                request(up, why);
+                lastUp = now;
+                ups++;
+                return;
+            }
+        } else
+            upOk = 0;
+        // at the lowest level, the level above is tried again after a while (30 s, doubling to 4 min while the
+        // retries fail): its predicted cost runs high when measured at the lower frame rate
+        if (scale <= lo + 0.001f && scale < hi && probeAt && now >= probeAt && now - lastDown >= backoff) {
+            char why[96];
+            snprintf(why, sizeof why, "retry after %.0f s at %s", double(probeDelay) / 1e9, level_name(scale));
+            request(level_above(scale), why);
+            lastUp = now;
+            probing = true;
+            probeAt = 0;
+            ups++;
+            return;
+        }
+        if (now - lastDown > 30'000'000'000ull) backoff = 4'000'000'000ull;
+    }
+    // once a frame at present
+    void frame(uint64_t now, bool gpuBehind, double ownMs, uint64_t passFrames) {
         if (!ready) setup();
         take_profile();
-        // (this fork, #67) a lockstep run (lockstep.h): the profile's factor, whatever the GPU's time
+        // (this fork, #67) a lockstep run (lockstep.h): the profile's level, whatever the GPU's time
         if (lockstep::armed()) {
+            pending = 0;
             if (scale != hi) {
                 LOG("[dk] dynamic resolution held at %.2f for a lockstep run", hi);
                 scale = hi;
                 set_res_scale(hi);
-                settle = true;
             }
             windowStart = frames = behind = 0;
             return;
         }
-        if (!on) return;
+        if (!on) {
+            pending = 0;
+            return;
+        }
+        // a load (a frame over 100 ms: a state load, a room change): the steps before it say nothing about the scene
+        // after it, so the window starts again, no step down for 8 s, and a gain check waits 8 s more
+        if (lastFrameAt && now - lastFrameAt > 100'000'000ull) {
+            winN = 0;
+            upOk = 0;
+            loadAt = now;
+            if (gainCheckAt) gainCheckAt = now + 8'000'000'000ull;
+        }
+        lastFrameAt = now;
+        // a change no step start took within half a second (interpolation off, a load): now
+        if (pending > 0 && now - pendingAt > 500'000'000ull) {
+            const float s = pending;
+            pending = 0;
+            apply(s, "no step start came");
+        }
+        if (passFrames != ownSeen && ownMs >= 0) {
+            ownSeen = passFrames;
+            sample(now, ownMs);
+        }
+        report(now);
+        // the 30 fps rule (no paced interpolation): frames below 29 per second with the GPU still busy at half of
+        // the presents: one level down
+        if (interp::dynres_in_between_cap() > 0) {
+            windowStart = frames = behind = 0;
+            return;
+        }
         if (!windowStart) windowStart = now;
         frames++;
         behind += gpuBehind;
-        // GPU time to spare: the idle start of a sampled frame, enough for one step up with a margin
-        if (passFrames != idleSeen && idleMs >= 0 && busyMs > 0) {
-            // as if all of the GPU's work grew with the pixel count, plus 3 ms to spare
-            idleSeen = passFrames;
-            const float next = std::min(hi, scale + 0.05f);
-            const double grow = double(next * next) / double(scale * scale) - 1.0;
-            idleSamples = idleMs >= 3.0 + busyMs * grow ? idleSamples + 1 : 0;
-        }
         if (now - windowStart < 500'000'000ull) return;
-        const double secs = double(now - windowStart) / 1e9, fps = double(frames) / secs;
-        const double behindPct = 100.0 * double(behind) / double(frames);
+        const double fps = double(frames) / (double(now - windowStart) / 1e9), behindPct = 100.0 * double(behind) / double(frames);
         windowStart = now;
         frames = behind = 0;
-        if (settle) {  // the window after a change (render targets resampled, the GPU's queue draining)
-            settle = false;
-            return;
-        }
-        if (fps < 29.0 && behindPct >= 50) {
-            // the share of GPU time to cut (to 31.5 ms frames), most of it scales with the pixel count;
-            // at most three steps at a time (each step costs the render targets a resample)
-            const double cut = 1.0 - 31.5 / (1000.0 / fps), pixels = std::max(0.5, 1.0 - cut / 0.85);
-            float s = std::min(step_down(scale), std::floor(float(scale * std::sqrt(pixels)) * 20.0f) / 20.0f);
-            s = std::max(s, std::floor(scale * 20.0f - 0.01f) / 20.0f - 0.10f);
-            if (lastUp && now - lastUp < 4'000'000'000ull) backoff = std::min<uint64_t>(backoff * 2, 64'000'000'000ull);
-            lastDown = calmSince = now;
-            lastUp = 0;
-            idleSamples = 0;
-            apply(s, "GPU-bound", fps, behindPct);
-            return;
-        }
-        if (behindPct > 10) {
-            calmSince = now;
-            idleSamples = 0;
-        }
-        if (now - calmSince > 30'000'000'000ull) backoff = 4'000'000'000ull;
-        if (scale < hi && idleSamples >= 3 && fps >= 29.7 && now - lastDown >= backoff && now - calmSince >= 2'000'000'000ull) {
-            lastUp = now;
-            idleSamples = 0;
-            apply(std::min(hi, scale + 0.05f), "GPU time to spare", fps, behindPct);
+        if (now - lastChange < 1'000'000'000ull) return;
+        if (fps < 29.0 && behindPct >= 50 && scale > lo + 0.001f) {
+            char why[96];
+            snprintf(why, sizeof why, "GPU-bound: %.1f fps, GPU still busy at %.0f%% of presents", fps, behindPct);
+            apply(level_below(scale), why);
+            lastDown = now;
+            downs++;
         }
     }
+    void report(uint64_t now) {
+        if (now - lastReport < 5'000'000'000ull) return;
+        lastReport = now;
+        if (!lastMed) return;
+        LOG("[dk] dynamic resolution: %s (top %s); frames a step: threads %d, GPU %d (own work %.1f ms a frame), planner %d (fits %d), %.0f%% of steps below the threads'; "
+            "main CPU logic %.1f / in-between %.1f ms a pass, render CPU %.1f ms a frame; %llu down, %llu up (%llu at a "
+            "step start)",
+            level_name(scale), level_name(hi), lastT, lastG, lastMed, lastPlanned, lastFit, 100.0 * lastShare, interp::dynres_logic_ms(),
+            interp::dynres_hold_ms(), renderCpuMs, (unsigned long long)downs, (unsigned long long)ups,
+            (unsigned long long)atStep);
+    }
 } dynamicRes;
+// (local, item 10) the step start's hook (gx2 OP_STEP_START), the rescale pool's size (surfaces.cpp)
+void dynamic_res_step_start() { dynamicRes.step_start(); }
 
 // ---- GPU time per render pass (as gfx/gl's GpuPasses; WWHD_DK_GPU_PASSES, on unless =0).
 // Every 30th frame, a timestamp (dkCmdBufReportCounter DkCounter_Timestamp: written when the work before it
@@ -989,6 +1265,7 @@ struct GpuPasses {
     bool on = false, ready = false, fullLogged = false;
     uint64_t startCpu = 0;                    // when the sampled frame's start was submitted (GpuClock)
     double lastIdleMs = -1, lastBusyMs = -1;  // the last sampled frame: GPU idle at its start, and the rest
+    double lastOwnMs = -1;                    // (local, item 10) and of the rest, the GPU's own work
     uint64_t collected = 0;                   // sampled frames read
     uint64_t incomplete = 0;                  // sampled frames whose timestamps were not all written (skipped)
     std::vector<Mark> marks;                  // of the sampled frame whose results are pending
@@ -1039,6 +1316,15 @@ struct GpuPasses {
         idleSumMs += lastIdleMs;
         queueSumMs += double(marks[1].cpuNs - marks[0].cpuNs) / 1e6;
         lastBusyMs = double(t.back() - t[1]) * k;
+        {
+            // (local, item 10) the GPU's own work: busy time minus its waits for the render thread's next submit and
+            // for a free swapchain image (the display)
+            double waitMs = 0;
+            for (size_t i = 1; i + 1 < marks.size(); i++)
+                if (marks[i].label.rfind("work: waiting for the next submit", 0) == 0 || marks[i].label == "swapchain wait")
+                    waitMs += double(t[i + 1] - t[i]) * k;
+            lastOwnMs = std::max(0.0, lastBusyMs - waitMs);
+        }
         collected++;
         frames++;
         marks.clear();
@@ -1048,7 +1334,9 @@ struct GpuPasses {
     void frame_start(uint64_t frame) {
         if (!ready) setup();
         g_gpuPassSampling = false;
-        if (!on || frame % 30) return;
+        // (local, item 10) with dynamic resolution on, every 29th: 30 is a multiple of a step's 3 frames (90 fps), so
+        // every sample was the same frame of the step (measured ~1 ms more GPU work than the step's average)
+        if (!on || frame % (dynamicRes.on ? 29 : 30)) return;
         collect();
         g_gpuPassSampling = true;
         startCpu = now_ns();
@@ -1957,7 +2245,18 @@ void present() {
     g_times.acquireNs += t2 - t1;
     g_times.submitNs += t4 - t3;
     frame_stats();
-    dynamicRes.frame(now_ns(), gpuBehind, gpuPasses.lastIdleMs, gpuPasses.lastBusyMs, gpuPasses.collected);
+    {
+        // (local, item 10) the render thread's CPU time per frame (its waits left out), for dynamic resolution
+        static uint64_t lastTicks = 0;
+        const uint64_t ticks = thread_ticks();
+        if (lastTicks) {
+            const double ms = double(ticks - lastTicks) * 1e3 / double(armGetSystemTickFreq());
+            double& avg = dynamicRes.renderCpuMs;
+            avg = avg > 0 ? avg * 0.95 + std::min(ms, 4 * avg) * 0.05 : ms;
+        }
+        lastTicks = ticks;
+    }
+    dynamicRes.frame(now_ns(), gpuBehind, gpuPasses.lastOwnMs, gpuPasses.collected);
     bench::present(now_ns(), gpuBehind, gpuPasses.lastBusyMs, gpuPasses.collected, res_scale(), R.drawCount);  // (this fork)
     latch_res_scale();  // a new internal resolution from the next frame on
 }

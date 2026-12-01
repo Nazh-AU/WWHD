@@ -52,4 +52,15 @@ void set_present_vsync(bool on);
 // frames go out as they come
 bool even_pacing();
 int64_t frame_interval_ns();
+// (local, item 10) for dynamic resolution by frame-rate tier (gfx/deko/backend.cpp): the most in-between frames a
+// paced step may have (0: not paced), whether the planner would draw n of them (even frame delivery), the count it
+// chose for the current step, and the main thread's CPU time per logic and per in-between pass (ms, averaged)
+int dynres_in_between_cap();
+bool dynres_allowed(int n);
+int dynres_planned();
+int dynres_fit();
+void dynres_retry();
+void dynres_steps(uint64_t out[5]);  // paced steps so far by the frames they drew (index 1..4)  // the resolution stepped down: the planner tries the count that fits at once  // the count that fitted the step, before the sticky count (which rises one a second)
+float dynres_logic_ms();
+float dynres_hold_ms();
 }  // namespace interp
