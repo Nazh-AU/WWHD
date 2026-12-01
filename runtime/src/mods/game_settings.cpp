@@ -624,6 +624,7 @@ void register_game() {
         {"hang-speed", "Faster ledge hanging", "Link moves along ledges faster while hanging."},
         {"sail-speed", "Sailing speed", "The boat sails faster."},
         {"auto-wind", "Automatic wind", "The wind follows the boat with the normal sail too."},
+        {"port-wording", "Switch wording", "Messages about the Wii U GamePad and Miiverse say what works on this port. Off: the original texts."},
     };
     for (const auto& g : kGame) {
         const auto* e = mods::manager::find(g.id);

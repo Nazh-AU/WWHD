@@ -24,6 +24,8 @@ void set_camera_directed_items(bool on);
 bool direct_camera();
 bool letterbox_while_targeting();
 void set_letterbox_while_targeting(bool on);
+bool port_wording();  // (this fork) Wii U messages reworded for the port (port_wording.cpp), on by default
+void set_port_wording(bool on);
 void set_direct_camera(bool on);
 float camera_speed();  // direct camera: multiplier of the game's own top turning speed
 void set_camera_speed(float s);

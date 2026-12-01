@@ -100,3 +100,5 @@
 @026D5D84 # Options values loaded (+0x104..+0x109), before the rows are filled: into the new order
 026D6DD4  # Options values saved (fixed offsets): the game's order around it
 026D87D0  # Options Controller item callback (its value +0x107): the game's order around it
+# Port wording (mods/port_wording.cpp): Wii U messages reworded for the port
+0273A2E8  # MSBT text of a label index (story_mail's letters replace it through the mod-hook chain, inside)
