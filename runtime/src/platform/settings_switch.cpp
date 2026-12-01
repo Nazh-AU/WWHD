@@ -54,7 +54,8 @@ const char* const kIds[kGpuProfiles] = {"307", "384", "460", "1600"};
 // picture profiles per mode (g_mu); the mode whose profile the renderer has (-1: none yet)
 const char* const kModeIds[kModes] = {"handheld", "docked"};
 const char* const kModeLabels[kModes] = {"Handheld", "Docked"};
-ResProfile g_res[kModes] = {{1.0f, true}, {1.5f, true}};
+// fresh-install defaults: 1080p with dynamic resolution in both modes (a saved profile keeps what the player chose)
+ResProfile g_res[kModes] = {{1.5f, true}, {1.5f, true}};
 int g_res_mode = -1;
 
 bool docked() { return appletGetOperationMode() == AppletOperationMode_Console; }
