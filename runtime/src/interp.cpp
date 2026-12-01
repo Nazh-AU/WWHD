@@ -893,6 +893,12 @@ void pass_line() {
 // render thread: now and then it was not done, and the pass drew with half-set cascades. Each pass now begins (child
 // 0; child 14's start since round 12) by waiting, at most 30 ms, until the pass before has had as many cascade
 // setups as the one before it (at most 5 ms since round 13); almost always they are done already. debug: WWHD_SHADOW_SYNC=0 turns the wait off. A [shadow] sync line every 3600 passes.
+// (2026-12-01) The wait is now for a cascade job that is running (drawShadowPass 02736C10 entered and not yet left,
+// counted in interp_fx.cpp's hook), at most 5 ms: expecting the pass before's setup count made a pass whose count
+// changed (or had no shadow job) wait the full 5 ms for jobs that did not exist, about once a minute (147 of 147 waits
+// in the logs were such timeouts). Not waited for: a job queued but not yet started when the next pass begins; the
+// sync line counts jobs that start between a pass's child 14 start and end ("late starts": no job of that pass is
+// queued yet then), so the case shows if it ever happens.
 namespace shadow_sync {
 std::atomic<uint64_t> g_done{0};
 bool on() {
@@ -905,20 +911,31 @@ bool on() {
     return v;
 }
 uint64_t g_mark = 0;    // g_done when the pass before began
-uint64_t g_expect = 0;  // setups the pass before that had (3 for 3 cascades)
+uint64_t g_expect = 0;  // setups the pass before that had (3 for 3 cascades; for the sync line)
 uint64_t g_waits = 0, g_timeouts = 0, g_passes = 0, g_wait_ns = 0;
 double g_max_ms = 0;
+std::atomic<uint32_t> g_running{0};      // cascade jobs (drawShadowPass) entered and not yet left
+std::atomic<bool> g_child14{false};      // between child 14's start and end (main thread)
+std::atomic<uint64_t> g_late_starts{0};  // jobs that started in that window (queued in the pass before)
+std::atomic<uint64_t> g_jobs{0};         // jobs started (for the sync line: jobs a pass)
+void job_starts() {  // worker, drawShadowPass entered
+    g_jobs.fetch_add(1, std::memory_order_relaxed);
+    g_running.fetch_add(1, std::memory_order_acq_rel);
+    if (g_child14.load(std::memory_order_acquire)) g_late_starts.fetch_add(1, std::memory_order_relaxed);
+}
+void job_ends() { g_running.fetch_sub(1, std::memory_order_release); }  // worker, drawShadowPass left
+void child14_ends() { g_child14.store(false, std::memory_order_release); }
 void pass_begins() {  // child 14's start (round 12; round 10: child 0)
     if (!on()) return;
     g_passes++;
-    const uint64_t want = g_mark + g_expect;
-    if (g_expect && g_done.load(std::memory_order_acquire) < want) {
+    g_child14.store(true, std::memory_order_release);
+    if (g_running.load(std::memory_order_acquire)) {
         BlockingScope blocking;  // (round 12) the guest core is free for other threads meanwhile
         const auto t0 = std::chrono::steady_clock::now();
         bool ok = false;
-        // (round 13) 5 ms: about once a minute a pass's job count was not reached at all (30 ms waits in round 12)
+        // (round 13) at most 5 ms
         while (std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(5)) {
-            if (g_done.load(std::memory_order_acquire) >= want) { ok = true; break; }
+            if (!g_running.load(std::memory_order_acquire)) { ok = true; break; }
             std::this_thread::yield();
         }
         const uint64_t ns = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
@@ -931,9 +948,11 @@ void pass_begins() {  // child 14's start (round 12; round 10: child 0)
     if (g_passes > 1) g_expect = std::min<uint64_t>(d - g_mark, 8);
     g_mark = d;
     if (g_passes % 3600 == 0) {
-        LOG("[shadow] sync: of 3600 passes %llu waited for the shadow cascades (%.3f ms on average, %.3f at most), %llu timed out; %llu setups a pass",
+        LOG("[shadow] sync: of 3600 passes %llu waited for a running cascade job (%.3f ms on average, %.3f at most), %llu timed "
+            "out; %llu setups a pass; %.2f cascade jobs a pass; %llu late starts (a job of the pass before starting after this "
+            "pass began)",
             (unsigned long long)g_waits, g_waits ? g_wait_ns / 1e6 / g_waits : 0.0, g_max_ms, (unsigned long long)g_timeouts,
-            (unsigned long long)g_expect);
+            (unsigned long long)g_expect, g_jobs.exchange(0) / 3600.0, (unsigned long long)g_late_starts.exchange(0));
         g_waits = g_timeouts = g_wait_ns = 0;
         g_max_ms = 0;
     }
@@ -2707,6 +2726,7 @@ extern "C" void hook_02039834(Cpu* c) {
     shadow_tl::mark("child 14 starts");
     if (called_from_frame_function()) shadow_sync::pass_begins();  // (local) the pass before's cascade job is done
     if (!hold_skip_child(14)) f_02039834_orig(c);
+    if (called_from_frame_function()) shadow_sync::child14_ends();     // (local) the late-start window ends
     if (called_from_frame_function()) shadow_rsync::after_child14();  // (local) round 11
     if (called_from_frame_function()) gx2::render_lag_mark();        // (local, diagnostic) WWHD_RENDER_LAG
     shadow_tl::mark("child 14 ends");

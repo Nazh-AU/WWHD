@@ -2904,14 +2904,17 @@ bool split_blend(SplitRec& r, const std::vector<float>& cur, std::vector<float>&
 namespace interp_fx {
 bool in_shadow_pass() { return g_in_shadow_pass; }  // fog_pin.cpp
 }
+namespace shadow_sync { void job_starts(); void job_ends(); }  // (interp.cpp) the pass start waits for a running job
 extern "C" void f_02736C10_orig(Cpu*);
 extern "C" void hook_02736C10(Cpu* c) {
+    shadow_sync::job_starts();
     const bool saved = g_in_shadow_pass;
     g_in_shadow_pass = true;
     f_02736C10_orig(c);
     g_in_shadow_pass = saved;
     for (const auto& [a, v] : g_split_put_back) st32(a, v);
     g_split_put_back.clear();
+    shadow_sync::job_ends();  // (after the put-back: the next job reads those distances)
 }
 extern "C" void f_027987BC_orig(Cpu*);
 extern "C" void hook_027987BC(Cpu* c) {
