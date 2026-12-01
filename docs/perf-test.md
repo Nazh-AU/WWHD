@@ -73,7 +73,9 @@ baseline built before that option: for a like-for-like comparison leave `switchS
 
 ## Rules for agents
 
-- **Check the clocks first.** Read the `[dk] clocks:` line of the session log (debug server `raw logtext`): it must say CPU 1020 MHz
+- **Check the clocks first.** Read the `[dk] clocks:` line of the session log (debug server `raw logtext`). On the Switch 2 it
+  must show the system's own clocks (handheld CPU 1100, GPU 561, memory 2133 MHz; docked CPU 998, GPU 1007, memory 3200):
+  the game sets none there. On the original Switch it must say CPU 1020 MHz
   and the GPU profile of the build under test (307 MHz before 2026-10-23, 384 MHz default since PR #85). sys-clk or a saved
   460 MHz GPU profile makes the scenes sit at the 30 fps cap and hides real differences (2026-10-23: the same changes read
   "inside the noise" at 1224/460 and +2% to +7% at stock). The lava room at stock should be near 27.9 fps (reference below).
@@ -181,6 +183,8 @@ it to `SCENES` in `perf_test.py`.
 
 ## GPU profiles: is a view GPU-bound?
 
+Original Switch only: Switch 2 builds set no GPU profile (apm is skipped), so there the profiles change nothing.
+
 `gpu-profile` measures one build (the one on the console; no deploy) with apm's handheld GPU profiles
 (`WWHD_TEST_GPU_PROFILE` in `settings.ini`'s `[dev]` section: `307` = the system's stock, `384` (what the game always
 runs at since 2026-10-23), `460`, `1600` = 460 MHz with memory at 1600 MHz; builds from that day on, older ones read
@@ -210,7 +214,8 @@ ms of a 37.5 ms frame, so it becomes the next limit: 460 against 384 is only **+
 before every present (`behind` 0%) and the cores are 95-96% busy. 384 MHz takes ~90% of what 460 MHz gains over
 stock with a 17% lower GPU clock, which is why every player now runs at it.
 
-Rules: a clock is not a fix (AGENTS.md, "Clocks"): the game stays at stock CPU and 384 MHz GPU; use this to tell
+Rules: a clock is not a fix (AGENTS.md, "Clocks"): on the original Switch the game stays at stock CPU and 384 MHz GPU
+(on the Switch 2 at the system's own clocks); use this to tell
 whether a view is GPU-bound and so what a GPU-side change (render passes, shaders, bandwidth) can gain there.
 
 ## What is measured (per presented frame, on the console)

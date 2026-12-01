@@ -76,7 +76,8 @@ DEMANDING_SCENES = [
 # gpu-profile's default scene: Outset's tall grass seen from the sea stage (room 44), time of day 150, ~5200 draws;
 # GPU-bound at the stock 307 MHz (European game)
 GPU_SCENE, GPU_SCENE_TIME = "outset_tallgrass", 150.0
-# the handheld GPU profiles a test can set (platform/settings_switch.cpp kIds; the game itself always runs at 384):
+# the handheld GPU profiles a test can set on the original Switch (platform/settings_switch.cpp kIds; the game itself
+# always runs at 384 there; Switch 2 builds set no profile, so gpu-profile changes nothing on a Switch 2):
 # WWHD_TEST_GPU_PROFILE value -> (GPU, memory) MHz. "307" is stock
 GPU_PROFILES = {"307": (307, 1331), "384": (384, 1331), "460": (460, 1331), "1600": (460, 1600)}
 FROZEN_TIME = 200.0  # time of day held during every scene (degrees: afternoon)

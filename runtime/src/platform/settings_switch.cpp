@@ -222,12 +222,20 @@ const char* aniso_level_setting(int level) {
 }
 
 void apply_at_start() {
-    // GPU profile: always 384 MHz. One saved by an older version's menu (default, 307, 460, 1600, 614) is not
-    // applied and the setting is set to 384, which older versions also read as 384
+    // GPU profile: always 384 MHz on the original Switch. One saved by an older version's menu (default, 307, 460,
+    // 1600, 614) is not applied and the setting is set to 384, which older versions also read as 384. The Switch 2
+    // sets no profile (apm_ready() skips apm there: these are the original Switch's configurations); it runs at the
+    // system's own clocks (measured 1 Dec 2026, fresh settings.ini: handheld CPU 1100, GPU 561, memory 2133 MHz;
+    // docked CPU 998, GPU 1007, memory 3200), so only the log lines differ
     std::string id;
     if (hostui::get(kKeyGpuProfile, id) && !id.empty() && id != kIds[kGpuFixed]) {
+#ifdef __SWITCH2__
+        LOG("[switch] gpu profile %s (settings) is no longer a choice: the system's own clocks, setting reset (for more, "
+            "use sys-clk)", id.c_str());
+#else
         LOG("[switch] gpu profile %s (settings) is no longer a choice: 384 MHz, setting reset (for more, use sys-clk)",
             id.c_str());
+#endif
         hostui::set(kKeyGpuProfile, kIds[kGpuFixed]);
     }
     {
@@ -244,7 +252,11 @@ void apply_at_start() {
         g_profile = p;
         u32 chain[4] = {};
         chain_for(p, chain);
+#ifdef __SWITCH2__
+        LOG("[switch] gpu profile: none set on the Switch 2 (the system's own clocks: see the [dk] clocks line)");
+#else
         LOG("[switch] gpu profile %s (%s)", kIds[p], p != kGpuFixed || (test && *test) ? "test: WWHD_TEST_GPU_PROFILE" : "fixed");
+#endif
         if (p != kGpuStock) apply(kIds[p], chain);
     }
     // a CPU clock saved by an older version: no longer set (#33)
@@ -252,7 +264,11 @@ void apply_at_start() {
         std::string c;
         if (hostui::get(kKeyCpuClock, c) && !c.empty() && c != "1020")
             LOG("[switch] cpu clock %s MHz (settings) ignored: the CPU clock option was removed (sleep, #33); the "
+#ifdef __SWITCH2__
+                "system's own clock stays. For more, use sys-clk", c.c_str());
+#else
                 "stock 1020 MHz stays. For more, use sys-clk", c.c_str());
+#endif
         std::lock_guard<std::mutex> lk(g_mu);
         apm_ready();  // the exit hook that puts the handheld configuration found at start back
     }
