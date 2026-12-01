@@ -1000,11 +1000,25 @@ void pass_start(char kind) {
 // (local, 2026-12-01) Per room on the Switch 2: a play check with the fence off everywhere (Windfall at night with
 // lit houses, the Forsaken Fortress searchlights, Dragon Roost Cavern, Forbidden Woods) found the bands only in Beedle's
 // shop, and the fence costs the main thread ~2.6 ms a pass elsewhere. So by default the fence is on only in the stage
-// kFenceStage (every room, every visit to the ship) and off everywhere else; a [shadow] line when it switches. Other
+// kFenceStages (every room, every visit) and off everywhere else; a [shadow] line when it switches. Other
 // platforms keep it on everywhere. debug: WWHD_SHADOW_RSYNC=0 off everywhere, =1 on everywhere (the old default).
 namespace gx2 { uint64_t render_fence_issue(); bool render_fence_wait(uint64_t id, int max_ms); void render_lag_mark(); }
 namespace shadow_rsync {
-constexpr const char* kFenceStage = "Obshop";  // Beedle's shop ship
+// (local, 2026-12-02) Bands also in a submarine (Abship room 2, 2026-12-01 play), so the ship and submarine interiors
+// join the shop. Identified from the game's stage data (STAG stage type, the rooms' exits): Abship, the submarines (one
+// room each, rooms 0-7); Asoko, Tetra's ship below deck (its exit: A_umikz, the pirate ship at sea); ShipD, the Islet of
+// Steel (its exit: sea room 30). PShip, PShip2 and PShip3 (exits to sea room 23) are not identified: left out.
+constexpr const char* kFenceStages[] = {
+    "Obshop",  // Beedle's shop ship
+    "Abship",  // submarines
+    "Asoko",   // Tetra's pirate ship, below deck
+    "ShipD",   // Islet of Steel
+};
+bool fence_stage(const std::string& stage) {
+    for (const char* s : kFenceStages)
+        if (stage == s) return true;
+    return false;
+}
 enum Mode { kOff, kOn, kPerRoom };
 Mode mode() {
     static const Mode v = [] {
@@ -1016,18 +1030,18 @@ Mode mode() {
 #endif
         if (m == kOff) LOG("[shadow] WWHD_SHADOW_RSYNC=0: the cascade job does not wait for the render thread");
         if (m == kOn) LOG("[shadow] the cascade job waits for the render thread in every stage%s", e ? " (WWHD_SHADOW_RSYNC)" : "");
-        if (m == kPerRoom) LOG("[shadow] the cascade job waits for the render thread in %s only (WWHD_SHADOW_RSYNC=0|1 overrides)", kFenceStage);
+        if (m == kPerRoom) LOG("[shadow] the cascade job waits for the render thread in Obshop, Abship, Asoko and ShipD only (WWHD_SHADOW_RSYNC=0|1 overrides)");
         return m;
     }();
     return v;
 }
-// this pass: on everywhere, off everywhere, or (per room) whether the game is in kFenceStage; main thread, once a pass
+// this pass: on everywhere, off everywhere, or (per room) whether the game is in one of kFenceStages; main thread, once a pass
 bool on_now() {
     const Mode m = mode();
     if (m != kPerRoom) return m == kOn;
     static int last = -1;  // the last pass's answer, for the line when it switches
     const std::string stage = mods::current_stage();
-    const bool on = stage == kFenceStage;
+    const bool on = fence_stage(stage);
     if (int(on) != last) {
         if (last >= 0 || on) LOG("[shadow] fence %s (stage %s)", on ? "on" : "off", stage.empty() ? "-" : stage.c_str());
         last = on;
