@@ -636,7 +636,8 @@ const MenuTexts kMenuEnglish = {
     .gyroStick = " The right stick is pushed: the game ignores the gyro until it is released.",
     .menuHeading = "Menu",
     .menuNote = "Minus held half a second opens this menu (a short Minus goes to the game); B or Minus closes it.\n"
-        "L / R change tabs; Plus goes to Quit Game.",
+        "L / R change tabs; Plus opens Shortcuts: Y Night mode, A restarts the game, Plus quits (those two after "
+        "1.5 s), B goes back.",
     // Dev tab: what a player sees before ticking the box
     .devWarn = "Tests and diagnostics for developers. Nothing here is needed to play.",
     .devShow = "Show developer options",
@@ -815,7 +816,8 @@ const MenuTexts kMenuSpanish = {
     .menuHeading = "Menú",
     .menuNote = "Mantener Menos medio segundo abre este menú (una pulsación corta de Menos va al juego); B o Menos lo "
         "cierran.\n"
-        "L / R cambian de pestaña; Más va a Salir del juego.",
+        "L / R cambian de pestaña; Más abre Atajos: Y modo nocturno, A reinicia el juego, Más sale (esos dos tras "
+        "1,5 s), B vuelve.",
     // Dev tab: what a player sees before ticking the box
     .devWarn = "Pruebas y diagnósticos para desarrolladores. Nada de aquí hace falta para jugar.",
     .devShow = "Mostrar opciones de desarrollador",
@@ -996,7 +998,8 @@ const MenuTexts kMenuFrench = {
     .menuHeading = "Menu",
     .menuNote = "Maintenir Moins une demi-seconde ouvre ce menu (un appui court sur Moins va au jeu) ; B ou Moins le "
         "ferme.\n"
-        "L / R changent d'onglet ; Plus va à Quitter le jeu.",
+        "L / R changent d'onglet ; Plus ouvre Raccourcis : Y mode nuit, A redémarre le jeu, Plus quitte (ces deux "
+        "après 1,5 s), B revient.",
     // Dev tab: what a player sees before ticking the box
     .devWarn = "Tests et diagnostics pour les développeurs. Rien ici n'est nécessaire pour jouer.",
     .devShow = "Afficher les options développeur",
@@ -1177,7 +1180,8 @@ const MenuTexts kMenuGerman = {
     .menuHeading = "Menü",
     .menuNote = "Minus eine halbe Sekunde halten öffnet dieses Menü (kurz Minus geht ans Spiel); B oder Minus "
         "schließt es.\n"
-        "L / R wechseln den Reiter; Plus führt zu Spiel beenden.",
+        "L / R wechseln den Reiter; Plus öffnet Kurzbefehle: Y Nachtmodus, A startet das Spiel neu, Plus beendet es "
+        "(beide nach 1,5 s), B geht zurück.",
     // Dev tab: what a player sees before ticking the box
     .devWarn = "Tests und Diagnosen für Entwickler. Nichts hier wird zum Spielen gebraucht.",
     .devShow = "Entwickleroptionen anzeigen",
@@ -1357,7 +1361,8 @@ const MenuTexts kMenuItalian = {
     .menuHeading = "Menu",
     .menuNote = "Tenere premuto Meno per mezzo secondo apre questo menu (una pressione breve di Meno va al gioco); B "
         "o Meno lo chiude.\n"
-        "L / R cambiano scheda; Più porta a Esci dal gioco.",
+        "L / R cambiano scheda; Più apre Scorciatoie: Y modalità notte, A riavvia il gioco, Più esce (questi due dopo "
+        "1,5 s), B torna indietro.",
     // Dev tab: what a player sees before ticking the box
     .devWarn = "Test e diagnostica per sviluppatori. Niente qui serve per giocare.",
     .devShow = "Mostra le opzioni sviluppatore",
@@ -1532,7 +1537,8 @@ const MenuTexts kMenuPortuguese = {
     .menuHeading = "Menu",
     .menuNote = "Segurar Menos por meio segundo abre este menu (um toque curto em Menos vai para o jogo); B ou Menos o "
         "fecham.\n"
-        "L / R trocam de aba; Mais vai para Sair do jogo.",
+        "L / R trocam de aba; Mais abre Atalhos: Y modo noturno, A reinicia o jogo, Mais sai (esses dois após 1,5 s), "
+        "B volta.",
     // Dev tab: what a player sees before ticking the box
     .devWarn = "Testes e diagnósticos para desenvolvedores. Nada aqui é necessário para jogar.",
     .devShow = "Mostrar opções de desenvolvedor",

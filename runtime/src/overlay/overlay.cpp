@@ -3348,6 +3348,7 @@ bool g_test_quit = false;  // WWHD_TEST_OVERLAY=quit: choose Quit Game once the 
 }  // namespace
 }  // namespace overlay (both reopened below: gfx/deko's Night mode, declared at the top level)
 namespace gfxsw { bool night_mode(); void set_night_mode(bool on); }
+namespace debug_switch { bool relaunch_through_loader(const char* why); }  // (local) platform/debug_switch.h
 namespace overlay {
 namespace {
 #endif
@@ -3376,7 +3377,7 @@ void quit_row(bool& open) {
     bool ask = quit::bottom_row(false, nullptr);
 #endif
 #ifdef __SWITCH__
-    // (local) Plus while the menu is up: straight to the Quit Game question (Cancel is selected first)
+    // (local) Plus while the menu is up: the Shortcuts popup
     if (!ask && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
         const int plus = input_map::current().pad[input_map::kPlus];
         if (plus != input_map::kPadNone && navigation_pressed(plus)) {
@@ -3402,14 +3403,17 @@ void quit_row(bool& open) {
     }
     const bool back = navigation_pressed(input_map::face_input(input_map::kB));
 #ifdef __SWITCH__
-    // (local) the Shortcuts popup's buttons: Y Night mode, A Quit (twice); only while it is up
+    // (local) the Shortcuts popup's buttons, only while it is up: Y Night mode, A Restart, Plus Quit (those two
+    // greyed out for its first 1.5 s, quit_dialog.h)
     const bool shortcuts = ImGui::IsPopupOpen(menu_i18n::tr("Shortcuts"));
     const bool nightKey = shortcuts && navigation_pressed(input_map::face_input(input_map::kY));
-    const bool quitKey = shortcuts && navigation_pressed(input_map::face_input(input_map::kA));
+    const bool restartKey = shortcuts && navigation_pressed(input_map::face_input(input_map::kA));
+    const int plusPad = input_map::current().pad[input_map::kPlus];
+    const bool quitKey = shortcuts && plusPad != input_map::kPadNone && navigation_pressed(plusPad);
 #else
-    const bool nightKey = false, quitKey = false;
+    const bool nightKey = false, quitKey = false, restartKey = false;
 #endif
-    const auto answer = quit::dialog(ask, ss::in_gameplay(), back, forced, nightKey, quitKey);
+    const auto answer = quit::dialog(ask, ss::in_gameplay(), back, forced, nightKey, quitKey, restartKey);
     if (answer == quit::Answer::None) return;
     asked = -1;
     if (answer == quit::Answer::Cancel) {
@@ -3417,6 +3421,17 @@ void quit_row(bool& open) {
         LOG("[quit] answer: Cancel; back to Settings");
         return;
     }
+#ifdef __SWITCH__
+    if (answer == quit::Answer::Restart) {
+        // (local) WWHD started again, fresh, by the homebrew loader (its next-load, as the debug server's reload)
+        LOG("[quit] answer: Restart");
+        hostui::post([] {
+            if (!debug_switch::relaunch_through_loader("wwhd shortcuts restart"))
+                LOG("[quit] restart: the loader cannot start the game again; the game keeps running");
+        });
+        return;
+    }
+#endif
     LOG("[quit] answer: Quit");
     // posted: the settings changes posted before (each one saved as it is made) are done first
     hostui::post([] { hostui::quit(); });

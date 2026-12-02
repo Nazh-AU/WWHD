@@ -13,7 +13,7 @@
 #include "popup.h"
 
 namespace overlay::quit {
-enum class Answer { None, Quit, Cancel };
+enum class Answer { None, Quit, Cancel, Restart };  // (local, Switch) Restart: the Shortcuts popup's A
 constexpr const char* kButton = "Quit Game";
 constexpr const char* kQuit = "Quit##quit_game";
 constexpr const char* kCancel = "Cancel##quit_game";
@@ -43,41 +43,46 @@ inline bool bottom_row(bool with_close, bool* close) {
 #ifdef __SWITCH__
 // (local, Switch) one shortcut in the Shortcuts popup: the controller button that does it, as the HUD shows it (the
 // game's own button picture; until the game's icon font is read, a grey plate with a darker letter), and its name.
-// Drawn, not a button: the controller's button is the shortcut (no cursor to move, no touch). action: 0 A .. 3 Y.
-// lit: amber, the shortcut is on (Night mode).
-inline void shortcut_tile(int action, const char* name, ImVec2 size, bool lit) {
+// Drawn, not a button: the controller's button is the shortcut (no cursor to move, no touch). action: 0 A .. 3 Y,
+// 4 Plus (always the plate: the icon font is read for the face buttons only).
+// lit: amber, the shortcut is on (Night mode). enabled false: greyed out (not taken yet).
+inline void shortcut_tile(int action, const char* name, ImVec2 size, bool lit, bool enabled = true) {
     const ImGuiStyle& st = ImGui::GetStyle();
     ImDrawList* d = ImGui::GetWindowDrawList();
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::Dummy(size);
+    if (!enabled) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.35f);
     d->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y),
-                     lit ? IM_COL32(204, 122, 26, 255) : ImGui::GetColorU32(ImGuiCol_Button), st.FrameRounding);
+                     lit ? ImGui::GetColorU32(IM_COL32(204, 122, 26, 255)) : ImGui::GetColorU32(ImGuiCol_Button),
+                     st.FrameRounding);
     // the button picture nearly as tall as the tile (its cell has a margin of its own)
     const float r = size.y * 0.45f;
     const ImVec2 c(p.x + st.FramePadding.x + r, p.y + size.y * 0.5f);
-    if (!(g_face_icon && g_face_icon(d, action, c, r))) {
-        const char key[2] = {"ABXY"[action & 3], 0};
-        d->AddCircleFilled(c, r * 0.8f, IM_COL32(112, 112, 118, 255));
+    if (!(enabled && action <= 3 && g_face_icon && g_face_icon(d, action, c, r))) {
+        const char key[2] = {action == 4 ? '+' : "ABXY"[action & 3], 0};
+        d->AddCircleFilled(c, r * 0.8f, ImGui::GetColorU32(IM_COL32(112, 112, 118, 255)));
         const ImVec2 ks = ImGui::CalcTextSize(key);
-        d->AddText(ImVec2(c.x - ks.x * 0.5f, c.y - ks.y * 0.5f), IM_COL32(38, 38, 42, 255), key);
+        d->AddText(ImVec2(c.x - ks.x * 0.5f, c.y - ks.y * 0.5f), ImGui::GetColorU32(IM_COL32(38, 38, 42, 255)), key);
     }
     const ImVec2 ns = ImGui::CalcTextSize(name, nullptr, true);
     const float left = c.x + r + st.ItemInnerSpacing.x, right = p.x + size.x - st.FramePadding.x;
     d->AddText(ImVec2(left + std::max(0.0f, (right - left - ns.x) * 0.5f), p.y + (size.y - ns.y) * 0.5f),
                ImGui::GetColorU32(ImGuiCol_Text), name, ImGui::FindRenderedTextEnd(name));
+    if (!enabled) ImGui::PopStyleVar();
 }
 #endif
 
 // The confirmation. open: Quit Game was chosen this frame. in_game: a save file is being played (then it
 // says that unsaved progress is lost). controller_back: B this frame (answers Cancel, as Esc does).
 // forced: a test run's answer (WWHD_TEST_QUIT_ANSWER), given once the dialog is up.
-// (local, Switch) night_key / quit_key: the Shortcuts popup's buttons, Y and A, pressed this frame.
+// (local, Switch) night_key / quit_key / restart_key: the Shortcuts popup's buttons, Y, Plus and A, pressed this frame.
 inline Answer dialog(bool open, bool in_game, bool controller_back, Answer forced = Answer::None,
-                     bool night_key = false, bool quit_key = false) {
+                     bool night_key = false, bool quit_key = false, bool restart_key = false) {
 #ifdef __SWITCH__
     // (local) + in the menu: the Shortcuts popup. Each shortcut is a controller button, shown beside its name:
-    // Y toggles Night mode (the popup stays open), A quits with two presses (the first shows "Sure?" for
-    // 3 seconds), B or the X closes it. Nothing is selected and nothing is tapped: the buttons are the shortcuts.
+    // Y toggles Night mode (the popup stays open), A restarts the game, + quits it, B or the X closes it. Restart
+    // and Quit are greyed out for the first 1.5 s the popup shows (a quick double press of + can't quit), then
+    // one press does it. Nothing is selected and nothing is tapped: the buttons are the shortcuts.
     (void)in_game;
     // no dimmed screen behind this popup: the style's dim colour is cleared while it shows and put back after
     ImVec4& dim = ImGui::GetStyle().Colors[ImGuiCol_ModalWindowDimBg];
@@ -95,42 +100,37 @@ inline Answer dialog(bool open, bool in_game, bool controller_back, Answer force
         dimCleared = true;
     }
     dim.w = 0;
-    static bool armed = false;
-    static double armedAt = 0;
+    static double openedAt = 0;
     if (open) {
-        armed = false;
-        night_key = quit_key = false;  // (the press that opened it, e.g. A on Settings' Quit Game, is not a shortcut)
+        openedAt = ImGui::GetTime();
+        night_key = quit_key = restart_key = false;  // (the press that opened it, + or A on Quit Game, is not a shortcut)
     }
-    if (armed && ImGui::GetTime() - armedAt > 3.0) armed = false;
+    constexpr double kReady = 1.5;  // seconds Restart and Quit stay greyed out
+    const bool ready = ImGui::GetTime() - openedAt >= kReady;
     auto answer = Answer::None;
     const bool night = g_night_get && g_night_get();
     if (night_key && g_night_set) g_night_set(!night);
-    if (quit_key) {
-        if (armed) answer = Answer::Quit;
-        else {
-            armed = true;
-            armedAt = ImGui::GetTime();
-        }
-    }
+    if (ready && restart_key) answer = Answer::Restart;
+    else if (ready && quit_key) answer = Answer::Quit;
     const ImGuiStyle& st = ImGui::GetStyle();
     const ImVec2 size(ImGui::GetFontSize() * 7.5f, ImGui::GetFrameHeight() * 1.5f);
-    const float row = size.x * 2 + st.ItemSpacing.x;
+    const float row = size.x * 3 + st.ItemSpacing.x * 2;
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (ImGui::GetContentRegionAvail().x - row) * 0.5f));
-    // (the same names as the earlier buttons, so their translations still apply; ### and what follows are not drawn)
+    // (### and what follows are not drawn)
     shortcut_tile(3, menu_i18n::tr("Night###shortcut_night"), size, g_night_get && g_night_get());  // Y
     ImGui::SameLine();
-    shortcut_tile(0, menu_i18n::tr(armed ? "Sure?" : "Quit"), size, false);  // A
+    shortcut_tile(0, menu_i18n::tr("Restart###shortcut_restart"), size, false, ready);  // A
+    ImGui::SameLine();
+    shortcut_tile(4, menu_i18n::tr("Quit###shortcut_quit"), size, false, ready);  // Plus
     if (popup::dismissed(controller_back)) answer = Answer::Cancel;
     if (answer == Answer::None) answer = forced;
-    if (answer != Answer::None) {
-        armed = false;
-        ImGui::CloseCurrentPopup();
-    }
+    if (answer != Answer::None) ImGui::CloseCurrentPopup();
     popup::end();
     return answer;
 #else
     (void)night_key;
     (void)quit_key;
+    (void)restart_key;
     if (!popup::begin(menu_i18n::tr(quitprompt::kTitle), open)) return Answer::None;
     ImGui::PushTextWrapPos(popup::wrap_pos(26));
     if (in_game) ImGui::TextWrapped("%s", menu_i18n::tr(quitprompt::kProgressLost));
