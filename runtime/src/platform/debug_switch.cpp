@@ -42,8 +42,8 @@ namespace pgo { void register_commands(); }
 #include "settings_switch.h"
 
 namespace render { uint64_t frame_count(); }
-namespace envlight { void request(int mode); std::string describe(); }
-namespace threads { std::string fast_send(int mode); }  // (this fork, campaign D) threads.cpp  // (this fork, option B) interp_envlight.cpp
+namespace envlight { void request(int mode); std::string describe(); }  // (this fork, option B) interp_envlight.cpp
+namespace threads { std::string fast_send(int mode); }  // (this fork, campaign D) threads.cpp
 
 #ifdef WWHD_HEAP_CENSUS
 namespace heap_census {
