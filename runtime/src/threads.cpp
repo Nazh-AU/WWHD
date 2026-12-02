@@ -794,6 +794,9 @@ std::atomic<bool> g_main_sampler_on{getenv("WWHD_MAIN_SAMPLER") && *getenv("WWHD
 static std::atomic<bool> g_sched_stats{getenv("WWHD_SCHED_STATS") && atoi(getenv("WWHD_SCHED_STATS")) == 2};
 static std::atomic<bool> g_sampler_started{false};
 thread_local bool t_is_main_thread = false;
+// (campaign D) the game's frame thread: the first unnamed guest thread, "game" in the profiles (run_main's thread,
+// is_main, is not it). The only thread that sends through a queue's inbox.
+static thread_local bool t_frame_thread = false;
 
 // What the main thread's sends cost (WWHD_MAIN_SAMPLER logs it every 5 s): the clock is read only on
 // the slow paths (lock taken, queue full, receiver woken at once).
@@ -925,6 +928,7 @@ static void* thread_main(void* p) {
         // the game's main thread (the first, unnamed one) builds every frame's GX2 commands
         static std::atomic<bool> hinted{false};
         if (name.empty() && !hinted.exchange(true)) {
+            t_frame_thread = true;
             perf_hint::add_current_thread();
             thread_sampler::add_current_thread("game");
 #ifdef __SWITCH__
@@ -1670,16 +1674,90 @@ struct MsgRing {
     }
     void clear() { head = count = 0; }
 };
+// (this fork, campaign D) The frame thread's sends may skip the queue's mutex (WWHD_FAST_SEND, [dev], off by
+// default; debug command "fastsend 0|1|2|3"). They go into the queue's inbox, a ring with one producer (the frame
+// thread, t_frame_thread) that every locked operation on the queue first moves into msgs, in order. total counts
+// msgs + inbox and is changed only with a compare-exchange below the queue's limit, so the inbox never holds more
+// than the queue has room for. The frame thread then needs the mutex only to wake a sleeping receiver (or when
+// the queue is full, or for a high-priority send). The 1 Dec profile: OSSendMessage 1.2-4.2% of the frame thread,
+// mostly the mutex's trylock and unlock. Its sends (2 Dec, Windfall): ~27,000 a second, 99% to the job queue
+// 3B7B7D1C (caller 0276035C, received by update_ubo).
+// Lost wakes: the sender stores inTail and then reads receivers / receiverWoken; a receiver raises receivers,
+// clears receiverWoken and then reads inTail (all sequentially consistent): one of them sees the other.
 struct HQueue {
     std::mutex m;
+    std::atomic<uint32_t> total{0};  // msgs + inbox (next to m: the locked paths own its cache line already)
     std::condition_variable notEmpty, notFull;
-    uint32_t receivers = 0, senders = 0;  // threads waiting (m held)
-    bool receiverWoken = false;  // a wake is on its way to a receiver: further sends need none
-    bool wakeDeferred = false;   // in g_deferred_wakes: the next flush wakes a receiver
+    std::atomic<uint32_t> receivers{0};  // threads waiting (changed with m held)
+    uint32_t senders = 0;                // (m held)
+    std::atomic<bool> receiverWoken{false};  // a wake is on its way to a receiver: further sends need none
+    std::atomic<bool> wakeDeferred{false};   // in g_deferred_wakes: the next flush wakes a receiver
     MsgRing msgs;
     uint32_t capacity = 0;
+    uint32_t limit = 0;  // msgs' slots: what total may reach
+    std::vector<MsgRing::Msg> inbox;  // limit slots
+    std::atomic<uint32_t> inHead{0}, inTail{0};  // inTail written by the frame thread only, inHead with m held
 };
 static ObjTable<HQueue> g_queues;
+
+static std::atomic<int> g_fast_send{[] {
+    const char* e = getenv("WWHD_FAST_SEND");
+    return e ? atoi(e) : 0;
+}()};
+struct FastSendStats {
+    std::atomic<uint64_t> fast{0}, fastWake{0}, slowFull{0}, slowOther{0}, drained{0}, bad{0}, calls{0}, callsFrame{0};
+};
+static FastSendStats g_fs_stats;
+static std::map<std::string, uint64_t> g_fs_senders;  // (diagnostic, mode 3)
+namespace threads {
+// debug command "fastsend [0|1|2|3]": 0 off (as before), 1 on, 2 on with counters (read and reset by each call),
+// 3 also the senders by thread, queue and caller (a global lock per send: not for timing)
+std::string fast_send(int mode) {
+    if (mode >= 0) {
+        g_fast_send.store(mode, std::memory_order_relaxed);
+        LOG("[fastsend] mode %d (frame-thread message sends %s)", mode, mode ? "without the queue's mutex" : "as before");
+    }
+    auto take = [](std::atomic<uint64_t>& a) { return (unsigned long long)a.exchange(0, std::memory_order_relaxed); };
+    auto& s = g_fs_stats;
+    char b[400];
+    snprintf(b, sizeof b,
+             "fastsend %d (0 off, 1 frame-thread sends without the queue mutex, 2 with counters, 3 and senders); since the last call: "
+             "fast %llu, fast then locked for a wake %llu, locked: full %llu, other %llu; drained %llu; bad %llu; "
+             "calls %llu (frame thread %llu)",
+             g_fast_send.load(), take(s.fast), take(s.fastWake), take(s.slowFull), take(s.slowOther), take(s.drained),
+             take(s.bad), take(s.calls), take(s.callsFrame));
+    std::string out = b;
+    std::vector<std::pair<uint64_t, std::string>> v;
+    for (auto& [k, n] : g_fs_senders) v.push_back({n, k});
+    g_fs_senders.clear();
+    std::sort(v.rbegin(), v.rend());
+    for (size_t i = 0; i < v.size() && i < 12; i++) out += "\n  " + std::to_string(v[i].first) + " " + v[i].second;
+    return out;
+}
+}  // namespace threads
+
+// m held: the inbox's messages into msgs, in order
+static inline void drain_inbox(HQueue* q) {
+    uint32_t head = q->inHead.load(std::memory_order_relaxed);
+    const uint32_t tail = q->inTail.load(std::memory_order_seq_cst);
+    if (head == tail) return;
+    const uint32_t n = tail - head;
+    if (g_fast_send.load(std::memory_order_relaxed) >= 2) {
+        g_fs_stats.drained.fetch_add(n, std::memory_order_relaxed);
+        if (n > q->limit || q->msgs.size() + n > q->limit) g_fs_stats.bad.fetch_add(1, std::memory_order_relaxed);
+    }
+    for (; head != tail; head++) {
+        if (!q->msgs.full()) q->msgs.push_back(q->inbox[head % q->limit]);
+    }
+    q->inHead.store(head, std::memory_order_release);
+}
+// a place in the queue (total below its limit); false when full
+static inline bool reserve_slot(HQueue* q) {
+    uint32_t t = q->total.load(std::memory_order_relaxed);
+    while (t < q->limit)
+        if (q->total.compare_exchange_weak(t, t + 1, std::memory_order_seq_cst, std::memory_order_relaxed)) return true;
+    return false;
+}
 
 // A queue's mutex is held for a few instructions at a time: a thread that finds it taken spins a
 // little before sleeping in the kernel (on the Switch a contended lock and its hand-over are two
@@ -1759,6 +1837,11 @@ HLE(coreinit, OSInitMessageQueue) {
         std::lock_guard<std::mutex> lk(hq->m);
         hq->capacity = arg(c, 2);
         hq->msgs.reset(hq->capacity);
+        hq->limit = (uint32_t)hq->msgs.slots.size();
+        hq->inbox.assign(hq->limit, MsgRing::Msg{});
+        hq->inHead.store(0);
+        hq->inTail.store(0);
+        hq->total.store(0);
         hq->receiverWoken = false;
     }
     hq->notEmpty.notify_all();
@@ -1772,18 +1855,61 @@ HLE(coreinit, OSSendMessage) {
     if (g_trace_msg) LOG("[msg] send q=%08X msg=%08X %08X flags=%X lr=%08X", arg(c, 0), msg[0], msg[1], flags, c->lr);
     const bool stats = c->main_thread;
     if (stats) add_stat(g_send_stats.sends, 1);
+    // (campaign D) the frame thread's lock-free send: into the inbox, the mutex only to wake a receiver
+    if (g_fast_send.load(std::memory_order_relaxed) >= 2) {
+        g_fs_stats.calls.fetch_add(1, std::memory_order_relaxed);
+        if (t_frame_thread) g_fs_stats.callsFrame.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (g_fast_send.load(std::memory_order_relaxed) >= 3) {  // the senders by thread, queue and caller (slow)
+        static std::mutex dm;
+        std::lock_guard<std::mutex> l(dm);
+        char key[96];
+        snprintf(key, sizeof key, "%s q=%08X lr=%08X%s", t_self ? mem::read_cstr(ld32(t_self->guest + osthread::kName)).c_str() : "?",
+                 arg(c, 0), c->lr, t_frame_thread ? " FRAME" : "");
+        g_fs_senders[key]++;
+    }
+    const int mode = g_fast_send.load(std::memory_order_relaxed);
+    const int fast = t_frame_thread && !(flags & 2) ? mode : 0;
+    bool reserved = false;
+    if (fast && q->limit) {
+        if (reserve_slot(q)) {
+            reserved = true;
+            const uint32_t tail = q->inTail.load(std::memory_order_relaxed);
+            q->inbox[tail % q->limit] = msg;
+            q->inTail.store(tail + 1, std::memory_order_seq_cst);
+            const bool asleep = q->receivers.load(std::memory_order_seq_cst) != 0 &&
+                                !q->receiverWoken.load(std::memory_order_seq_cst);
+            const bool scheduled = q->wakeDeferred.load(std::memory_order_seq_cst) && g_defer_wakes && g_sched_on &&
+                                   q->total.load(std::memory_order_relaxed) < std::max<uint32_t>(1, q->capacity / 2);
+            if (!asleep || scheduled) {
+                if (fast >= 2) g_fs_stats.fast.fetch_add(1, std::memory_order_relaxed);
+                if (mainprof::on(c)) mainprof::bump(mainprof::g_sends);
+                ret(c, 1);
+                return;
+            }
+            if (fast >= 2) g_fs_stats.fastWake.fetch_add(1, std::memory_order_relaxed);
+            // a receiver sleeps and no wake is on its way: the locked path below decides it (the message is in)
+        } else if (fast >= 2) {
+            g_fs_stats.slowFull.fetch_add(1, std::memory_order_relaxed);
+        }
+    } else if (t_frame_thread && mode >= 2) {  // (a high-priority send)
+        g_fs_stats.slowOther.fetch_add(1, std::memory_order_relaxed);
+    }
     bool wake;
     {
         const uint64_t lockStart = stats ? mono_ns() : 0;
         const bool contended = lock_spinning(q->m);
         std::unique_lock<std::mutex> lk(q->m, std::adopt_lock);
+        drain_inbox(q);
         const bool profiled = mainprof::on(c);  // (upstream's main-thread profile)
-        if (profiled) mainprof::bump(mainprof::g_sends);
+        if (profiled && !reserved) mainprof::bump(mainprof::g_sends);
         if (stats && contended) {
             add_stat(g_send_stats.contended, 1);
             add_stat(g_send_stats.contendedNs, mono_ns() - lockStart);
         }
-        if (q->msgs.full()) {
+        if (reserved) {
+            // already in msgs: only the wake below
+        } else if (!reserve_slot(q)) {
             if (!(flags & 1)) {
                 if (stats) add_stat(g_send_stats.dropped, 1);
                 if (g_trace_msg)
@@ -1795,7 +1921,9 @@ HLE(coreinit, OSSendMessage) {
             }
             const uint64_t fullStart = stats || profiled ? mono_ns() : 0;
             q->senders++;
-            park_wait(lk, q->notFull, [&] { return !q->msgs.full(); }, W_MSG_SEND, arg(c, 0));
+            // (park_wait asks the predicate again after a true answer: it reserves only once)
+            bool got = false;
+            park_wait(lk, q->notFull, [&] { return got || (got = reserve_slot(q)); }, W_MSG_SEND, arg(c, 0));
             q->senders--;
             if (profiled) {
                 mainprof::bump(mainprof::g_send_full);
@@ -1806,7 +1934,8 @@ HLE(coreinit, OSSendMessage) {
                 add_stat(g_send_stats.fullNs, mono_ns() - fullStart);
             }
         }
-        if (flags & 2) q->msgs.push_front(msg); else q->msgs.push_back(msg);  // OS_MESSAGE_FLAG_HIGH_PRIORITY
+        if (reserved) {
+        } else if (flags & 2) q->msgs.push_front(msg); else q->msgs.push_back(msg);  // OS_MESSAGE_FLAG_HIGH_PRIORITY
         // the game's main thread sends ~800 messages a frame, mostly to the sound thread
         wake = q->receivers != 0 && !q->receiverWoken;
         // (the scheduler tick that delivers them runs only with the emulated-core scheduler)
@@ -1845,16 +1974,23 @@ HLE(coreinit, OSReceiveMessage) {
     {
         lock_spinning(q->m);
         std::unique_lock<std::mutex> lk(q->m, std::adopt_lock);
+        drain_inbox(q);
         if (q->msgs.empty()) {
             if (!(flags & 1)) { ret(c, 0); return; }
             q->receivers++;
             // each check (under the mutex, also after every wake) takes the pending wake: a receiver that
             // finds the queue empty again and sleeps leaves no wake marked, so the next send wakes it
-            park_wait(lk, q->notEmpty, [&] { q->receiverWoken = false; return !q->msgs.empty(); }, W_MSG_RECV, arg(c, 0));
+            // (campaign D: the wake taken, then the inbox read: see HQueue)
+            park_wait(lk, q->notEmpty, [&] {
+                q->receiverWoken = false;
+                drain_inbox(q);
+                return !q->msgs.empty();
+            }, W_MSG_RECV, arg(c, 0));
             q->receivers--;
         }
         msg = q->msgs.front();
         q->msgs.pop_front();
+        q->total.fetch_sub(1, std::memory_order_seq_cst);
         wake = q->senders != 0;
         // more messages and another receiver asleep: pass the wake on
         passOn = !q->msgs.empty() && q->receivers != 0 && !q->receiverWoken;
@@ -2421,6 +2557,7 @@ bool threads_ss_save(ss::Writer& w, std::string& why) {
     w.u32((uint32_t)qs.size());
     for (auto& [a, q] : qs) {
         std::lock_guard<std::mutex> l(q->m);
+        drain_inbox(q);
         w.u32(a);
         w.u32(q->capacity);
         w.u32((uint32_t)q->msgs.size());
@@ -2608,6 +2745,9 @@ void threads_ss_load(ss::Reader& r) {
     for (auto& [a, q] : sorted<HQueue>(g_queues)) {
         std::lock_guard<std::mutex> l(q->m);
         q->msgs.clear();
+        q->inHead.store(0);
+        q->inTail.store(0);
+        q->total.store(0);
     }
     for (uint32_t i = 0; i < cnt; i++) {
         uint32_t a = r.u32(), cap = r.u32(), nm = r.u32();
@@ -2615,10 +2755,15 @@ void threads_ss_load(ss::Reader& r) {
         std::lock_guard<std::mutex> l(q->m);
         q->capacity = cap;
         q->msgs.reset(cap);
+        q->limit = (uint32_t)q->msgs.slots.size();
+        q->inbox.assign(q->limit, MsgRing::Msg{});
+        q->inHead.store(0);
+        q->inTail.store(0);
         for (uint32_t k = 0; k < nm && r.ok; k++) {
             auto m = r.pod<std::array<uint32_t, 4>>();
             if (!q->msgs.full()) q->msgs.push_back(m);
         }
+        q->total.store(q->msgs.size());
     }
     cnt = r.u32();
     for (auto& [a, q] : sorted<HSleep>(g_sleepq)) {
