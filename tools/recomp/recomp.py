@@ -396,6 +396,7 @@ class Recompiler(fork_passes.ForkPasses):  # (this fork)
         if raws:
             out.append("    uint32_t %s;" % ", ".join("fw%d" % n for n in sorted(raws)))
         body, tail_wb, sites_done = self.fork_locals(start, hooked, body, out)  # (this fork)
+        body = self.fork_native(start, hooked, body, out)  # (this fork, campaign C)
         if not self.fork_frame_free(body):  # (this fork) a function that calls has its frame anyway: the plain check is smaller
             out[enter_at] = "    PPC_ENTER(0x%08Xu);" % start
         for a, w, s in body:

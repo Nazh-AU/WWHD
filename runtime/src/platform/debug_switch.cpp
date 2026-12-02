@@ -47,6 +47,8 @@ namespace threads { std::string fast_send(int mode); }  // (this fork, campaign 
 namespace interp { std::string fast_interp_cmd(int mode); }  // (this fork, campaign F) interp.cpp
 extern "C" int wwhd_fast_psq;                                    // (this fork, campaign G) espresso_fp.c
 extern "C" unsigned long long wwhd_fast_psq_n[2], wwhd_fast_psq_bad[2];
+extern "C" int wwhd_fast_mtx;                                    // (this fork, campaign C) ppc_mtx.c
+extern "C" unsigned long long wwhd_fast_mtx_n[1], wwhd_fast_mtx_bad[1], wwhd_fast_mtx_diff[1];
 
 #ifdef WWHD_HEAP_CENSUS
 namespace heap_census {
@@ -466,6 +468,20 @@ debugsrv::Reply fastpsq_cmd(const debugsrv::Args& a) {
              take(wwhd_fast_psq_bad[0]), take(wwhd_fast_psq_n[1]), take(wwhd_fast_psq_bad[1]));
     return debugsrv::ok(b);
 }
+debugsrv::Reply fastmtx_cmd(const debugsrv::Args& a) {
+#if defined(__aarch64__)
+    if (!a.empty()) {
+        __atomic_store_n(&wwhd_fast_mtx, atoi(a[0].c_str()), __ATOMIC_RELAXED);
+        LOG("[fastmtx] mode %d", wwhd_fast_mtx);
+    }
+#endif
+    auto take = [](unsigned long long& v) { return __atomic_exchange_n(&v, 0ull, __ATOMIC_RELAXED); };
+    char b[320];
+    const unsigned long long n = take(wwhd_fast_mtx_n[0]), bad = take(wwhd_fast_mtx_bad[0]), d = take(wwhd_fast_mtx_diff[0]);
+    snprintf(b, sizeof b, "fastmtx %d (0 off, 1 native PSMTXConcat, 2 check); checked since the last call: "
+             "%llu (%llu differ, %llu values)", wwhd_fast_mtx, n, bad, d);
+    return debugsrv::ok(b);
+}
 debugsrv::Reply fastsend_cmd(const debugsrv::Args& a) {
     return debugsrv::ok(threads::fast_send(a.empty() ? -1 : atoi(a[0].c_str())));
 }
@@ -595,6 +611,8 @@ void start() {
                           fastsend_cmd);
     debugsrv::add_command("fastpsq", "fastpsq [0|1|2]        (test) inline fast-cast paired loads/stores and fres/frsqrte (2 check)",
                           fastpsq_cmd);
+    debugsrv::add_command("fastmtx", "fastmtx [0|1|2]        (test) native PSMTXConcat (2 check)",
+                          fastmtx_cmd);
     debugsrv::add_command("fastinterp", "fastinterp [0|1|2]     (test) cheaper interpolation bookkeeping (2 check)", fastinterp_cmd);
     debugsrv::add_command("envlight", "envlight [0|1|2]       (test) in-between passes' light sets: 0 off, 1 reuse, 2 check",
                           envlight_cmd);

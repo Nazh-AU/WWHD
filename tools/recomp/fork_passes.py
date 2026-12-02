@@ -11,6 +11,7 @@ import os
 import re
 import sys
 import time
+import zlib
 
 # a call that is not a tail call: a game function (direct or through the call-site cache), a runtime function, an import
 CALL_TOKEN = re.compile(r"(?<!MUSTTAIL return )\b(?:f_[0-9A-F]{8}(?:_orig)?|imp_\w+|hook_[0-9A-F]{8}|site_[0-9A-F]{8}"
@@ -70,6 +71,24 @@ LR_ELIDE = ppc2c.pass_on("WWHD_RECOMP_LR")
 # paired-single loads and stores through GQRs the game never writes skip the GQR check
 # (static_float_gqrs): on unless WWHD_RECOMP_GQR=0
 GQR_STATIC = ppc2c.pass_on("WWHD_RECOMP_GQR")
+# (campaign C) the game's hottest matrix routine (PSMTXConcat) gets a native fast path at its top (f_X and the inline
+# copies fi_X; runtime/include/ppc_mtx.h; PSMTXMultVec and PSMTXCopy done the same way were not faster), taken when the runtime switch wwhd_fast_mtx (WWHD_FAST_MTX, off by default) is on;
+# mode 2 runs the original too (f_X_ref, a copy without the fast path) and compares: on unless WWHD_RECOMP_NATIVE_MTX=0.
+# Only for a function whose instructions are exactly the ones the native code was written from (CRC-32 of the words).
+NATIVE_MTX = ppc2c.pass_on("WWHD_RECOMP_NATIVE_MTX")
+
+
+def _pairs(regs):
+    return ["f%d_%d" % (n, l) for n in regs for l in (0, 1)]
+
+
+# canonical (USA) address: (kind, native call, CRC-32 of the big-endian words, the locals it sets, extra in mode 1)
+NATIVE_MTX_FUNCS = {
+    0x028E9108: ("PPC_MTX_CONCAT", "ppc_mtx_concat(r3, r4, r5, 1, &nm_);", 0xF716FBCD,
+                 ["r6"] + _pairs(list(range(16)) + [31]),
+                 " ".join("nm_.f[%d][0] = f%d_0; nm_.f[%d][1] = ppc_mtx_saved_ps1(f%d_1);" % (n, n, n, n) for n in (14, 15, 31))),
+}
+
 # indirect jumps (bctr) remember their last target per site (ppc.h PPC_IJUMP): on unless WWHD_RECOMP_IJUMP=0
 IJUMP = ppc2c.pass_on("WWHD_RECOMP_IJUMP")
 IJUMP_CALL = "PPC_IJUMP(c)(c)" if IJUMP else "ppc_dispatch(c)"
@@ -589,6 +608,46 @@ class ForkPasses:
                 sites_done = True
         return body, (tail_wb + " " if tail_wb else ""), sites_done
 
+    def fork_native(self, start, hooked, body, out):
+        """emit_function, after fork_locals: the native fast path of a listed matrix routine (NATIVE_MTX_FUNCS,
+        runtime/include/ppc_mtx.h). It sets the locals the original would hold at its blr and jumps there, so the
+        write-back is the original's. Only for a leaf made into locals that ends in its one blr, whose words match."""
+        if not NATIVE_MTX or hooked or not self.emitted_leaf or not getattr(self, "native_mtx", None):
+            return body
+        canon = self.native_mtx.get(start)
+        if canon is None or not body or body[-1][1] != 0x4E800020:
+            return body
+        kind, call, crc, sets, extra = NATIVE_MTX_FUNCS[canon]
+        words = b"".join(self.p.word(a).to_bytes(4, "big") for a in range(start, self.cur_end, 4))
+        ret = body[-1][2]
+        if zlib.crc32(words) != crc or sum(1 for _, w, _ in body if w == 0x4E800020) != 1 or "return;" not in ret:
+            self.native_skipped.append(start)
+            return body
+        fmask = 0
+        for n in set(int(m) for m in re.findall(r"c->f\[(\d+)\]\.ps", ret)):
+            fmask |= 1 << n
+        assign = " ".join("%s = nm_.%s;" % (v, "r6" if v == "r6" else "f[%s][%s]" % tuple(v[1:].split("_"))) for v in sets)
+        ra = body[-1][0]
+        self.labels.add(ra)
+        out.append("    if (PPC_MTX_NATIVE && wwhd_fast_mtx) {  /* (campaign C) native %s, ppc_mtx.h */" % kind[8:].lower())
+        # (two results: the native one never has its address taken, so it stays in registers)
+        out.append("        if (__builtin_expect(wwhd_fast_mtx == 1, 1)) { PpcMtxRes nm_; %s%s %s }" % (call, (" " + extra) if extra else "", assign))
+        out.append("        else { PpcMtxRes nm_; wwhd_mtx_check(c, %s, f_%08X_ref, 0x%08Xu, &nm_); %s }" % (kind, self.sym(start), fmask, assign))
+        out.append("        goto L_%08X;" % ra)
+        out.append("    }  /* (end of the native fast path) */")
+        self.native_done[start] = fmask
+        return body
+
+    def native_ref(self, start, src):
+        """f_X_ref: the original without its fast path, for the check (mode 2)"""
+        name = self.sym(start)
+        lines = src.split("\n")
+        i = next(k for k, l in enumerate(lines) if "(campaign C) native" in l)
+        j = next(k for k, l in enumerate(lines) if "(end of the native fast path)" in l)
+        lines = lines[:i] + lines[j + 1:]
+        text = "\n".join(lines).replace("void f_%08X(Cpu* __restrict c) {" % name, "void f_%08X_ref(Cpu* __restrict c) {" % name, 1)
+        return re.sub(r"PPC_ENTER_FN\((0x[0-9A-Fa-f]+u), f_[0-9A-Fa-f_a-z]+\)", r"PPC_ENTER(\1)", text, count=1)
+
     def fork_frame_free(self, body):
         """emit_function: whether the function makes no call except (in the slow path of its entry check) the yield, so
         that PPC_ENTER_FN (ppc.h, the slow path as a tail call) saves it a stack frame. A leaf made into locals is
@@ -627,16 +686,30 @@ class ForkPasses:
                 groups.append(cur)
             return groups
 
+        self.native_mtx = {}
+        self.native_done = {}
+        self.native_skipped = []
+        for canon in NATIVE_MTX_FUNCS if NATIVE_MTX else ():
+            a = self.build_code(canon)
+            if a in entries:
+                self.native_mtx[a] = canon
         normal = []
         inline_src = {}
         for start in self.sorted_entries:
             src, count = self.emit_function(start)
+            if start in self.native_done:  # (campaign C) the original, for the check
+                normal.append((self.native_ref(start, src), count))
             if INLINE and self.inlinable and start in hot_rank:
                 inline_src[start] = src
             if start in hot_rank:
                 hot_src[start] = (src, count)
             else:
                 normal.append((src, count))
+        if NATIVE_MTX:  # (campaign C)
+            sys.stderr.write("native matrix routines: %d of %d (%s)%s\n" % (
+                len(self.native_done), len(NATIVE_MTX_FUNCS), ", ".join("%08X" % a for a in sorted(self.native_done)),
+                "; instructions differ, left as they are: " + ", ".join("%08X" % a for a in self.native_skipped)
+                if self.native_skipped else ""))
         # always-inline copies of the small hot leaves; every call of one (not tail jumps) uses the copy
         inline_names = {"f_%08X" % self.sym(a) for a in inline_src}
         with open(os.path.join(outdir, "inline_leaves.h"), "w", newline="\n") as f:
@@ -693,7 +766,12 @@ class ForkPasses:
         count = ("\n/* call counters (WWHD_RECOMP_COUNT_CALLS, table.c): one per listed function, any thread */\n"
                  "extern unsigned long long g_recomp_counts[];\n#define PPC_COUNT_CALL(k) (g_recomp_counts[k]++)\n"
                  if self.counted else "")
-        return count + '\n#include "inline_leaves.h"\n'
+        native = ""
+        if getattr(self, "native_done", None):  # (campaign C)
+            native = ("\n/* (campaign C) native matrix routines and the originals for their check (fork_passes.py NATIVE_MTX) */\n"
+                      '#include "ppc_mtx.h"\n' + "".join("void f_%08X_ref(Cpu* __restrict c);\n" % self.sym(a)
+                                                       for a in sorted(self.native_done)))
+        return count + native + '\n#include "inline_leaves.h"\n'
 
     def fork_table_head(self):
         """table.c, after the includes: which passes made this code (logged at boot)"""
