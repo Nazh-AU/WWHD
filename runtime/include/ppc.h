@@ -4,6 +4,11 @@
  * effective address converts to a host pointer with a single add.
  */
 #pragma once
+/* (this fork, campaign G) the generated code's funcs.h defines PPC_GQR_STATIC_FLOAT before including this file:
+ * it marks the recompiled game code (see ppc_fres below). */
+#if defined(PPC_GQR_STATIC_FLOAT) && !defined(PPC_GEN_TU)
+#define PPC_GEN_TU 1
+#endif
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -609,7 +614,62 @@ static __attribute__((noinline)) void psq_store_slow_l(Cpu* c, double v0, double
 #ifndef PPC_GQR_STATIC_FLOAT
 #define PPC_GQR_STATIC_FLOAT 0
 #endif
+/* (this fork, campaign G) WWHD_FAST_PSQ ([dev], unset = off, as before) / debug command "fastpsq 0|1|2":
+ * 1: (a) a paired load or store through GQR2-5 holding the SDK's fast-cast value (OSInitFastCast: GQR2 u8, GQR3
+ * u16, GQR4 s8, GQR5 s16, scale 0; the only values the game writes there) is done inline for that one type
+ * (was the generic psq_*_slow_l for all 24 such sites); (b) the generated code's fres / frsqrte are inline copies
+ * of espresso_fp.c's (was a call each). Same results: scale 0 multiplies by 1.0f, the inline estimates are the same
+ * table code. 2: the old way does the work and the new one is compared with it (espresso_fp.c counts). */
+extern int wwhd_fast_psq;
+void wwhd_psq_load_check(Cpu* c, double* p0, double* p1, uint32_t ea, int w, int i);
+void wwhd_psq_store_check(Cpu* c, double v0, double v1, uint32_t ea, int w, int i);
+/* the fast-cast GQR value for GQR i (2 to 5): load and store type i + 2, scale 0 */
+#define PSQ_FASTCAST_GQR(i) (0x00020002u + (uint32_t)(i) * 0x00010001u)
+#ifdef PPC_GEN_TU  /* the generated code only (other users, e.g. -O0 tests, need not link espresso_fp.c) */
+#define PSQ_FASTCAST_SITE(i) ((i) >= 2 && (i) <= 5 && !((PPC_GQR_STATIC_FLOAT >> (i)) & 1))
+#else
+#define PSQ_FASTCAST_SITE(i) 0
+#endif
+static inline __attribute__((always_inline)) double psq_fc_dequant(uint32_t data, int t) {
+    switch (t) {  /* psq_dequant with scale 0 (s = 1.0f) */
+    case 4: return (float)(uint8_t)data;
+    case 5: return (float)(uint16_t)data;
+    case 6: return (float)(int8_t)data;
+    default: return (float)(int16_t)data;
+    }
+}
+static inline __attribute__((always_inline)) uint32_t psq_fc_quant(double d, int t) {
+    float v = (float)d;  /* psq_quant with scale 0 (s = 1.0f) */
+    if (__builtin_expect(v != v, 0)) v = (f64_as_u64(d) >> 63) ? -INFINITY : INFINITY;
+    switch (t) {
+    case 4: v = v < 0 ? 0 : v > 255 ? 255 : v; return (uint8_t)(uint32_t)v;
+    case 5: v = v < 0 ? 0 : v > 65535 ? 65535 : v; return (uint16_t)(uint32_t)v;
+    case 6: v = v < -128 ? -128 : v > 127 ? 127 : v; return (uint8_t)(int32_t)v;
+    default: v = v < -32768 ? -32768 : v > 32767 ? 32767 : v; return (uint16_t)(int32_t)v;
+    }
+}
+static inline __attribute__((always_inline)) void psq_fc_load_l(double* p0, double* p1, uint32_t ea, int w, int t) {
+    const int sz = (t == 4 || t == 6) ? 1 : 2;
+    *p0 = psq_fc_dequant(sz == 1 ? ld8(ea) : ld16(ea), t);
+    *p1 = w ? 1.0 : psq_fc_dequant(sz == 1 ? ld8(ea + 1) : ld16(ea + 2), t);
+}
+static inline __attribute__((always_inline)) void psq_fc_store_l(double v0, double v1, uint32_t ea, int w, int t) {
+    const int sz = (t == 4 || t == 6) ? 1 : 2;
+    const uint32_t d0 = psq_fc_quant(v0, t);
+    if (sz == 1) st8(ea, d0); else st16(ea, d0);
+    if (!w) {
+        const uint32_t d1 = psq_fc_quant(v1, t);
+        if (sz == 1) st8(ea + 1, d1); else st16(ea + 2, d1);
+    }
+}
 static inline __attribute__((always_inline)) void psq_load_l(Cpu* c, double* p0, double* p1, uint32_t ea, int w, int i) {
+#if defined(PPC_GEN_TU)
+    if (PSQ_FASTCAST_SITE(i) && wwhd_fast_psq && c->gqr[i] == PSQ_FASTCAST_GQR(i)) {
+        if (__builtin_expect(wwhd_fast_psq == 1, 1)) psq_fc_load_l(p0, p1, ea, w, i + 2);
+        else wwhd_psq_load_check(c, p0, p1, ea, w, i);
+        return;
+    }
+#endif
     if (((PPC_GQR_STATIC_FLOAT >> i) & 1) || __builtin_expect(((c->gqr[i] >> 16) & 7) < 4, 1)) {
         *p0 = ppc_lfs_value(snan_chk32(ld32(ea), ea, 2));
         *p1 = w ? 1.0 : ppc_lfs_value(snan_chk32(ld32(ea + 4), ea + 4, 2));
@@ -618,6 +678,13 @@ static inline __attribute__((always_inline)) void psq_load_l(Cpu* c, double* p0,
     psq_load_slow_l(c, p0, p1, ea, w, i);
 }
 static inline __attribute__((always_inline)) void psq_store_l(Cpu* c, double v0, double v1, uint32_t ea, int w, int i) {
+#if defined(PPC_GEN_TU)
+    if (PSQ_FASTCAST_SITE(i) && wwhd_fast_psq && c->gqr[i] == PSQ_FASTCAST_GQR(i)) {
+        if (__builtin_expect(wwhd_fast_psq == 1, 1)) psq_fc_store_l(v0, v1, ea, w, i + 2);
+        else wwhd_psq_store_check(c, v0, v1, ea, w, i);
+        return;
+    }
+#endif
     if (((PPC_GQR_STATIC_FLOAT >> i) & 1) || __builtin_expect((c->gqr[i] & 7) < 4, 1)) {
         st32(ea, ppc_stfs_bits(snan_chk64(v0, ea, 3)));
         if (!w) st32(ea + 4, ppc_stfs_bits(snan_chk64(v1, ea + 4, 3)));
@@ -631,6 +698,59 @@ static inline __attribute__((always_inline)) void psq_load(Cpu* c, int fd, uint3
 static inline __attribute__((always_inline)) void psq_store(Cpu* c, int fs, uint32_t ea, int w, int i) {
     psq_store_l(c, c->f[fs].ps0, c->f[fs].ps1, ea, w, i);
 }
+
+/* (this fork, campaign G) fres / frsqrte inline (espresso_fp.c's algorithm and tables; its ppc_fres and ppc_frsqrte
+ * are these same functions). The generated code uses them when WWHD_FAST_PSQ is on (see psq_load_l above). */
+typedef struct { uint32_t offset, step; } PpcEstEntry;
+extern const PpcEstEntry ppc_frsqrte_table[32];
+extern const PpcEstEntry ppc_fres_table[32];
+static inline __attribute__((always_inline)) double ppc_frsqrte_inl(double input) {
+    uint64_t x = f64_as_u64(input);
+    if ((x << 1) == 0) return u64_as_f64((x & 0x8000000000000000ull) | 0x7FF0000000000000ull);
+    uint32_t e = (uint32_t)(x >> 52) & 0x7FF;
+    if (e == 0x7FF) {
+        if ((x & 0xFFFFFFFFFFFFFull) == 0) return (int64_t)x < 0 ? u64_as_f64(0x7FF8000000000000ull) : 0.0;
+        return input;
+    }
+    if ((int64_t)x < 0) return u64_as_f64(0x7FF8000000000000ull);
+    uint32_t idx = (uint32_t)(x >> 48) & 0x1F;
+    uint32_t step_mul = (uint32_t)(x >> 37) & 0x7FF;
+    int32_t sum = (int32_t)(ppc_frsqrte_table[idx].offset - ppc_frsqrte_table[idx].step * step_mul);
+    e = 1023 - ((e - 1021) >> 1);
+    x &= ~(0x7FFull << 52);
+    x |= (uint64_t)e << 52;
+    x &= ~0xFFFFFFFFFFFFFull;
+    x += (uint64_t)(uint32_t)sum << 26;
+    return u64_as_f64(x);
+}
+static inline __attribute__((always_inline)) double ppc_fres_inl(double input) {
+    uint64_t x = f64_as_u64(input);
+    uint32_t idx = (uint32_t)(x >> 47) & 0x1F;
+    uint32_t step_mul = (uint32_t)(x >> 37) & 0x3FF;
+    uint32_t sum = ppc_fres_table[idx].offset - (ppc_fres_table[idx].step * step_mul + 1) / 2;
+    uint32_t e = (uint32_t)(x >> 52) & 0x7FF;
+    if (e == 0) return u64_as_f64(x | 0x7FF0000000000000ull);
+    if (e == 0x7FF) {
+        if ((x & 0xFFFFFFFFFFFFFull) == 0) return (int64_t)x < 0 ? u64_as_f64(0x8000000000000000ull) : 0.0;
+        return input;
+    }
+    e = 2045 - e;
+    x &= ~(0x7FFull << 52);
+    x |= (uint64_t)e << 52;
+    x &= ~0xFFFFFFFFFFFFFull;
+    x += (uint64_t)sum << 29;
+    return u64_as_f64(x);
+}
+#if defined(PPC_GEN_TU) && !defined(PPC_NO_FAST_EST)
+static inline __attribute__((always_inline)) double ppc_fres_sel(double x) {
+    return __builtin_expect(wwhd_fast_psq != 0, 1) ? ppc_fres_inl(x) : (ppc_fres)(x);
+}
+static inline __attribute__((always_inline)) double ppc_frsqrte_sel(double x) {
+    return __builtin_expect(wwhd_fast_psq != 0, 1) ? ppc_frsqrte_inl(x) : (ppc_frsqrte)(x);
+}
+#define ppc_fres(x) ppc_fres_sel(x)
+#define ppc_frsqrte(x) ppc_frsqrte_sel(x)
+#endif
 
 #ifdef __cplusplus
 }

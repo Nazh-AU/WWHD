@@ -45,6 +45,8 @@ namespace render { uint64_t frame_count(); }
 namespace envlight { void request(int mode); std::string describe(); }  // (this fork, option B) interp_envlight.cpp
 namespace threads { std::string fast_send(int mode); }  // (this fork, campaign D) threads.cpp
 namespace interp { std::string fast_interp_cmd(int mode); }  // (this fork, campaign F) interp.cpp
+extern "C" int wwhd_fast_psq;                                    // (this fork, campaign G) espresso_fp.c
+extern "C" unsigned long long wwhd_fast_psq_n[2], wwhd_fast_psq_bad[2];
 
 #ifdef WWHD_HEAP_CENSUS
 namespace heap_census {
@@ -452,6 +454,18 @@ debugsrv::Reply envlight_cmd(const debugsrv::Args& a) {
 debugsrv::Reply fastinterp_cmd(const debugsrv::Args& a) {
     return debugsrv::ok(interp::fast_interp_cmd(a.empty() ? -1 : atoi(a[0].c_str())));
 }
+debugsrv::Reply fastpsq_cmd(const debugsrv::Args& a) {
+    if (!a.empty()) {
+        __atomic_store_n(&wwhd_fast_psq, atoi(a[0].c_str()), __ATOMIC_RELAXED);
+        LOG("[fastpsq] mode %d", wwhd_fast_psq);
+    }
+    auto take = [](unsigned long long& v) { return __atomic_exchange_n(&v, 0ull, __ATOMIC_RELAXED); };
+    char b[256];
+    snprintf(b, sizeof b, "fastpsq %d (0 off, 1 inline fast-cast psq and fres/frsqrte, 2 check); checked since the last call: "
+             "loads %llu (%llu differ), stores %llu (%llu differ)", wwhd_fast_psq, take(wwhd_fast_psq_n[0]),
+             take(wwhd_fast_psq_bad[0]), take(wwhd_fast_psq_n[1]), take(wwhd_fast_psq_bad[1]));
+    return debugsrv::ok(b);
+}
 debugsrv::Reply fastsend_cmd(const debugsrv::Args& a) {
     return debugsrv::ok(threads::fast_send(a.empty() ? -1 : atoi(a[0].c_str())));
 }
@@ -579,6 +593,8 @@ void start() {
     debugsrv::add_command("miiverse", "miiverse [0|1]         (test) 0 parks the Miiverse thread", miiverse);
     debugsrv::add_command("fastsend", "fastsend [0|1|2|3]     (test) frame-thread sends without the queue mutex (2 counters, 3 senders)",
                           fastsend_cmd);
+    debugsrv::add_command("fastpsq", "fastpsq [0|1|2]        (test) inline fast-cast paired loads/stores and fres/frsqrte (2 check)",
+                          fastpsq_cmd);
     debugsrv::add_command("fastinterp", "fastinterp [0|1|2]     (test) cheaper interpolation bookkeeping (2 check)", fastinterp_cmd);
     debugsrv::add_command("envlight", "envlight [0|1|2]       (test) in-between passes' light sets: 0 off, 1 reuse, 2 check",
                           envlight_cmd);

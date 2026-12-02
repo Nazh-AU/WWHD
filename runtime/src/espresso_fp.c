@@ -4,13 +4,12 @@
  * Copyright (c) Cemu contributors, licensed under the Mozilla Public License 2.0.
  */
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "ppc.h"
 
-typedef struct { uint32_t offset, step; } Entry;
-
-static const Entry frsqrte_table[32] = {
+const PpcEstEntry ppc_frsqrte_table[32] = {
     {0x1a7e800, 0x568}, {0x17cb800, 0x4f3}, {0x1552800, 0x48d}, {0x130c000, 0x435},
     {0x10f2000, 0x3e7}, {0xeff000, 0x3a2},  {0xd2e000, 0x365},  {0xb7c000, 0x32e},
     {0x9e5000, 0x2fc},  {0x867000, 0x2d0},  {0x6ff000, 0x2a8},  {0x5ab800, 0x283},
@@ -21,7 +20,7 @@ static const Entry frsqrte_table[32] = {
     {0x20c1000, 0x35e}, {0x1f12000, 0x332}, {0x1d79000, 0x30a}, {0x1bf4000, 0x2e6},
 };
 
-static const Entry fres_table[32] = {
+const PpcEstEntry ppc_fres_table[32] = {
     {0x7ff800, 0x3e1}, {0x783800, 0x3a7}, {0x70ea00, 0x371}, {0x6a0800, 0x340},
     {0x638800, 0x313}, {0x5d6200, 0x2ea}, {0x579000, 0x2c4}, {0x520800, 0x2a0},
     {0x4cc800, 0x27f}, {0x47ca00, 0x261}, {0x430800, 0x245}, {0x3e8000, 0x22a},
@@ -32,41 +31,32 @@ static const Entry fres_table[32] = {
     {0x88400, 0x11a},  {0x65000, 0x11a},  {0x41c00, 0x108},  {0x20c00, 0x106},
 };
 
-double ppc_frsqrte(double input) {
-    uint64_t x = f64_as_u64(input);
-    if ((x << 1) == 0) return u64_as_f64((x & 0x8000000000000000ull) | 0x7FF0000000000000ull);
-    uint32_t e = (uint32_t)(x >> 52) & 0x7FF;
-    if (e == 0x7FF) {
-        if ((x & 0xFFFFFFFFFFFFFull) == 0) return (int64_t)x < 0 ? u64_as_f64(0x7FF8000000000000ull) : 0.0;
-        return input;
-    }
-    if ((int64_t)x < 0) return u64_as_f64(0x7FF8000000000000ull);
-    uint32_t idx = (uint32_t)(x >> 48) & 0x1F;
-    uint32_t step_mul = (uint32_t)(x >> 37) & 0x7FF;
-    int32_t sum = (int32_t)(frsqrte_table[idx].offset - frsqrte_table[idx].step * step_mul);
-    e = 1023 - ((e - 1021) >> 1);
-    x &= ~(0x7FFull << 52);
-    x |= (uint64_t)e << 52;
-    x &= ~0xFFFFFFFFFFFFFull;
-    x += (uint64_t)(uint32_t)sum << 26;
-    return u64_as_f64(x);
-}
+double ppc_frsqrte(double input) { return ppc_frsqrte_inl(input); }
+double ppc_fres(double input) { return ppc_fres_inl(input); }
 
-double ppc_fres(double input) {
-    uint64_t x = f64_as_u64(input);
-    uint32_t idx = (uint32_t)(x >> 47) & 0x1F;
-    uint32_t step_mul = (uint32_t)(x >> 37) & 0x3FF;
-    uint32_t sum = fres_table[idx].offset - (fres_table[idx].step * step_mul + 1) / 2;
-    uint32_t e = (uint32_t)(x >> 52) & 0x7FF;
-    if (e == 0) return u64_as_f64(x | 0x7FF0000000000000ull);
-    if (e == 0x7FF) {
-        if ((x & 0xFFFFFFFFFFFFFull) == 0) return (int64_t)x < 0 ? u64_as_f64(0x8000000000000000ull) : 0.0;
-        return input;
-    }
-    e = 2045 - e;
-    x &= ~(0x7FFull << 52);
-    x |= (uint64_t)e << 52;
-    x &= ~0xFFFFFFFFFFFFFull;
-    x += (uint64_t)sum << 29;
-    return u64_as_f64(x);
+/* (this fork, campaign G) WWHD_FAST_PSQ (see ppc.h psq_load_l): the switch, and mode 2's check (the old slow path
+ * does the work; the inline fast-cast one is compared with it). */
+int wwhd_fast_psq = 0;
+__attribute__((constructor)) static void wwhd_fast_psq_env(void) {
+    const char* e = getenv("WWHD_FAST_PSQ");
+    if (e) wwhd_fast_psq = atoi(e);
+}
+unsigned long long wwhd_fast_psq_n[2], wwhd_fast_psq_bad[2];  /* [0] loads, [1] stores (halves compared) */
+void wwhd_psq_load_check(Cpu* c, double* p0, double* p1, uint32_t ea, int w, int i) {
+    double a0, a1, b0, b1;
+    psq_load_slow_l(c, &a0, &a1, ea, w, i);
+    psq_fc_load_l(&b0, &b1, ea, w, i + 2);
+    __atomic_fetch_add(&wwhd_fast_psq_n[0], 2, __ATOMIC_RELAXED);
+    if (f64_as_u64(a0) != f64_as_u64(b0)) __atomic_fetch_add(&wwhd_fast_psq_bad[0], 1, __ATOMIC_RELAXED);
+    if (f64_as_u64(a1) != f64_as_u64(b1)) __atomic_fetch_add(&wwhd_fast_psq_bad[0], 1, __ATOMIC_RELAXED);
+    *p0 = a0;
+    *p1 = a1;
+}
+void wwhd_psq_store_check(Cpu* c, double v0, double v1, uint32_t ea, int w, int i) {
+    const int t = i + 2, sz = (t == 4 || t == 6) ? 1 : 2;
+    const uint32_t d0 = psq_fc_quant(v0, t), d1 = psq_fc_quant(v1, t);
+    psq_store_slow_l(c, v0, v1, ea, w, i);
+    __atomic_fetch_add(&wwhd_fast_psq_n[1], w ? 1 : 2, __ATOMIC_RELAXED);
+    if ((sz == 1 ? ld8(ea) : ld16(ea)) != d0) __atomic_fetch_add(&wwhd_fast_psq_bad[1], 1, __ATOMIC_RELAXED);
+    if (!w && (sz == 1 ? ld8(ea + 1) : ld16(ea + 2)) != d1) __atomic_fetch_add(&wwhd_fast_psq_bad[1], 1, __ATOMIC_RELAXED);
 }
