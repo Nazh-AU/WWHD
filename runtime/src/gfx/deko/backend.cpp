@@ -2726,6 +2726,8 @@ bool skip_ao() { return gfxdk::g_skipAo.load(std::memory_order_relaxed); }
 void set_skip_ao(bool on) {
     if (gfxdk::g_skipAo.exchange(on) != on) LOG("[dk] skip ambient occlusion %s (frame %llu)", on ? "on" : "off", (unsigned long long)gfxdk::R.frame);
 }
+int repeat_draw() { return gfxdk::repeat_draw_live(); }
+bool set_repeat_draw(int mode) { return gfxdk::request_repeat_draw(mode); }
 float shadow_scale() { return gfxdk::shadow_scale(); }
 void set_shadow_scale(float s) { gfxdk::set_shadow_scale(s); }
 bool aniso() { return gfxdk::aniso_enabled(); }

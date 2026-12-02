@@ -207,14 +207,14 @@ def cmd_toggle(a):
         con.deploy(a.nro)
     log(f"console: {con.info().get('version')}")
     pt.boot_to_gameplay(con, reload=not a.no_boot and not a.nro)
-    cmds = {"A": a.cmd_a.split(), "B": a.cmd_b.split()}
+    cmds = {"A": pt.arm_cmds(a.cmd_a), "B": pt.arm_cmds(a.cmd_b)}
     order = ["A", "B"] + (["A"] if a.check else [])
     all_ok = True
     try:
         for name in scenes:
             got = []
             for i, letter in enumerate(order):
-                log(f"{name}: {' '.join(cmds[letter])} -> {con.cmd(*cmds[letter]).strip()}")
+                log(f"{name}: {letter} -> {pt.run_arm(con, cmds[letter])}")
                 text, g = hash_scene(con, name, a.frames, a.skip, a.time)
                 log(f"  saved {save(text, f'toggle{letter}', name, i)}")
                 got.append(g)
@@ -226,7 +226,7 @@ def cmd_toggle(a):
                 report(f"{name}: A against A again (repeatable)", ok2, lines2)
                 print(f"  {noise_verdict(got[0], got[1], got[2])}")
     finally:
-        con.try_cmd(*cmds["A"])
+        pt.run_arm(con, cmds["A"], quiet=True)
         con.try_cmd("bench", "clock", "run")
     return 0 if all_ok else 1
 
@@ -273,7 +273,7 @@ def main():
     p = sub.add_parser("toggle", help="one build, a live debug-server switch")
     common(p)
     p.add_argument("--nro")
-    p.add_argument("--cmd-a", required=True)
+    p.add_argument("--cmd-a", required=True, help='debug command(s) for A, several separated by ";"')
     p.add_argument("--cmd-b", required=True)
     p.add_argument("--check", action="store_true", help="A once more after B: A must be repeatable")
     p.set_defaults(fn=cmd_toggle)

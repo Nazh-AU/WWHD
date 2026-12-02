@@ -71,6 +71,10 @@ extern std::atomic<bool> g_regGens;
 // buffer states compared by layout identity instead of memcmp (WWHD_DK_VTX_IDENTITY). On unless 0.
 extern std::atomic<bool> g_targetMemo2, g_fixedMemo, g_vtxIdentity;
 extern std::atomic<bool> g_skipAo;    // test: the ambient-occlusion draw is replaced by a clear to "no occlusion" (draw.cpp)
+// test: the repeat-draw fast path's live mode (draw.cpp g_rdRequest): 0 full path always, 1 fast path; a request
+// is taken at the next frame's start, and only when started with WWHD_DK_REPEAT_DRAW=1
+int repeat_draw_live();
+bool request_repeat_draw(int mode);
 extern std::atomic<bool> g_skipTv;    // the TV picture not drawn while the window shows the GamePad's (draw.cpp)
 extern std::atomic<bool> g_padShown;  // the last frame presented the GamePad picture (backend.cpp)
 // round 42: the draw's shaders' hot data prefetched once they are known (WWHD_DK_PREFETCH)

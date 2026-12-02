@@ -15,7 +15,8 @@ behind, draws, internal resolution, player control) and summarises them.
         (default order A..Z then back, e.g. ABCCBA); prints each build against the first; leaves the console on
         --final (default: A)
   perf_test.py toggle --cmd-a "psmtx 0" --cmd-b "psmtx 1" [--order ABBA --repeat 3] [--scenes lava] [--frames N]
-        A/B inside one boot: the scene is loaded once, the two commands alternate between recordings
+        A/B inside one boot: the scene is loaded once, the two commands alternate between recordings (a third arm:
+        --cmd-c and an order with C, e.g. --order ABCCBA; an arm of several commands: "fastpsq 1; fastmtx 1")
   perf_test.py compare-to main|last-tag [--nro MINE.nro] [--rpx cking.rpx]
         the contributor's build against main or the last published tag (perf_baseline.py builds the baseline in
         build/perf/); the fast defaults (lava, windfall, dragonroost; 900 frames; ABBA twice), a verdict per scene,
@@ -601,13 +602,28 @@ def record(con, frames):
     return res, rows
 
 
+def arm_cmds(text):
+    """a toggle arm's debug commands: one, or several separated by ';' (e.g. "fastpsq 1; fastmtx 1")"""
+    return [c.split() for c in text.split(";") if c.strip()]
+
+
+def run_arm(con, cmds, quiet=False):
+    """sends an arm's commands in order; their replies joined with ' | '"""
+    send = con.try_cmd if quiet else con.cmd
+    return " | ".join((send(*c) or "").strip() for c in cmds)
+
+
 def cmd_toggle(a):
     """A/B inside one boot: a debug-server switch (e.g. psmtx 0 / psmtx 1) flipped between recordings of the same
     scene, so the per-boot spread does not enter the comparison"""
     con = Console(a.host)
     scenes = scenes_arg(a)
-    cmds = {"A": a.cmd_a.split(), "B": a.cmd_b.split()}
+    cmds = {"A": arm_cmds(a.cmd_a), "B": arm_cmds(a.cmd_b)}
     labels = {"A": a.label_a, "B": a.label_b}
+    if a.cmd_c:
+        cmds["C"], labels["C"] = arm_cmds(a.cmd_c), a.label_c
+    if set(a.order) - set(cmds):
+        sys.exit(f"--order {a.order}: a letter without its --cmd-*")
     ensure_states(con, scenes)
     if a.nro:
         con.deploy(a.nro)
@@ -624,7 +640,7 @@ def cmd_toggle(a):
             time.sleep(1.0)
         time.sleep(a.settle)
         for i, letter in enumerate(a.order * a.repeat):
-            log(f"{name}: {' '.join(cmds[letter])} -> {con.cmd(*cmds[letter]).strip()}")
+            log(f"{name}: [{labels[letter]}] -> {run_arm(con, cmds[letter])}")
             time.sleep(a.switch_settle)
             res, rows = record(con, a.frames)
             res.update({"build": labels[letter], "scene": name, "run": i, "stage": con.status().get("stage")})
@@ -633,10 +649,10 @@ def cmd_toggle(a):
             log(f"[{labels[letter]}] {name:12s} {res['fps']:5.2f} fps  main {res['main_ms']:5.2f} ms  render "
                 f"{res['render_ms']:5.2f} ms  gpu {res['gpu_ms'] or 0:5.1f} ms  dsp kills {res['dsp_kills']}"
                 + (f"  NO CONTROL {res['no_control']}" if res["no_control"] else ""))
-    con.try_cmd(*cmds["A"])
+    run_arm(con, cmds["A"], quiet=True)
     con.try_cmd("bench", "clock", "run")
-    print(table(results, [a.label_a, a.label_b]))
-    save(results, raw, f"toggle_{a.label_a}_vs_{a.label_b}",
+    print(table(results, [labels[k] for k in sorted(labels)]))
+    save(results, raw, "toggle_" + "_vs_".join(labels[k] for k in sorted(labels)),
          {"version": info.get("version"), "args": {k: v for k, v in vars(a).items() if k != "fn"}})
 
 
@@ -818,10 +834,12 @@ def main():
     sp = sub.add_parser("toggle")
     common(sp)
     sp.add_argument("--nro", help="deploy this NRO first")
-    sp.add_argument("--cmd-a", required=True, help='debug command for A, e.g. "psmtx 0"')
+    sp.add_argument("--cmd-a", required=True, help='debug command for A, e.g. "psmtx 0"; several separated by ";"')
     sp.add_argument("--cmd-b", required=True, help='debug command for B, e.g. "psmtx 1"')
     sp.add_argument("--label-a", default="off")
     sp.add_argument("--label-b", default="on")
+    sp.add_argument("--cmd-c", help="debug command for a third arm C (with an order that has C, e.g. ABCCBA)")
+    sp.add_argument("--label-c", default="c")
     sp.add_argument("--order", default="ABBA")
     sp.add_argument("--repeat", type=int, default=3)
     sp.add_argument("--switch-settle", type=float, default=3.0, help="seconds after each switch (default 3)")

@@ -449,6 +449,12 @@ const int g_rdMode = [] {
 // (test) =3: repeats of shadow-map draws only, =4: of other draws only
 const bool g_rdFast = g_rdMode == 1 || g_rdMode == 3 || g_rdMode == 4;
 const bool g_rdTracking = (gx2::g_repeat_tracking = g_rdMode != 0);
+// (test) the debug command "repeatdraw 0|1" (started with WWHD_DK_REPEAT_DRAW=1 only): 0 full path always, with no
+// write tracking (as when started without it), 1 the fast path; the render thread takes it at the next frame's start
+// (perf_test.py toggle: an A/B inside one boot). g_rdOn: repeats tracked now.
+std::atomic<int> g_rdRequest{-1};
+std::atomic<int> g_rdLive{g_rdMode == 0 ? 0 : 1};  // (read by the debug server)
+bool g_rdOn = g_rdMode != 0;
 struct RdSample {
     Surface* orig;  // the surface the lookup found (its CPU-change check, the notes)
     Surface* s;     // the one sampled (the same: substitutes are never repeated)
@@ -657,7 +663,7 @@ bool prepare_stage(const uint32_t* r, Shader* sh, const std::array<Surface*, 8>&
                 view = sampled_view_id(s, words);
             }
         }
-        if (g_rdMode) {  // (repeat-draw fast path) what a repeat replays; a substitute is never repeated
+        if (g_rdOn) {  // (repeat-draw fast path) what a repeat replays; a substitute is never repeated
             if (g_rdSamples.n < kRdMaxSamples) g_rdSamples.items[g_rdSamples.n++] = {orig, s};
             else g_rdSamples.overflow = true;
             if (s != orig || aliases || g_drawSamplesBoundDepth) g_rdSamples.substituted = true;
@@ -1014,10 +1020,27 @@ bool gamepad_only(const Surface* s) {
     return s->gamepadSource && !s->tvShared && (unread || s->readFrame < s->gamepadSourceSince);
 }
 
+int repeat_draw_live() { return g_rdLive.load(std::memory_order_relaxed); }
+bool request_repeat_draw(int mode) {
+    if (g_rdMode != 1 || mode < 0 || mode > 1) return false;
+    g_rdRequest.store(mode, std::memory_order_relaxed);
+    return true;
+}
+
 void draw_frame_start() {
     // a new command list: whatever earlier frames bound is not relied upon
     forget_state();
     g_frameDraws = 0;
+    // (repeat-draw fast path, test) the debug command's mode: no draw of this frame may repeat one before the switch
+    // (the break below; with tracking off no record is made either)
+    if (const int want = g_rdRequest.exchange(-1, std::memory_order_relaxed); want >= 0 && want != g_rdLive.load(std::memory_order_relaxed)) {
+        g_rdLive.store(want, std::memory_order_relaxed);
+        g_rdOn = want != 0;
+        gx2::g_repeat_tracking = g_rdOn;
+        gx2::g_repeat_break = gx2::kRbCommand;
+        LOG("[dk] repeat draws live mode %d (%s) from frame %llu", want, want == 0 ? "full path always" : "fast path",
+            (unsigned long long)R.frame);
+    }
     static bool logged = false;
     if (!logged) {
         logged = true;
@@ -1133,6 +1156,10 @@ void log_repeat_stats(uint64_t frames) {
     const RdStats s = g_rdStats;
     g_rdStats = {};
     const double f = double(frames);
+    if (!g_rdOn) {  // (live mode 0)
+        LOG("[dk] repeat draws: live mode 0, full path always (no tracking)");
+        return;
+    }
     for (int c = 1; c >= 0; c--) {
         const uint64_t all = s.full[c] + s.fast[c];
         const uint64_t would = g_rdMode == 2 ? s.verified[c] : s.fast[c];
@@ -1718,9 +1745,9 @@ void draw_impl(const uint32_t* r, uint32_t prim, uint32_t count, uint32_t indexT
     Lap lap{timed, timed ? now_ns() : 0};
     const uint64_t drawStart = lap.at;
     ((uint32_t*)r)[REGADDR::VGT_PRIMITIVE_TYPE] = prim;
-    // (repeat-draw fast path, g_rdMode)
+    // (repeat-draw fast path, g_rdMode; g_rdOn: not switched off by the debug command)
     bool rdVerify = false;
-    if (g_rdMode) {
+    if (g_rdOn) {
         const RdCheck c = rd_check(rdHad, prim, count, indexType, indexAddr, baseVertex, instances);
         g_rdReason = c;
         if (c == kRdTake && g_rdFast && (g_rdMode == 1 || g_rd.shadow == (g_rdMode == 3))) {
@@ -2850,7 +2877,7 @@ void draw_impl(const uint32_t* r, uint32_t prim, uint32_t count, uint32_t indexT
     }
     const uint32_t drawIndex = g_frameDraws++;
     if (g_capture) capture_note_draw(drawIndex, colors, slices, depth, depthSlice);
-    if (g_rdMode) {  // (repeat-draw fast path) this draw's resolved state, for a repeat right after it
+    if (g_rdOn) {  // (repeat-draw fast path) this draw's resolved state, for a repeat right after it
         RdRecord& d = rdVerify ? g_rdNew : g_rd;
         const bool settled = memo2 && tc.serial == tm.serial && tc.frame == R.frame && tc.depth == depth;
         const int notRepeatable = !settled ? kRnNotSettled : !depth ? kRnNoDepth

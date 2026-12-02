@@ -19,6 +19,10 @@ void set_fps_overlay_mode(int mode);
 // the shadow maps' scale (0.5, 1, 2 x their 1024x1024); any thread, from the next frame
 bool skip_ao();
 void set_skip_ao(bool on);
+// test (debug command "repeatdraw"): the repeat-draw fast path's mode, 0 full path always, 1 fast path; from the
+// next frame; false: not started with WWHD_DK_REPEAT_DRAW=1 (or no such mode)
+int repeat_draw();
+bool set_repeat_draw(int mode);
 float shadow_scale();
 void set_shadow_scale(float scale);
 // 16x anisotropic filtering on the game's mipmapped linear samplers (WWHD_ANISO): any thread, from the next frame

@@ -449,6 +449,12 @@ debugsrv::Reply noao(const debugsrv::Args& a) {
     if (!a.empty()) gfxsw::set_skip_ao(atoi(a[0].c_str()) != 0);
     return debugsrv::ok(std::string("noao ") + (gfxsw::skip_ao() ? "1" : "0"));
 }
+debugsrv::Reply repeatdraw(const debugsrv::Args& a) {
+    if (!a.empty() && !gfxsw::set_repeat_draw(atoi(a[0].c_str())))
+        return debugsrv::err("repeatdraw: 0 or 1, and only when started with WWHD_DK_REPEAT_DRAW=1 ([dev])");
+    // (a request is taken at the next frame's start: the reply names the mode in effect, and the one asked for)
+    return debugsrv::ok("repeatdraw " + std::to_string(gfxsw::repeat_draw()) + (a.empty() ? "" : " -> " + a[0]));
+}
 debugsrv::Reply envlight_cmd(const debugsrv::Args& a) {
     if (!a.empty()) envlight::request(atoi(a[0].c_str()));
     return debugsrv::ok(envlight::describe());
@@ -607,6 +613,8 @@ void start() {
     debugsrv::add_command("aniso", "aniso [1|2|4|8|16]    anisotropic filtering level (not saved)", aniso);
     debugsrv::add_command("noao", "noao [0|1]             (test) skip the ambient-occlusion pass", noao);
     debugsrv::add_command("miiverse", "miiverse [0|1]         (test) 0 parks the Miiverse thread", miiverse);
+    debugsrv::add_command("repeatdraw", "repeatdraw [0|1]       (test) repeat-draw fast path (started with WWHD_DK_REPEAT_DRAW=1)",
+                          repeatdraw);
     debugsrv::add_command("fastsend", "fastsend [0|1|2|3]     (test) frame-thread sends without the queue mutex (2 counters, 3 senders)",
                           fastsend_cmd);
     debugsrv::add_command("fastpsq", "fastpsq [0|1|2]        (test) inline fast-cast paired loads/stores and fres/frsqrte (2 check)",
