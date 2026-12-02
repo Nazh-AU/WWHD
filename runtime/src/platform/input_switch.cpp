@@ -406,7 +406,18 @@ void update() {
     }
     // (this fork) nor behind a loading card: the first start's (B there is read by background_shaders itself) and
     // Prepare graphics' (its warps drive the game)
-    if (overlay::blocks_input() || background_shaders::card().up || prepare_graphics::running()) s = PadState{};
+    // (this fork, 2026-12-03) a button held while the menu (or a card) had the input stays from the game until it is
+    // released: B or A that closed the menu, or anything else held then, can't follow through into the game (B
+    // swung the sword). As the desktop hosts' release gate (overlay/release_gate.h), for the buttons; the sticks
+    // reach the game at once.
+    static uint32_t heldBack = 0;
+    if (overlay::blocks_input() || background_shaders::card().up || prepare_graphics::running()) {
+        heldBack |= s.buttons;
+        s = PadState{};
+    } else {
+        heldBack &= s.buttons;  // released: the next press is the game's
+        s.buttons &= ~heldBack;
+    }
     {
         std::lock_guard<std::mutex> lk(g_mu);
         g_pad = s;
