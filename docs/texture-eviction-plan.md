@@ -43,8 +43,11 @@ change local: no pointer anywhere can dangle.
    adds a chunk: the least recently used candidates idle for at least `WWHD_DK_TEX_PRESSURE_FRAMES` (default 150,
    ~5 s) are evicted, oldest first, until about twice the request was freed; then the allocation is tried again. A
    chunk is added only when nothing (more) can be evicted: the heap grows only with the working set.
-5. **When idle.** Every 300 frames, textures not used for `WWHD_DK_TEX_IDLE_FRAMES` (default 9000, ~5 min at 30 fps;
-   0 = off) are evicted, so the heap and the descriptor table stay tidy before any pressure.
+5. **When idle.** Every 300 frames, textures not used for `WWHD_DK_TEX_IDLE_SECONDS` (default 300, 5 minutes of real
+   time; 0 = off) are evicted, so the heap and the descriptor table stay tidy before any pressure. (Until 2026-12-03 it
+   was `WWHD_DK_TEX_IDLE_FRAMES`, 9000 frames: ~5 min at 30 fps but 75 s at the menus' 120 fps, so a long stay in the
+   item menu evicted the whole world. `WWHD_DK_TEX_IDLE_FRAMES` and the debug server's `evict idle N` still set a count
+   of frames instead.)
 6. **Stats.** The periodic `[dk] surfaces:` line adds evictions (idle / under pressure, MiB), restores and the count
    of surfaces currently evicted.
 

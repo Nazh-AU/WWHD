@@ -317,9 +317,14 @@ uint32_t element_offset(const LatteAddrLib::AddrSurfaceInfo_OUT& info, Latte::E_
 // ---------------------------------------------------------------- upload staging
 // Detiled uploads go through their own ring (not the frame's stream slice, which the draws need): 32 MiB
 // of CPU-uncached memory, each range tagged with the frame that recorded its copy and reused once the GPU
-// has finished that frame. A frame that needs more than the ring gets a one-off block for the rest
-// (destroyed when the GPU is done with it).
+// has finished that frame. A frame that needs more than the ring gets one-off blocks for the rest
+// (destroyed when the GPU is done with them).
+// (this fork, 2026-12-03) the one-off blocks are 16 MiB arenas that the frame's later uploads share. One block per
+// upload made hundreds of small memory blocks in one frame when every texture came back at once (back in the
+// world after the item menu was open long enough for idle eviction, about 75 s at the menu's 120 fps), and the
+// game ended there ("There was a problem", no crash text).
 constexpr uint32_t kStagingSize = 32u << 20;
+constexpr uint32_t kOneOffArena = 16u << 20;
 struct StagingRange {
     uint32_t begin, end;
     uint64_t frame;
@@ -328,6 +333,7 @@ struct OneOff {
     DkMemBlock block;
     uint64_t frame;
     uint32_t size;
+    uint32_t used;  // (this fork) bytes handed out of it (an arena: the frame's later uploads go here too)
 };
 DkMemBlock g_staging = nullptr;
 uint8_t* g_stagingCpu = nullptr;
@@ -418,17 +424,26 @@ Staging staging_alloc(uint32_t size) {
             std::this_thread::sleep_for(std::chrono::microseconds(200));
         }
     }
-    const uint32_t blockSize = (size + DK_MEMBLOCK_ALIGNMENT - 1) & ~uint32_t(DK_MEMBLOCK_ALIGNMENT - 1);
+    // (this fork) room in one of this frame's arenas first
+    for (OneOff& o : g_oneOff)
+        if (o.frame == recording() && o.size - o.used >= size) {
+            const uint32_t at = o.used;
+            o.used += size;
+            return {static_cast<uint8_t*>(dkMemBlockGetCpuAddr(o.block)) + at, dkMemBlockGetGpuAddr(o.block) + at};
+        }
+    const uint32_t blockSize =
+        (std::max(size, kOneOffArena) + DK_MEMBLOCK_ALIGNMENT - 1) & ~uint32_t(DK_MEMBLOCK_ALIGNMENT - 1);
     static int logged = 0;
     if (logged++ < 20)
-        LOG("[dk] upload staging: frame %llu needs more than the %u MiB ring; a one-off %u KiB block",
-            (unsigned long long)recording(), kStagingSize >> 20, blockSize >> 10);
+        LOG("[dk] upload staging: frame %llu needs more than the %u MiB ring; a one-off %u KiB block (%zu this frame "
+            "before it)", (unsigned long long)recording(), kStagingSize >> 20, blockSize >> 10,
+            size_t(std::count_if(g_oneOff.begin(), g_oneOff.end(), [](const OneOff& o) { return o.frame == recording(); })));
     log_flush();
     DkMemBlockMaker m;
     dkMemBlockMakerDefaults(&m, R.device, blockSize);
     m.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
     DkMemBlock b = dkMemBlockCreate(&m);
-    g_oneOff.push_back({b, recording(), blockSize});
+    g_oneOff.push_back({b, recording(), blockSize, size});
     g_stagingStats.oneOffs++;
     g_stagingStats.oneOffBytes += blockSize;
     return {static_cast<uint8_t*>(dkMemBlockGetCpuAddr(b)), dkMemBlockGetGpuAddr(b)};
@@ -1189,13 +1204,36 @@ void upscale_at_end(Surface* s) {
 // this every place visited stayed in the image heap until a new 64 MiB chunk no longer fit and deko3d ended the game.
 // - under memory pressure (image_alloc found no room): the least recently used ones idle for at least
 //   WWHD_DK_TEX_PRESSURE_FRAMES (150), before a new chunk is added
-// - when idle for WWHD_DK_TEX_IDLE_FRAMES (9000, ~5 min; 0: never), checked every 300 frames
+// - when idle for WWHD_DK_TEX_IDLE_SECONDS (300, 5 min; 0: never), checked every 300 frames. (this fork, 2026-12-03)
+//   Real time, not frames: the 9000 frames meant ~5 min at 30 fps were 75 s at the menus' 120 fps, and a long stay in
+//   the item menu (where the world is not drawn) evicted every world texture, all made again in one frame on the way
+//   back. WWHD_DK_TEX_IDLE_FRAMES (or the debug server's "evict idle N") still sets a count of frames instead.
 namespace {
 uint64_t env_frames(const char* name, uint64_t def) {
     const char* e = getenv(name);
     return e && *e ? strtoull(e, nullptr, 10) : def;
 }
-std::atomic<uint64_t> g_idleFrames{env_frames("WWHD_DK_TEX_IDLE_FRAMES", 9000)};
+constexpr uint64_t kIdleBySeconds = ~0ull;  // g_idleFrames: the idle time in seconds decides (g_idleSeconds)
+std::atomic<uint64_t> g_idleFrames{env_frames("WWHD_DK_TEX_IDLE_FRAMES", kIdleBySeconds)};
+const uint64_t g_idleSeconds = env_frames("WWHD_DK_TEX_IDLE_SECONDS", 300);
+// one (frame, time) sample per check: the newest one at least g_idleSeconds old gives the frame count
+struct FrameTime {
+    uint64_t frame, ns;
+};
+std::deque<FrameTime> g_frameTimes;
+// frames since the frame `seconds` ago (0: not that long since the first check)
+uint64_t frames_for_seconds(uint64_t seconds) {
+    const uint64_t t = now_ns();
+    g_frameTimes.push_back({R.frame, t});
+    const uint64_t back = seconds * 1000000000ull;
+    if (t < back) return 0;
+    size_t old = SIZE_MAX;  // the newest sample old enough
+    for (size_t i = 0; i < g_frameTimes.size() && g_frameTimes[i].ns <= t - back; i++) old = i;
+    if (old == SIZE_MAX) return 0;
+    const uint64_t frame = g_frameTimes[old].frame;
+    g_frameTimes.erase(g_frameTimes.begin(), g_frameTimes.begin() + old);  // (that one stays)
+    return R.frame + 1 - frame;
+}
 std::atomic<bool> g_evictNow{false};  // the debug server's "evict now"
 std::atomic<uint64_t> g_evictOut{0}, g_evictRestores{0};  // (for texture_eviction_report)
 const uint64_t g_pressureFrames = std::max<uint64_t>(env_frames("WWHD_DK_TEX_PRESSURE_FRAMES", 150), kFrames + 1);
@@ -1260,10 +1298,13 @@ Surface* found(Surface* s) {
 
 void evict_idle() {
     const bool now = g_evictNow.exchange(false, std::memory_order_relaxed);
-    const uint64_t idle = now ? kFrames + 1 : g_idleFrames.load(std::memory_order_relaxed);
+    uint64_t idle = now ? kFrames + 1 : g_idleFrames.load(std::memory_order_relaxed);
     g_evictOut.store(g_evict.out, std::memory_order_relaxed);
     g_evictRestores.store(g_evict.restores, std::memory_order_relaxed);
-    if (!now && (!idle || R.frame % 300)) return;
+    if (!now && R.frame % 300) return;
+    if (idle == kIdleBySeconds) idle = g_idleSeconds ? frames_for_seconds(g_idleSeconds) : 0;
+    if (!now && !idle) return;
+    idle = std::max<uint64_t>(idle, kFrames + 1);  // never one the GPU may still use
     uint64_t n = 0, bytes = 0;
     for (Surface* s : S.list)
         if (evictable(s, idle)) {
@@ -2504,17 +2545,24 @@ void surface_memory(size_t& total, size_t& targets, size_t& count) {
 
 namespace gfxsw {
 uint64_t texture_idle_frames() { return gfxdk::g_idleFrames.load(std::memory_order_relaxed); }
-void set_texture_idle_frames(uint64_t frames) {
+void set_texture_idle_frames(uint64_t frames) {  // (a count of frames from now on, instead of the seconds)
     gfxdk::g_idleFrames.store(frames, std::memory_order_relaxed);
     LOG("[dk] texture eviction: unused for %llu frames%s", (unsigned long long)frames, frames ? "" : " (off: only under memory pressure)");
 }
 void evict_textures_now() { gfxdk::g_evictNow.store(true, std::memory_order_relaxed); }
 std::string texture_eviction_report() {
     char t[160];
-    snprintf(t, sizeof t, "textures evicted now %llu, restored %llu; idle frames %llu",
-             (unsigned long long)gfxdk::g_evictOut.load(std::memory_order_relaxed),
-             (unsigned long long)gfxdk::g_evictRestores.load(std::memory_order_relaxed),
-             (unsigned long long)texture_idle_frames());
+    const uint64_t frames = texture_idle_frames();
+    if (frames == gfxdk::kIdleBySeconds)
+        snprintf(t, sizeof t, "textures evicted now %llu, restored %llu; idle seconds %llu",
+                 (unsigned long long)gfxdk::g_evictOut.load(std::memory_order_relaxed),
+                 (unsigned long long)gfxdk::g_evictRestores.load(std::memory_order_relaxed),
+                 (unsigned long long)gfxdk::g_idleSeconds);
+    else
+        snprintf(t, sizeof t, "textures evicted now %llu, restored %llu; idle frames %llu",
+                 (unsigned long long)gfxdk::g_evictOut.load(std::memory_order_relaxed),
+                 (unsigned long long)gfxdk::g_evictRestores.load(std::memory_order_relaxed),
+                 (unsigned long long)frames);
     return t;
 }
 }  // namespace gfxsw
