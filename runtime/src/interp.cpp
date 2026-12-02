@@ -1148,7 +1148,91 @@ void actor_keep(uint32_t actor) {
     g_actor_kept.push_back({actor, std::vector<uint32_t>(size / 4)});
     memcpy(g_actor_kept.back().words.data(), ppc_ptr(actor), size & ~3u);
 }
+// (this fork, campaign F) WWHD_FAST_INTERP ([dev], unset = off, as before) / debug command "fastinterp 0|1|2":
+// cheaper interpolation bookkeeping with the same results. 1: actors_put_back finds the changed words of a kept
+// actor by comparing 64-byte blocks first; the viewCalc hook reuses its matrix buffers instead of two heap
+// allocations per blended model; the particle hook keeps the step's "before" states in a flat table reused from
+// step to step instead of an unordered_map rebuilt (a heap node per particle) on every calc. 2: as 1, and the old
+// way runs too and every difference is counted (slower: not for timing).
+std::atomic<int> g_fast_interp{[] {
+    const char* e = getenv("WWHD_FAST_INTERP");
+    return e ? atoi(e) : 0;
+}()};
+struct FastInterpStats { std::atomic<uint64_t> putback{0}, putback_bad{0}, ptcl{0}, ptcl_bad{0}, views{0}; };
+FastInterpStats g_fi_stats;
+int fast_interp() { return g_fast_interp.load(std::memory_order_relaxed); }
+void fast_interp_count(int what, uint64_t n, uint64_t bad) {
+    auto& s = g_fi_stats;
+    if (what == 0) { s.putback += n; s.putback_bad += bad; }
+    else if (what == 1) { s.ptcl += n; s.ptcl_bad += bad; }
+    else s.views += n;
+}
+std::string fast_interp_cmd(int mode) {
+    if (mode >= 0) g_fast_interp.store(mode);
+    auto& s = g_fi_stats;
+    char buf[256];
+    snprintf(buf, sizeof buf, "fastinterp %d: put back %llu words (%llu differ), particles %llu lookups (%llu differ), views %llu",
+             fast_interp(), (unsigned long long)s.putback.exchange(0), (unsigned long long)s.putback_bad.exchange(0),
+             (unsigned long long)s.ptcl.exchange(0), (unsigned long long)s.ptcl_bad.exchange(0), (unsigned long long)s.views.exchange(0));
+    return buf;
+}
+namespace {
+// the indices i in [from, n) where a[i] != b[i], skipping equal 16-word blocks with memcmp
+void changed_words(const uint32_t* a, const uint32_t* b, uint32_t from, uint32_t n, std::vector<uint32_t>& out) {
+    out.clear();
+    for (uint32_t i = from; i < n;) {
+        const uint32_t e = std::min(n, (i + 16) & ~15u);
+        if (std::memcmp(a + i, b + i, 4 * (e - i)) == 0) { i = e; continue; }
+        for (; i < e; i++)
+            if (a[i] != b[i]) out.push_back(i);
+    }
+}
+}  // namespace
 void actors_put_back() {
+    const int fast = fast_interp();
+    if (fast) {
+        static const bool tags_too = getenv("WWHD_INTERP_KEEP_PROCESS_TAGS") && !atoi(getenv("WWHD_INTERP_KEEP_PROCESS_TAGS"));
+        static std::vector<uint32_t> diff, keep, slow_diff;
+        uint64_t words = 0, bad = 0;
+        for (auto it = g_actor_kept.rbegin(); it != g_actor_kept.rend(); ++it) {
+            const uint32_t actor = it->actor, n = (uint32_t)it->words.size();
+            uint32_t* cur = (uint32_t*)ppc_ptr(actor);
+            const uint32_t* saved = it->words.data();
+            auto entered = [&](uint32_t i) {  // (as below)
+                if (i * 4 < 0x94) return false;
+                const uint32_t slot = __builtin_bswap32(cur[i]);
+                if (slot < 0x10000000 || slot >= 0x50000000 || (slot & 3)) return false;
+                const uint32_t pkt = actor + 4 * i - 0x94;
+                uint32_t q = ld32(slot);
+                for (int k = 0; q && k < 4096; k++) {
+                    if (q == pkt) return true;
+                    if (q < 0x10000000 || q >= 0x50000000 || (q & 3)) return false;
+                    q = ld32(q + 0x10);
+                }
+                return false;
+            };
+            const uint32_t put_from = tags_too ? 0 : kProcessTags / 4;
+            changed_words(cur, saved, std::min<uint32_t>(0x94 / 4, put_from), n, diff);
+            words += n;
+            if (fast == 2) {  // check: the old word-by-word scan finds the same words
+                slow_diff.clear();
+                for (uint32_t i = std::min<uint32_t>(0x94 / 4, put_from); i < n; i++)
+                    if (cur[i] != saved[i]) slow_diff.push_back(i);
+                if (slow_diff != diff) bad++;
+            }
+            keep.clear();
+            for (uint32_t i : diff)
+                if (i >= 0x94 / 4 && entered(i)) { keep.push_back(i); keep.push_back(i - (0x94 - 0x10) / 4); }
+            for (uint32_t i : diff)
+                if (i >= put_from && cur[i] != saved[i] && std::find(keep.begin(), keep.end(), i) == keep.end()) cur[i] = saved[i];
+        }
+        g_actor_kept.clear();
+        for (auto it = g_model_kept.rbegin(); it != g_model_kept.rend(); ++it)
+            memcpy(ppc_ptr(it->mtx), it->words.data(), 4 * it->words.size());
+        g_model_kept.clear();
+        if (fast == 2) fast_interp_count(0, words, bad);
+        return;
+    }
     for (auto it = g_actor_kept.rbegin(); it != g_actor_kept.rend(); ++it) {
         const uint32_t actor = it->actor, n = (uint32_t)it->words.size();
         uint32_t* cur = (uint32_t*)ppc_ptr(actor);
@@ -1722,8 +1806,22 @@ extern "C" void hook_027F55FC(Cpu* c) {
     }
     static const float kCut = getenv("WWHD_INTERP_MODEL_CUT") ? (float)atof(getenv("WWHD_INTERP_MODEL_CUT")) : 400.0f;
     const float t = pass_t();
-    std::vector<uint32_t> saved(cur, cur + words);
-    std::vector<uint32_t> mid(words);
+    // (campaign F, WWHD_FAST_INTERP: the buffers of the last call are reused; a nested call, which the
+    // UBO update below could in theory make, gets its own)
+    static thread_local std::vector<uint32_t> reuse_saved, reuse_mid;
+    static thread_local bool reuse_busy = false;
+    std::vector<uint32_t> own_saved, own_mid;
+    const bool reuse = fast_interp() && !reuse_busy;
+    std::vector<uint32_t>& saved = reuse ? reuse_saved : own_saved;
+    std::vector<uint32_t>& mid = reuse ? reuse_mid : own_mid;
+    saved.assign(cur, cur + words);
+    mid.resize(words);
+    struct Busy {
+        bool on;
+        explicit Busy(bool b) : on(b) { if (on) reuse_busy = true; }
+        ~Busy() { if (on) reuse_busy = false; }
+    } busy(reuse);
+    if (reuse && fast_interp() == 2) fast_interp_count(2, 1, 0);
     const auto r = joints::blend(prev.data(), saved.data(), it->second.stale.size() == n ? it->second.stale.data() : nullptr, n,
                                  kCut, t, mid.data(), blend_mtx);
     // debug: WWHD_INTERP_JOINT_TRACE=1 logs (on the logic pass) the hidden joints drawn at the current

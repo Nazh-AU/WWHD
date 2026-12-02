@@ -55,6 +55,8 @@
 
 namespace interp {
 bool enabled();
+int fast_interp();  // (this fork, campaign F) interp.cpp
+void fast_interp_count(int what, uint64_t n, uint64_t bad);
 bool hold_pass();       // pass without logic (blended hold pass or record pass)
 bool logic_pass();      // inside the loop body of a logic pass (drawing blended)
 bool blend_draw();      // inside the loop body of a blended pass (logic pass or blended hold pass)
@@ -156,6 +158,52 @@ struct Applied {
     bool is_born, extras;
 };
 std::unordered_map<uint32_t, PtclState> g_ptcl_before;  // step N, per particle (current group)
+// (this fork, campaign F, WWHD_FAST_INTERP, interp.cpp) the same, in a flat table reused from calc to calc:
+// open addressing, a slot is live when it carries the current generation (so a reset costs nothing)
+struct PtclTable {
+    struct Slot { uint32_t key = 0, gen = 0; PtclState s; };
+    std::vector<Slot> slots;
+    uint32_t gen = 0, used = 0, bits = 0;
+    uint32_t home(uint32_t p) const { return (p * 0x9E3779B1u) >> (32 - bits); }
+    void reset() {
+        if (slots.empty()) { bits = 10; slots.assign(1u << bits, Slot{}); }
+        if (++gen == 0) {
+            for (Slot& s : slots) s.gen = 0;
+            gen = 1;
+        }
+        used = 0;
+    }
+    void insert(uint32_t p, const PtclState& s) {
+        const uint32_t mask = (1u << bits) - 1;
+        for (uint32_t i = home(p);; i = (i + 1) & mask) {
+            Slot& sl = slots[i];
+            if (sl.gen != gen) { sl.key = p; sl.gen = gen; sl.s = s; used++; return; }
+            if (sl.key == p) { sl.s = s; return; }
+        }
+    }
+    void put(uint32_t p, const PtclState& s) {
+        if ((used + 1) * 2 > slots.size()) {  // grow (rare: once the table fits the busiest scene)
+            std::vector<Slot> old;
+            old.swap(slots);
+            const uint32_t live = gen;
+            bits++;
+            slots.assign(1u << bits, Slot{});
+            gen = 1;
+            used = 0;
+            for (const Slot& sl : old)
+                if (sl.gen == live) insert(sl.key, sl.s);
+        }
+        insert(p, s);
+    }
+    const PtclState* find(uint32_t p) const {
+        const uint32_t mask = (1u << bits) - 1;
+        for (uint32_t i = home(p);; i = (i + 1) & mask) {
+            const Slot& sl = slots[i];
+            if (sl.gen != gen) return nullptr;
+            if (sl.key == p) return &sl.s;
+        }
+    }
+} g_ptcl_table;
 std::vector<Applied> g_ptcl_applied;                    // particles currently showing halfway values
 struct { uint32_t blended = 0, fresh = 0, born = 0; } g_pstats;
 // emitter centre and scale at its last calc (recorded by hook_0281FE40)
@@ -1218,8 +1266,27 @@ extern "C" void hook_0282167C(Cpu* c) {
         f_0282167C_orig(c);
         return;
     }
-    g_ptcl_before.clear();
-    for_each_ptcl(mgr, group, [&](uint32_t p, uint32_t) { g_ptcl_before[p] = read_ptcl(p); });
+    const int fast = interp::fast_interp();  // (campaign F: read once per calc)
+    if (fast) {
+        g_ptcl_table.reset();
+        for_each_ptcl(mgr, group, [&](uint32_t p, uint32_t) { g_ptcl_table.put(p, read_ptcl(p)); });
+    }
+    if (fast != 1) {
+        g_ptcl_before.clear();
+        for_each_ptcl(mgr, group, [&](uint32_t p, uint32_t) { g_ptcl_before[p] = read_ptcl(p); });
+    }
+    uint64_t lookups = 0, differ = 0;
+    auto before_of = [&](uint32_t p) -> const PtclState* {
+        const PtclState* fast_rec = fast ? g_ptcl_table.find(p) : nullptr;
+        if (fast == 1) return fast_rec;
+        auto it = g_ptcl_before.find(p);
+        const PtclState* old = it == g_ptcl_before.end() ? nullptr : &it->second;
+        if (fast == 2) {  // check: the table answers as the map does
+            lookups++;
+            if ((old == nullptr) != (fast_rec == nullptr) || (old && memcmp(old, fast_rec, sizeof *old) != 0)) differ++;
+        }
+        return old;
+    };
     static int tr = trace_left(0);
     PtclTrace trace;
     f_0282167C_orig(c);
@@ -1228,9 +1295,9 @@ extern "C" void hook_0282167C(Cpu* c) {
     const uint64_t step = interp::hold_pass_count();
     const float t = interp::pass_t();
     for_each_ptcl(mgr, group, [&](uint32_t p, uint32_t emtr) {
-        auto it = g_ptcl_before.find(p);
+        const PtclState* before = before_of(p);
         PtclState cur = read_ptcl(p);
-        if (it == g_ptcl_before.end() || cur.age != it->second.age + 1.0f) {  // born this step (or a reused slot)
+        if (!before || cur.age != before->age + 1.0f) {  // born this step (or a reused slot)
             g_pstats.fresh++;
             if (!on(64)) return;
             // drawn as if born (1-t) of a step earlier: back by that much of its own first step and
@@ -1263,7 +1330,7 @@ extern "C" void hook_0282167C(Cpu* c) {
             g_pstats.born++;
             return;
         }
-        const PtclState& a = it->second;
+        const PtclState& a = *before;
         float d2 = 0;
         for (int i = 0; i < 3; i++) d2 += (wf(a.w[i]) - wf(cur.w[i])) * (wf(a.w[i]) - wf(cur.w[i]));
         if (!(d2 <= kCut * kCut)) return;  // teleported with its emitter
@@ -1280,6 +1347,7 @@ extern "C" void hook_0282167C(Cpu* c) {
         g_pstats.blended++;
         if (tr) trace.add(a, cur, mid);
     });
+    if (fast == 2) interp::fast_interp_count(1, lookups, differ);
     if (tr && (trace.n || trace.an || trace.rn)) {
         trace.log(group);
         tr--;
