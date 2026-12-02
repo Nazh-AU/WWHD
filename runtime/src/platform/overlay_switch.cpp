@@ -957,6 +957,8 @@ void frame_layer_draw(float w, float h) {
     if (!background_shaders::draw_screen(w, h)) prepare_graphics::draw_screen(w, h);
 }
 
+bool screen_swap_allowed() { return dev_options() || !screen_mode::single_screen(); }
+
 void register_ext() {
     namespace ext = overlay::ext;
     menu_i18n::set_language_source(ui_text::language_code);  // upstream's menu texts in the game's language (menu_i18n.h)
@@ -980,10 +982,11 @@ void register_ext() {
     f.keyboard = false;        // a controller only
     ext::set_features(f);
     ext::set_font_loader(load_font);
-    // ZL + ZR held, Minus: the window switches between the TV and the GamePad picture (not the menu)
+    // ZL + ZR held, Minus: the window switches between the TV and the GamePad picture (not the menu); only with
+    // developer options shown or a controller choice other than the single screen (screen_swap_allowed)
     ext::add_shortcut([](const overlay::PadValues& pad, bool menu_open) {
         static bool latched = false;
-        const bool combo = pad[input_map::kPadLT] > 0.5f && pad[input_map::kPadRT] > 0.5f &&
+        const bool combo = screen_swap_allowed() && pad[input_map::kPadLT] > 0.5f && pad[input_map::kPadRT] > 0.5f &&
                            pad[input_map::kPadOptions] > 0.5f;
         if (!combo || menu_open) {
             latched = latched && combo;

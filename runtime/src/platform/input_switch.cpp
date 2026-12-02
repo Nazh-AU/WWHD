@@ -330,6 +330,8 @@ void update() {
     // (a pulse of 100 ms, read by a few game frames). In the single-screen GamePad experience it is the game's Plus
     // (the paused item menu), since the GamePad's Minus would leave Off-TV Play (screen_mode.cpp) and the window
     // shows only the GamePad picture; otherwise it is the game's Minus (the Wii U GamePad's: TV / Off-TV Play).
+    // ZL + ZR + Minus is never a short press for the game, also where the picture switch is off
+    // (overlay_switch::screen_swap_allowed: developer options hidden, single screen): then it does nothing.
     {
         static bool down = false, other = false;  // other: this press opened / closed the menu or was the combo
         static u64 since = 0, pulseUntil = 0;

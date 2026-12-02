@@ -1648,6 +1648,9 @@ console's touch screen is the GamePad's (items, map, bottles). Runtime: `runtime
   title, instead of back to the picker (`@0270ADD0`).
 - **Minus** reaches the game as Plus (the paused item menu): the GamePad's Minus would leave Off-TV Play, and
   "TV mode" has nothing to show on one screen.
+  ZL + ZR + Minus (the TV / GamePad picture switch) works only with developer options shown or another controller
+  choice (since 2026-12-03); otherwise it does nothing (in single screen the TV picture is only the game's "playing
+  on the Wii U GamePad" notice, easy to reach by accident with ZL and ZR held).
 - **Options**: the pause menu's Options list (`026D7828`, 6 items in the US game) without Controller: its
   descriptors (static, `1010307C`) and values reordered so that Controller is past the end of a 5-item list;
   the saver (`026D6DD4`) and the Controller callback (`026D87D0`) see the game's order.

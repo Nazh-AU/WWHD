@@ -6,4 +6,8 @@
 
 namespace overlay_switch {
 void register_ext();  // main_switch::start(), before the overlay's first frame
+// ZL + ZR + Minus (the TV / GamePad picture switch) works: with developer options shown, or a controller choice other
+// than the single screen. In single screen the TV picture is only the game's "playing on the Wii U GamePad" notice,
+// which a player could reach by accident (ZL and ZR held while aiming, then Minus); any thread
+bool screen_swap_allowed();
 }  // namespace overlay_switch
