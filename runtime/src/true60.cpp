@@ -1,4 +1,5 @@
 #include "mods/mods.h"
+#include "mods/camera_distance.h"
 // True 60 fps: game logic at 60 steps per second (not interpolation).
 //
 // Pass structure (shared with interp.cpp): the per-frame function runs every vsync. Passes alternate:
@@ -1272,9 +1273,11 @@ extern "C" void hook_025DF904(Cpu* c) {
     g_draw_depth--;
 }
 
-// dCamera_c::followCamera: marks the camera's execute as using the follow camera (true60 camera)
+// dCamera_c::followCamera: marks the camera's execute as using the follow camera (true60 camera); (this fork) the
+// camera distance mod scales the style's distances for the call (mods/camera_distance.h)
 extern "C" void hook_025028B8(Cpu* c) {
     g_follow_called = true;
+    mods::CameraDistanceScope distance(c->r[4], mods::camera_distance::kEngineFollow, false);
     f_025028B8_orig(c);
 }
 

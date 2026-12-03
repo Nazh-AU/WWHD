@@ -72,6 +72,7 @@
 #include "../input_map.h"
 #include "input.h"
 #include "mods.h"
+#include "camera_distance.h"
 #include "../motion/motion.h"
 #include "runtime.h"
 #include "../editor/editor_game.h"
@@ -495,7 +496,10 @@ extern "C" void hook_0250FDC8(Cpu* c) {
     g_manual_step = step();
     uint32_t cam = c->r[3];
     int16_t before = (int16_t)ld16(cam + 0x42);
-    f_0250FDC8_orig(c);
+    {
+        CameraDistanceScope distance(c->r[4], camera_distance::kEngineManual, link_in_ship());  // (this fork)
+        f_0250FDC8_orig(c);
+    }
     camera_trace(cam, "manual", before);
 }
 extern "C" void hook_025071FC(Cpu* c) {

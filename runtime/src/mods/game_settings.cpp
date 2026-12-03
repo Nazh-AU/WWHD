@@ -706,6 +706,23 @@ void register_builtin() {
         it.enabled = [] { return mods::direct_camera(); };
         add(std::move(it));
     }
+    {  // (this fork) mods/camera_distance.h
+        add(builtin_toggle("camera", "camera-distance", "Camera distance",
+                           "The normal camera stays further from Link. It still comes in front of walls."));
+        Item it;
+        it.id = "camera-distance.factor", it.tab = "camera", it.label = "Distance", it.kind = Kind::Number;
+        it.help = "How far the normal camera stays (1.00x: the game's own).";
+        it.min = 1.0f, it.max = 2.0f, it.step = 0.05f;
+        it.get = [] { return mods::camera_distance_factor(); };
+        it.set = [](float v) {
+            mods::set_camera_distance_factor(v);
+            hostui::set("mod.camera-distance.factor", std::to_string(mods::camera_distance_factor()));
+            mods::packages::remember_option("camera-distance.factor", mods::camera_distance_factor());
+        };
+        it.format = times;
+        it.enabled = [] { return mods::camera_distance_on(); };
+        add(std::move(it));
+    }
     add(builtin_toggle("camera", "mouse-camera", "Mouse camera",
                        "Click the game picture to look around with the mouse; Esc lets it go."));
     {

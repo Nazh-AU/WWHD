@@ -486,6 +486,8 @@ void save_traversal_options(Value& options) {
     options["jump-anywhere.double"] = double_jump();
     options["jump-anywhere.no-auto"] = no_auto_jump();
     options["jump-anywhere.seamless"] = seamless_landing();
+    options["camera-distance.factor"] = double(camera_distance_factor());
+    options["camera-distance.max"] = double(camera_distance_max());
     options["jump-anywhere.button"] = double(jump_button());
 }
 void load_traversal_options(const Value& options) {
@@ -502,6 +504,13 @@ void load_traversal_options(const Value& options) {
     flag("jump-anywhere.double", "WWHD_MOD_JUMP_DOUBLE", set_double_jump);
     flag("jump-anywhere.no-auto", "WWHD_MOD_JUMP_NO_AUTO", set_no_auto_jump);
     flag("jump-anywhere.seamless", "WWHD_MOD_JUMP_SEAMLESS", set_seamless_landing);
+    auto number = [&](const char* key, const char* env, double lo, double hi, double fallback, void (*apply)(float)) {
+        if (std::getenv(env)) return;
+        const auto& v = options.get(key);
+        apply(float(v.type == Value::Number && v.number >= lo && v.number <= hi ? v.number : fallback));
+    };
+    number("camera-distance.factor", "WWHD_MOD_CAMERA_DISTANCE_FACTOR", 1.0, 2.0, 1.0, set_camera_distance_factor);
+    number("camera-distance.max", "WWHD_MOD_CAMERA_DISTANCE_MAX", 800.0, 3000.0, 1500.0, set_camera_distance_max);
     if (!std::getenv("WWHD_MOD_JUMP_BUTTON")) {
         const auto& b = options.get("jump-anywhere.button");
         set_jump_button(b.type == Value::Number && b.number >= 0 && b.number <= UINT32_MAX && std::floor(b.number) == b.number &&

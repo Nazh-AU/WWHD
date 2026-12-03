@@ -27,6 +27,10 @@ const Entry catalogue[] = {
     {"mouse-camera", "Mouse camera", "Camera",
      "Click the game picture to capture the mouse. Move it to look around on foot or while sailing, or to aim the boat cannon; Esc releases it.",
      "WWHD_MOD_MOUSE_CAMERA", mouse_camera, set_mouse_camera},
+    {"camera-distance", "Camera distance", "Camera",  // (this fork)
+     "Moves the normal camera further from Link (1.0x to 2.0x). It still comes in front of walls; targeting, "
+     "talking, aiming, sailing and cutscenes keep their own.",
+     "WWHD_MOD_CAMERA_DISTANCE", camera_distance_on, set_camera_distance_on},
     {"first-person", "First-person shortcut", "Camera",
      "Enter first person with R3 or the mouse wheel.",
      "WWHD_MOD_FIRST_PERSON", first_person_wheel, set_first_person_wheel},
@@ -206,6 +210,8 @@ void load_saved() {
         set_move_speed_anim(move_anim_from_id(anim));
     for (const auto& option : traversal_options()) number(option.key, option.startup_env, 1.f, 3.f, option.apply);
     number("mod.direct-camera.speed", "WWHD_MOD_CAMERA_SPEED", .5f, 2.f, set_camera_speed);
+    number("mod.camera-distance.factor", "WWHD_MOD_CAMERA_DISTANCE_FACTOR", 1.f, 2.f, set_camera_distance_factor);
+    number("mod.camera-distance.max", "WWHD_MOD_CAMERA_DISTANCE_MAX", 800.f, 3000.f, set_camera_distance_max);
     std::string button;
     if (!std::getenv("WWHD_MOD_MOVE_BUTTON") && hostui::get("mod.move-speed.button", button)) {
         char* end = nullptr;

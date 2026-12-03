@@ -135,6 +135,14 @@ bool no_auto_jump();                      // the game's own jump off ledges beco
 void set_no_auto_jump(bool on);
 bool seamless_landing();                  // (this fork) landing with the stick held runs on (jump.cpp)
 void set_seamless_landing(bool on);
+// (this fork) camera distance (camera_distance.h): the follow camera aims `factor` (1..2) times as far, no distance
+// past `max` (800..3000, default 1500)
+bool camera_distance_on();
+void set_camera_distance_on(bool on);
+float camera_distance_factor();
+void set_camera_distance_factor(float f);
+float camera_distance_max();
+void set_camera_distance_max(float d);
 // Format 1 controls.json only (input_map::adopt_legacy_jump_button): the Wii U button Jump anywhere
 // used before it had an input of its own (input_map kJump). One of L3, R3, L, R, ZL, ZR (default L).
 uint32_t jump_button();

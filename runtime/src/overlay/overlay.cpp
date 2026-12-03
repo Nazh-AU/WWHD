@@ -1855,6 +1855,19 @@ void builtin_options(const std::string& id) {
     if (id == "direct-camera") {
         option_slider(menu_i18n::tr("Camera speed"), mods::camera_speed(), .5f, 2.f, "%.2fx", mods::set_camera_speed,
             [](float speed) { game_settings::set_camera_speed(speed); });  // as the item menu's settings page (game_settings.h)
+    } else if (id == "camera-distance") {  // (this fork) mods/camera_distance.h
+        static const auto factor_step = [](float f) { return std::round(f * 20.f) / 20.f; };  // 0.05 steps
+        static const auto max_step = [](float d) { return std::round(d / 50.f) * 50.f; };       // 50 steps
+        option_slider("Camera distance", mods::camera_distance_factor(), 1.f, 2.f, "%.2fx",
+            [](float f) { mods::set_camera_distance_factor(factor_step(f)); },
+            [](float f) { f = factor_step(f); mods::set_camera_distance_factor(f); hostui::set("mod.camera-distance.factor", std::to_string(f)); mods::packages::remember_option("camera-distance.factor", f); });
+        option_slider("Maximum distance", mods::camera_distance_max(), 800.f, 3000.f, "%.0f",
+            [](float d) { mods::set_camera_distance_max(max_step(d)); },
+            [](float d) { d = max_step(d); mods::set_camera_distance_max(d); hostui::set("mod.camera-distance.max", std::to_string(d)); mods::packages::remember_option("camera-distance.max", d); });
+        help("1.00x is the game's own distance. The camera still comes in front of walls; Z-targeting, talking, "
+             "aiming, sailing and cutscenes keep their own distance. Maximum distance: no camera goes further than "
+             "this (the usual field camera is 480 while running; the big rooms' cameras, already 1250 to 1500, stay "
+             "as they are).");
     } else if (id == "lock-on") {
         option_slider(menu_i18n::tr("Enemy lock-on range"), mods::lock_on_range(), 1.f, 3.f, "%.2fx", mods::set_lock_on_range,
             [](float range) { mods::set_lock_on_range(range); hostui::set("mod.lock-on.range", std::to_string(range)); mods::packages::remember_option("lock-on.range", range); });
