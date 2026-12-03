@@ -92,6 +92,11 @@ void set_move_speed_bar(bool on);
 uint32_t move_speed_button();
 void set_move_speed_button(uint32_t button);
 void move_speed_input(uint32_t buttons); // actual active-controller sample, including replay/held half steps
+// (this fork) the button mods' view of a pad read (before moon_jump_input, move_speed_input, jump_input): a button or
+// virtual input held while a game menu was up stays from them until it is released, so a press made in a menu (L
+// changing tabs, A choosing) never jumps, boosts or flies once it closes. `virt` is the read's live virtual inputs;
+// `update`: a live read (not a repeated sample). Game thread.
+void play_presses_only(input::PadState& p, uint32_t& virt, bool update);
 float link_move_factor(uint32_t link);
 void move_start_effect(Cpu* c, uint32_t link); // consume a new grounded sprint's one-shot dust burst
 void move_trail_effect(Cpu* c, uint32_t link); // small puffs behind the feet while running under boost

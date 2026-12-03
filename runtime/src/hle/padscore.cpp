@@ -108,9 +108,13 @@ HLE(padscore, KPADReadEx) {
     // the host's extras follow the host's choice: while a held Pro Controller is live, VPADRead has them
     input::PadState idle{};
     input::PadState& extras = input::pro_controller() ? p : idle;
-    mods::moon_jump_input(extras);
-    mods::move_speed_input(extras.buttons);
-    if (live && input::pro_controller()) mods::jump_input(live_virt);
+    // (this fork) the button mods see only presses made in play (mods::play_presses_only)
+    input::PadState modsPad = extras;
+    uint32_t modsVirt = live_virt;
+    if (input::pro_controller()) mods::play_presses_only(modsPad, modsVirt, live);
+    mods::moon_jump_input(modsPad);
+    mods::move_speed_input(modsPad.buttons);
+    if (live && input::pro_controller()) mods::jump_input(modsVirt);
     mods::fast_forward_input(extras.buttons);
     if (!repeat) motion::right_stick(extras.rx, extras.ry);  // the Pro Controller's stick decides gyro use too (motion.h)
     uint32_t hold = pro_buttons(p.buttons);

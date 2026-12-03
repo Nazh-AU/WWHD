@@ -422,13 +422,18 @@ void update() {
     // released: B or A that closed the menu, or anything else held then, can't follow through into the game (B
     // swung the sword). As the desktop hosts' release gate (overlay/release_gate.h), for the buttons; the sticks
     // reach the game at once.
-    static uint32_t heldBack = 0;
+    // The virtual inputs (Jump anywhere, the moon jump: s.virt) the same way, or a jump button held as the menu
+    // closes would be a fresh jump.
+    static uint32_t heldBack = 0, virtBack = 0;
     if (overlay::blocks_input() || background_shaders::card().up || prepare_graphics::running()) {
         heldBack |= s.buttons;
+        virtBack |= s.virt;
         s = PadState{};
     } else {
         heldBack &= s.buttons;  // released: the next press is the game's
+        virtBack &= s.virt;
         s.buttons &= ~heldBack;
+        s.virt &= ~virtBack;
     }
     {
         std::lock_guard<std::mutex> lk(g_mu);

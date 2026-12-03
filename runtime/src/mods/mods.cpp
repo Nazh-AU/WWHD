@@ -11,6 +11,7 @@
 //                              Link's control), one line per event with the logic step
 #include "mods.h"
 #include "move_speed.h"
+#include "hud_visibility.h"
 #include "sprint_pose.h"
 #include "guest_addr.h"
 #include "../input.h"
@@ -197,6 +198,25 @@ void set_move_speed_button(uint32_t button) {
     if (button && !(button & (button - 1)) && (button & allowed)) g_move_button = button;
 }
 void move_speed_input(uint32_t buttons) { g_move_buttons.store(buttons, std::memory_order_relaxed); }
+void play_presses_only(input::PadState& p, uint32_t& virt, bool update) {
+    static uint32_t buttons = 0, virts = 0;  // held since a menu was up
+    if (!jump_anywhere() && !move_speed() && !infinite(kMoonJump)) {  // no guest reads with these mods off
+        buttons = virts = 0;
+        return;
+    }
+    if (update) {
+        if (game_ui_now().menu) {
+            buttons |= p.buttons;
+            virts |= p.virt | virt;
+        } else {
+            buttons &= p.buttons;  // released: the next press is the mods' again
+            virts &= p.virt | virt;
+        }
+    }
+    p.buttons &= ~buttons;
+    p.virt &= ~virts;
+    virt &= ~virts;
+}
 
 MoveHud move_hud() {
     return {g_move_stamina.load(std::memory_order_relaxed), g_move_hud_alpha.load(std::memory_order_relaxed),

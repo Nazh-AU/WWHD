@@ -141,9 +141,15 @@ HLE(vpad, VPADRead) {
     game_settings_page::pad(p, c);  // the settings page in the item menu (left of the items), while open
     if (!repeat) menu_sounds::service(c);  // the Settings overlay's menu sounds, through the game (menu_sounds.h)
     player_name::service(c);  // a new name for Link (settings page or Settings window) goes in here, on the game's thread
-    if (!input::pro_controller()) mods::moon_jump_input(p);
-    if (!input::pro_controller()) mods::move_speed_input(p.buttons);
-    if (!input::pro_controller() && live) mods::jump_input(live_virt);
+    if (!input::pro_controller()) {
+        // (this fork) the button mods see only presses made in play (mods::play_presses_only); the game gets p
+        input::PadState modsPad = p;
+        uint32_t modsVirt = live_virt;
+        mods::play_presses_only(modsPad, modsVirt, live);
+        mods::moon_jump_input(modsPad);
+        mods::move_speed_input(modsPad.buttons);
+        if (live) mods::jump_input(modsVirt);
+    }
     if (!input::pro_controller()) mods::fast_forward_input(p.buttons);
     if (input::pro_controller()) {
         // GamePad on the table: screen and touch only. Not yet while the game still reads it and is
