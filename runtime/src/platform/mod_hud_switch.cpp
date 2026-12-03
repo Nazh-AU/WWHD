@@ -106,6 +106,18 @@ Meter g_meter[2];  // [tv]
 // before any meter was drawn: the small meter's frame in Main_00 (N_Default_00 -601,338; N_HeartPos_00 16,-41;
 // L_MagicBar_00 -3,-3 at 0.8; W_MagicBase_00 from -10 to 200, 33 high): right end -428, top 307, bottom 281
 constexpr Meter kDefaultMeter{false, (640.f - 428.f) / 1280.f, (360.f - 307.2f) / 720.f, (360.f - 280.8f) / 720.f, false};
+// the meter the wheels follow: the shown screen's, else the other screen's (in single-screen play the window shows
+// the "GamePad picture" while the game draws its HUD only in the TV layout), else the default
+Meter followed_meter(const char** from = nullptr) {
+    const int shown = gfxsw::gamepad_view() ? 0 : 1;
+    std::lock_guard<std::mutex> lk(g_meter_mu);
+    const char* which = "default";
+    Meter m = kDefaultMeter;
+    if (g_meter[shown].seen) m = g_meter[shown], which = shown ? "TV" : "GamePad";
+    else if (g_meter[1 - shown].seen) m = g_meter[1 - shown], which = shown ? "GamePad" : "TV";
+    if (from) *from = which;
+    return m;
+}
 
 // ---- above the head: Link's place on the screen, smoothed (the camera and Link move in the game's steps)
 constexpr uint32_t kGameInfo = 0x1046F0B0, kPlayer = 0x5B2C, kLinkSize = 0x8284, kPos = 0x314;
@@ -186,9 +198,16 @@ void magic_frame_drawn(uint32_t pane, uint32_t root, bool tv) {
                   std::fabs(was.top - now.top) > 0.01f;
         was = now;
     }
-    if (changed)
+    if (changed) {
         LOG("[hud] magic meter (%s, %s): right end %.1f, top %.1f, bottom %.1f (layout %.0f x %.0f)", tv ? "TV" : "GamePad",
             now.double_meter ? "double" : "small", now.right * rw, now.top * rh, now.bottom * rh, rw, rh);
+        const char* from = "";
+        const Meter f = followed_meter(&from);
+        LOG("[hud] the wheels follow the %s meter (the window shows the %s picture): first wheel's box from x %.0f, top "
+            "%.0f on a 1920 x 1080 screen (meter right end %.0f, top %.0f, bottom %.0f)", from,
+            gfxsw::gamepad_view() ? "GamePad" : "TV", f.right * 1920 + kGap * 1080, f.top * 1080, f.right * 1920,
+            f.top * 1080, f.bottom * 1080);
+    }
 }
 
 bool wanted() {
@@ -223,12 +242,7 @@ void draw(float w, float h) {
             const float r0 = s.wheel ? rw : rb;
             at = ImVec2(g_head.x + 0.5f * r0, g_head.y - 2 * r0);  // up and to his right
         } else {
-            Meter m;
-            {
-                std::lock_guard<std::mutex> lk(g_meter_mu);
-                m = g_meter[gfxsw::gamepad_view() ? 0 : 1];
-            }
-            if (!m.seen) m = kDefaultMeter;
+            const Meter m = followed_meter();
             at = ImVec2(m.right * w + gap, m.top * h);
         }
         if (s.wheel) {
