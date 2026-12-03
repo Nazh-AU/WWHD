@@ -9,6 +9,7 @@
 // sets +0x224, so the menu opens on MAP. When that cannot be done (a tab button selected) the game switches after
 // its opening as before; when the menu then does not open (a cutscene), the switch goes back to Items.
 // Leaving Items plays its slide-out (still running when the menu is first drawn); that is run to its end at once.
+// The game's tab is put back only when the menu has fully closed (back in Play, where the screens are not drawn).
 // debug: WWHD_MINUS_MAP_TRACE=1 logs the state and the tab each frame while a request is being served.
 #include "minus_map_switch.h"
 
@@ -103,7 +104,7 @@ bool switch_to(Cpu* c, uint32_t ui, uint32_t tab) {
 void request() { g_request.store(true, std::memory_order_relaxed); }
 
 void frame(Cpu* c) {
-    static const uint32_t kIngameUi = GD(0x101F8344), kToMenu = GD(0x1049EC84);
+    static const uint32_t kIngameUi = GD(0x101F8344), kToMenu = GD(0x1049EC84), kPlay = GD(0x1049EC00);
     const uint32_t ui = ld32(kIngameUi);
     const bool ok = object(ui, 0x24C);
     if (g_request.exchange(false, std::memory_order_relaxed) && ok && g_saved == ~0u && !menu(descriptor(ui))) {
@@ -129,7 +130,9 @@ void frame(Cpu* c) {
     // written until the menu is open, in case its opening sets the tab itself
     if (!g_opened || d == kToMenu) st32(ui + kUiTransitionTab, kTabMap);
     g_frames++;
-    if ((g_opened && !menu(d)) || (!g_opened && g_frames >= kOpenFrames)) {
+    // put back once the menu is fully closed (Play): the game's execute switches to the tab at +0x228 whenever it
+    // differs (changeActiveScreen, every frame), so during its closing (ToPlay) the old tab would slide in
+    if ((g_opened && d == kPlay) || (!g_opened && g_frames >= kOpenFrames)) {
         // the menu did not open: Items made the current tab again (closed, the game does that itself)
         if (!g_opened && g_switched && ld32(ui + kUiActiveTab) == kTabMap && g_saved != kTabMap &&
             !switch_to(c, ui, g_saved))
