@@ -34,6 +34,7 @@ namespace gx2 { extern uint32_t g_render_thread_handle; }  // (gx2_core.cpp: rtc
 #include "audio_guard_switch.h"
 #include "thread_sampler.h"
 #include "bench_switch.h"
+#include "controller_lost_switch.h"
 #ifdef WWHD_PGO_GEN
 namespace pgo { void register_commands(); }
 #endif  // (this fork) the performance test
@@ -496,6 +497,18 @@ debugsrv::Reply miiverse(const debugsrv::Args& a) {
     return debugsrv::ok(std::string("miiverse ") + (hle_olv::parked() ? "0 (parked)" : "1 (running, 1 ms nap per step)"));
 }
 
+// (this fork) "ctrlscreen [version] [single] [flag1] [mode]": the controller-lost pause and the system's controller screen now
+// (controller_lost_switch.h), whatever is connected; version 0 = libnx's choice, single 1 (default) or 0
+debugsrv::Reply ctrlscreen(const debugsrv::Args& a) {
+    const int version = a.size() > 0 ? atoi(a[0].c_str()) : 0;
+    const bool single = a.size() > 1 ? atoi(a[1].c_str()) != 0 : true;
+    const bool flag1 = a.size() > 2 && atoi(a[2].c_str()) != 0;
+    const int mode = a.size() > 3 ? atoi(a[3].c_str()) : 0;
+    controller_lost::test_request(version, single, flag1, mode);
+    return debugsrv::ok("ctrlscreen: requested (version " + std::to_string(version) + ", single " + (single ? "1" : "0") +
+                        "); the result is in the log ([controller])");
+}
+
 // "profile [seconds]": sample the frame threads (thread_sampler.h, docs/cpu-threading-plan.md 0.2); "profile status"
 debugsrv::Reply profile(const debugsrv::Args& a) {
     if (!a.empty() && a[0] == "status") return debugsrv::ok("profile: " + thread_sampler::status());
@@ -612,6 +625,8 @@ void start() {
     debugsrv::add_command("shadowscale", "shadowscale [0.5|1|2]   (test) the shadow maps' scale", shadowscale);
     debugsrv::add_command("aniso", "aniso [1|2|4|8|16]    anisotropic filtering level (not saved)", aniso);
     debugsrv::add_command("noao", "noao [0|1]             (test) skip the ambient-occlusion pass", noao);
+    debugsrv::add_command("ctrlscreen", "ctrlscreen [ver] [single] [flag1] [mode]  (test) the controller-lost pause and screen now",
+                          ctrlscreen);
     debugsrv::add_command("miiverse", "miiverse [0|1]         (test) 0 parks the Miiverse thread", miiverse);
     debugsrv::add_command("repeatdraw", "repeatdraw [0|1]       (test) repeat-draw fast path (started with WWHD_DK_REPEAT_DRAW=1)",
                           repeatdraw);

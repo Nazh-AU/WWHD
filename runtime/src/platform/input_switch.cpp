@@ -19,6 +19,7 @@
 #include "../overlay/overlay.h"
 #include "../rumble.h"
 #include "background_shaders_switch.h"
+#include "controller_lost_switch.h"
 #include "prepare_graphics_switch.h"
 #include "../runtime.h"
 #include "../screen_mode.h"
@@ -122,10 +123,40 @@ bool pad_used(const ::PadState& p) {
     return false;
 }
 
+bool handheld_on(const ::PadState& hh) { return padIsConnected(&hh) && (padGetStyleSet(&hh) & HidNpadStyleTag_NpadHandheld); }
+bool player1_on(const ::PadState& p1) {
+    return padIsConnected(&p1) && (padGetStyleSet(&p1) & (HidNpadStyleTag_NpadFullKey | HidNpadStyleTag_NpadJoyDual));
+}
+
+// (this fork) a full controller for the controller-lost pause (controller_lost_switch.h): the attached pair, a Pro
+// Controller, or a Joy-Con pair held apart with both halves there. A lone Joy-Con is player 1 as half of a pair (style
+// JoyDual, one IsLeft/IsRightConnected attribute; the gyro and rumble above still follow it): not a full controller.
+// The handheld slot then has nothing (it needs both Joy-Cons on the rails, and one player is allowed), so the one
+// left on the console does nothing either; the system's controller screen sorts that out.
+bool full_controller(const ::PadState& hh, const ::PadState& p1) {
+    if (handheld_on(hh)) return true;
+    if (!padIsConnected(&p1)) return false;
+    const u32 style = padGetStyleSet(&p1);
+    if (style & HidNpadStyleTag_NpadFullKey) return true;
+    constexpr u32 kBoth = HidNpadAttribute_IsLeftConnected | HidNpadAttribute_IsRightConnected;
+    return (style & HidNpadStyleTag_NpadJoyDual) && (padGetAttributes(&p1) & kBoth) == kBoth;
+}
+// (this fork) the controllers as the system reports them, once per change (the controller-lost pause's reasons)
+void log_controllers(const ::PadState& hh, const ::PadState& p1) {
+    static uint64_t last = ~0ull;
+    const uint64_t key = uint64_t(padIsConnected(&hh)) << 63 | uint64_t(padGetStyleSet(&hh)) << 32 |
+                         uint64_t(padIsConnected(&p1)) << 31 | uint64_t(padGetStyleSet(&p1) & 0x7FFF) << 16 |
+                         (padGetAttributes(&p1) & 0xFFFF);
+    if (key == last) return;
+    last = key;
+    LOG("[controller] handheld: %s style 0x%x; player 1: %s style 0x%x attributes 0x%x; full controller: %s",
+        padIsConnected(&hh) ? "connected" : "none", padGetStyleSet(&hh), padIsConnected(&p1) ? "connected" : "none",
+        padGetStyleSet(&p1), padGetAttributes(&p1), full_controller(hh, p1) ? "yes" : "no");
+}
+
 void update_source(const ::PadState& hh, const ::PadState& p1) {
-    const bool hh_on = padIsConnected(&hh) && (padGetStyleSet(&hh) & HidNpadStyleTag_NpadHandheld);
-    const bool p1_on = padIsConnected(&p1) &&
-                       (padGetStyleSet(&p1) & (HidNpadStyleTag_NpadFullKey | HidNpadStyleTag_NpadJoyDual));
+    const bool hh_on = handheld_on(hh);
+    const bool p1_on = player1_on(p1);
     int src = g_source;
     if (hh_on && p1_on) {
         const bool hh_used = pad_used(hh), p1_used = pad_used(p1);
@@ -277,6 +308,19 @@ void update_rumble(const ::PadState& p1) {
     g_rumble.sent_at = now;
 }
 
+// (this fork) the controllers read again, apart from update's (controller_lost: after the system's screen)
+bool connected_now() {
+    static ::PadState hh, p1;
+    static const bool initialized = [] {
+        padInitialize(&hh, HidNpadIdType_Handheld);
+        padInitialize(&p1, HidNpadIdType_No1);
+        return true;
+    }();
+    (void)initialized;
+    padUpdate(&hh);
+    padUpdate(&p1);
+    return full_controller(hh, p1);
+}
 }  // namespace
 
 void stop_rumble() {
@@ -435,8 +479,12 @@ void update() {
     // reach the game at once.
     // The virtual inputs (Jump anywhere, the moon jump: s.virt) the same way, or a jump button held as the menu
     // closes would be a fresh jump.
+    // (this fork) And after the controller-lost pause (controller_lost_switch.h): the A or L + R that closed the
+    // system's controller screen.
     static uint32_t heldBack = 0, virtBack = 0;
-    if (overlay::blocks_input() || background_shaders::card().up || prepare_graphics::running()) {
+    static bool afterPause = false;
+    if (overlay::blocks_input() || background_shaders::card().up || prepare_graphics::running() || afterPause) {
+        afterPause = false;
         heldBack |= s.buttons;
         virtBack |= s.virt;
         s = PadState{};
@@ -452,6 +500,10 @@ void update() {
         memcpy(g_values, v, sizeof g_values);
     }
     show_keyboard();
+    // (this fork) no controller: pause and the system's controller screen (may block here until one is back)
+    log_controllers(hh, p1);
+    if (controller_lost::host_tick(full_controller(hh, p1), prepare_graphics::running(), connected_now))
+        afterPause = true;
 }
 
 void set_touch(bool, float, float) {}

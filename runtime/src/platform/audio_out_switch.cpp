@@ -6,9 +6,11 @@
 #include <atomic>
 
 #include <cstdlib>
+#include <cstring>
 #include <thread>
 
 #include "../runtime.h"
+#include "controller_lost_switch.h"
 #include "host.h"
 
 namespace audio_switch {
@@ -39,6 +41,8 @@ void audout_thread() {
         if (R_FAILED(audoutWaitPlayFinish(&released, &count, 100'000'000ull)) || !released) continue;
         if (g_stopping.load(std::memory_order_acquire)) return;
         g_pull((int16_t*)released->buffer, kBufferFrames);
+        // (this fork) silence while the game is paused for a lost controller (controller_lost_switch.h)
+        if (controller_lost::muted()) memset(released->buffer, 0, kBufferFrames * 4);
         armDCacheFlush(released->buffer, released->buffer_size);
         audoutAppendAudioOutBuffer(released);
     }

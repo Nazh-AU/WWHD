@@ -55,6 +55,9 @@
 #include "platform/thread_sampler.h"
 #include "render_prof.h"
 #include "lockstep.h"
+#ifdef __SWITCH__
+#include "platform/controller_lost_switch.h"  // (this fork) the watchdog: a legitimate pause
+#endif
 
 using namespace Latte;
 
@@ -1696,6 +1699,14 @@ static void watchdog_thread() {
             reports = 0;
             continue;
         }
+#ifdef __SWITCH__
+        // (this fork) the game paused for a lost controller (the system's controller screen): not a hang
+        if (controller_lost::holding()) {
+            lastChange = now;
+            nextReport = now + std::chrono::seconds(3);
+            continue;
+        }
+#endif
         if (now < nextReport || reports >= 6) continue;
         reports++;
         nextReport = now + std::chrono::seconds(15);
