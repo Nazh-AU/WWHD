@@ -46,6 +46,9 @@
 #include "runtime.h"
 #include "screen_mode.h"
 #include "guest_addr.h"
+#ifdef __SWITCH__
+#include "platform/mod_hud_switch.h"  // (this fork) the stamina wheels follow the magic meter
+#endif
 
 namespace aspect {
 namespace {
@@ -601,6 +604,18 @@ extern "C" void hook_02877100(Cpu* c) {
         };
         if (!ld32(pane+kPaneParent)) trace(trace,pane,0);
     }
+#ifdef __SWITCH__
+    // (this fork) the magic meter's frame as drawn (the stamina wheels sit beside it, mod_hud_switch.h): one
+    // byte compare per pane while that position is chosen
+    if (mod_hud::watching()) {
+        const char* n = (const char*)mem::ptr(pane + kPaneName);
+        if (n[0] == 'W' && (!strncmp(n, "W_MagicBase_00", 24) || !strncmp(n, "W_MagicBase_01", 24))) {
+            uint32_t root = pane;
+            for (int i = 0; i < 32 && ld32(root + kPaneParent); i++) root = ld32(root + kPaneParent);
+            mod_hud::magic_frame_drawn(pane, root, root_on_tv(root));
+        }
+    }
+#endif
     mods::play_context_pane(pane);  // the message's parts, the Picto Box screens... (returns at once unless wanted)
     {
         // the game's HUD parts the port hides: a faded-out heart / rupee / magic display, the button cluster

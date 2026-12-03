@@ -3,6 +3,9 @@
 #include "controls_options.h"
 #include "gfx/display_modes.h"
 #include "platform/touch_options.h"
+#ifdef __SWITCH__
+#include "platform/mod_hud_switch.h"  // (this fork) the stamina wheel position
+#endif
 #include <mutex>
 // In-game settings overlay: the Dear ImGui user interface (see overlay.h). The renderers draw the
 // resulting ImDrawData (gfx/overlay_metal.mm, gfx/vulkan/overlay.cpp); the hosts feed input and apply
@@ -1826,6 +1829,27 @@ void restart_notice_frame(bool draw) {
     if (answer == restart::Answer::RestartNow) restart_now(code.ready);
 }
 
+#ifdef __SWITCH__
+// (this fork) where the climb wheel and the boost ring are drawn (mod_hud_switch.h); one setting for both, shown
+// with each mod's options
+void stamina_wheel_rows() {
+    ImGui::TextUnformatted("Stamina wheel position");
+    const mod_hud::Place now = mod_hud::place();
+    const struct { mod_hud::Place place; const char* label; } kPlaces[] = {
+        {mod_hud::kBesideMagic, "Beside the magic meter"}, {mod_hud::kBesideLink, "Beside Link"},
+        {mod_hud::kAboveHead, "Above Link's head"}};
+    for (const auto& p : kPlaces) {
+        if (p.place != mod_hud::kBesideMagic) flow::next(flow::check(p.label));
+        if (radio(p.label, now == p.place)) {
+            const mod_hud::Place place = p.place;
+            hostui::post([place] { mod_hud::set_place(place); });
+        }
+    }
+    help("Where the climb wheel and the boost ring are drawn: just past the right end of the magic meter (it "
+         "follows the meter when it grows or moves down), at the old spot beside Link, or above his head to one side.");
+}
+#endif
+
 // A built-in mod's options on its page (Mods > the mod).
 void builtin_options(const std::string& id) {
     if (id == "direct-camera") {
@@ -1906,6 +1930,10 @@ void builtin_options(const std::string& id) {
         if (ImGui::Checkbox(menu_i18n::tr("Mute audio while fast forwarding"), &mute))
             hostui::post([mute] { mods::set_fast_forward_mute(mute); hostui::set("mod.fast-forward.mute", mute ? "1" : "0"); mods::packages::remember_option("fast-forward.mute", mute); });
         help(menu_i18n::tr("Hold during a cutscene or conversation. Prompts still wait for input. Rebind the selected game button in Controls. Unmuted audio plays at a higher pitch."));
+    } else if (id == "wall-climb") {
+#ifdef __SWITCH__
+        stamina_wheel_rows();
+#endif
     } else if (id == "move-speed") {
         if (radio(menu_i18n::tr("Hold the button"), mods::move_speed_mode() == mods::MoveMode::kHold))
             hostui::post([] { mods::set_move_speed_mode(mods::MoveMode::kHold); hostui::set("mod.move-speed.mode", "0"); mods::packages::remember_option("move-speed.mode", 0); });
@@ -1956,6 +1984,9 @@ void builtin_options(const std::string& id) {
              "chosen game button in Controls. Roll, then hold A: roll while running and keep A "
              "held as you come out of the roll to boost until you let go. It is always held "
              "(Press to toggle does not apply) and works on land only."));
+#ifdef __SWITCH__
+        stamina_wheel_rows();
+#endif
     } else if (id == "ladder-speed" || id == "sidle-speed" || id == "ivy-speed" || id == "hang-speed") {
         const char* key = id == "ladder-speed" ? "ladder-speed.factor" : id == "sidle-speed" ? "sidle-speed.factor"
                         : id == "ivy-speed" ? "ivy-speed.factor" : "hang-speed.factor";
