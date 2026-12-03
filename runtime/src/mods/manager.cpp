@@ -219,6 +219,7 @@ void load_saved() {
     };
     flag("mod.jump-anywhere.double", "WWHD_MOD_JUMP_DOUBLE", set_double_jump);
     flag("mod.jump-anywhere.no-auto", "WWHD_MOD_JUMP_NO_AUTO", set_no_auto_jump);
+    flag("mod.jump-anywhere.seamless", "WWHD_MOD_JUMP_SEAMLESS", set_seamless_landing);
     std::string jump;
     if (!std::getenv("WWHD_MOD_JUMP_BUTTON") && hostui::get("mod.jump-anywhere.button", jump)) {
         char* end = nullptr;

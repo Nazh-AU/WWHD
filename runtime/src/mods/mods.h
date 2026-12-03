@@ -133,6 +133,8 @@ bool double_jump();                       // once more in the air
 void set_double_jump(bool on);
 bool no_auto_jump();                      // the game's own jump off ledges becomes a plain fall
 void set_no_auto_jump(bool on);
+bool seamless_landing();                  // (this fork) landing with the stick held runs on (jump.cpp)
+void set_seamless_landing(bool on);
 // Format 1 controls.json only (input_map::adopt_legacy_jump_button): the Wii U button Jump anywhere
 // used before it had an input of its own (input_map kJump). One of L3, R3, L, R, ZL, ZR (default L).
 uint32_t jump_button();

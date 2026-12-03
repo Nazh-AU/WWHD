@@ -485,6 +485,7 @@ void save_traversal_options(Value& options) {
     for (const auto& option : manager::traversal_options()) options[option.profile_key] = double(option.value());
     options["jump-anywhere.double"] = double_jump();
     options["jump-anywhere.no-auto"] = no_auto_jump();
+    options["jump-anywhere.seamless"] = seamless_landing();
     options["jump-anywhere.button"] = double(jump_button());
 }
 void load_traversal_options(const Value& options) {
@@ -500,6 +501,7 @@ void load_traversal_options(const Value& options) {
     };
     flag("jump-anywhere.double", "WWHD_MOD_JUMP_DOUBLE", set_double_jump);
     flag("jump-anywhere.no-auto", "WWHD_MOD_JUMP_NO_AUTO", set_no_auto_jump);
+    flag("jump-anywhere.seamless", "WWHD_MOD_JUMP_SEAMLESS", set_seamless_landing);
     if (!std::getenv("WWHD_MOD_JUMP_BUTTON")) {
         const auto& b = options.get("jump-anywhere.button");
         set_jump_button(b.type == Value::Number && b.number >= 0 && b.number <= UINT32_MAX && std::floor(b.number) == b.number &&

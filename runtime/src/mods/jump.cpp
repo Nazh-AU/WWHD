@@ -22,6 +22,9 @@
 // the next full step once (jump_policy::Latch).
 //
 // Idea/code from GreenNaugahyde/ZeldaWWHDRecompAndroid (MPL-2.0), mods/jump.cpp.
+// Seamless landing (this fork, option, off by default; jump_policy.h runs_on_landing): landing with a direction
+// held, the game's landing stop is skipped: right after Link's step began LAND, checkNextMode(0) (the game's own
+// choice at the end of the landing) runs and his speed along the ground is the one he had in the air.
 // WWHD_JUMP_LOG=1 logs each jump.
 #include <atomic>
 #include <cstdlib>
@@ -50,6 +53,7 @@ constexpr uint32_t kRoot = 0x7308, kRootMode = 0x68DE;              // m3700 (Ga
 const uint32_t kHeldPos = GD(0x1046CD48);  // the HD's retained copy of his position (0240D130; editor_game.cpp)
 const uint32_t kAutoJumpInit = GC(0x023F7958);  // daPy_lk_c::procAutoJump_init()
 const uint32_t kFallInit = GC(0x023F6564);      // daPy_lk_c::procFall_init(int, f32)
+const uint32_t kCheckNextMode = GC(0x023F14E0);  // daPy_lk_c::checkNextMode(int noStick)
 const uint32_t kPlay = GD(0x1046F0B0);
 constexpr uint32_t kStage = 0x5134, kEventMode = 0x5292;  // as in fast_forward.cpp
 
@@ -59,6 +63,8 @@ State g_state;
 uint32_t g_link = 0;
 bool g_straight = false;  // our jump goes straight up: posMove's take-off root motion is taken back
 float g_root_x = 0, g_root_z = 0;  // m3700 before Link's execute (every pass, previews too)
+uint32_t g_proc_before = 0;        // his procedure and speedF before the execute (every pass, previews too)
+float g_speed_before = 0;
 
 bool log_on() {
     static const bool on = getenv("WWHD_JUMP_LOG") != nullptr;
@@ -120,6 +126,7 @@ void jump_step(Cpu* c, uint32_t link, bool before) {
     }
     const uint32_t proc = ld32(link + kCurProc);
     if (before) {
+        g_proc_before = proc, g_speed_before = ldf32(link + kSpeedF);
         if (g_straight) g_root_x = ldf32(link + kRoot), g_root_z = ldf32(link + kRoot + 8);
         if (preview) return;
         // the old Jump anywhere button choice becomes the Jump binding of an old controls.json (once)
@@ -147,6 +154,22 @@ void jump_step(Cpu* c, uint32_t link, bool before) {
                 stf32(x + 8, ldf32(x + 8) - d.z);
             }
         }
+    }
+    // seamless landing: the landing stop is skipped (previews too: true 60 rolls them back)
+    if (runs_on_landing(mods::seamless_landing() && ld8(kPlay + kEventMode) == 0, g_proc_before, proc, ldf32(link + kStickDistance))) {
+        const Cpu saved = *c;
+        guest_call(c, kCheckNextMode, {link, 0});
+        *c = saved;
+        const uint32_t next = ld32(link + kCurProc);
+        if (next != kProcLand) {
+            const float speed = std::max(0.f, g_speed_before);
+            stf32(link + kSpeedF, speed);
+            stf32(link + kNormalSpeed, speed);
+        }
+        static int logged = 0;  // the first 20 of a session, and all of them with WWHD_JUMP_LOG
+        if (!preview && (log_on() || logged++ < 20))
+            LOG("[jump] seamless landing: proc %02X -> %02X, speed %.1f, stick %.2f", g_proc_before, next, g_speed_before, ldf32(link + kStickDistance));
+        return;
     }
     // the game's own ledge jump began in this step: a plain fall instead
     const bool convert = preview ? proc == kProcAutoJump && !g_state.own && no_auto_jump()

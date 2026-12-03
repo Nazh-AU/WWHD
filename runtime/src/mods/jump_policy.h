@@ -10,7 +10,7 @@
 namespace mods::jump_policy {
 
 // daPy_lk_c::daPy_PROC ids (the WWHD ids match the GameCube ones)
-constexpr uint32_t kProcAutoJump = 0x24, kProcFall = 0x27;
+constexpr uint32_t kProcAutoJump = 0x24, kProcFall = 0x27, kProcLand = 0x25;
 
 // On the ground: standing, walking, running, Z-targeting, turning and landing. Not in events, while
 // swimming, climbing, hanging, crawling or on ladders (those procedures are not listed).
@@ -133,6 +133,17 @@ inline bool after_step(State& s, uint32_t proc, bool no_auto_jump) {
         return false;
     }
     return !s.own && no_auto_jump;
+}
+
+// (this fork) Seamless landing (option, off by default). Every ordinary landing is the game's LAND (procLand_init
+// from changeLandProc): his running speed set to 0 and the landing animation, which the stick cannot cut short
+// (procLand allows only button actions before it ends). With the option, when LAND has just begun out of an air
+// procedure and the stick is held, the game's own next-mode choice (checkNextMode(0), what procLand calls when the
+// animation ends) runs at once and he keeps the speed he had in the air. Fall damage, the landing roll after big
+// drops and slides are other procedures: untouched. build/seamless/report.md.
+constexpr float kSeamlessStick = 0.2f;  // mStickDistance: a direction is held (not a resting stick's drift)
+inline bool runs_on_landing(bool on, uint32_t proc_before, uint32_t proc_after, float stick_distance) {
+    return on && proc_after == kProcLand && air_proc(proc_before) && stick_distance > kSeamlessStick;
 }
 
 }  // namespace mods::jump_policy

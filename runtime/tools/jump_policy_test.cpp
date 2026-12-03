@@ -113,5 +113,13 @@ int main() {
         assert(near(root_motion(0, 10, -0x8000), 0, -10));     // facing -z
         assert(near(root_motion(10, 0, 0x4000), 0, -10));      // the model's x at facing +x: -z
     }
+    // seamless landing: only an ordinary landing (LAND) just begun from the air, with a direction held, option on
+    assert(runs_on_landing(true, kProcAutoJump, kProcLand, 1.f));
+    assert(runs_on_landing(true, kProcFall, kProcLand, 0.5f));
+    assert(!runs_on_landing(false, kProcAutoJump, kProcLand, 1.f));      // option off
+    assert(!runs_on_landing(true, kProcAutoJump, kProcLand, 0.1f));      // stick resting
+    assert(!runs_on_landing(true, kProcLand, kProcLand, 1.f));           // already landing (not just begun)
+    assert(!runs_on_landing(true, 0x06, kProcLand, 1.f));                // not from the air
+    assert(!runs_on_landing(true, kProcAutoJump, 0x06, 1.f));            // the game chose something else (a roll...)
     return 0;
 }

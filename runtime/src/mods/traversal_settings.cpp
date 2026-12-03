@@ -11,6 +11,7 @@
 //   WWHD_MOD_AUTO_WIND=1       the wind follows the boat with the normal sail
 //   WWHD_MOD_JUMP=1            jump anywhere    (WWHD_MOD_JUMP_DOUBLE=1 double jump,
 //                                                WWHD_MOD_JUMP_NO_AUTO=1 no automatic ledge jumps,
+//                                                WWHD_MOD_JUMP_SEAMLESS=1 seamless landing,
 //                                                WWHD_MOD_JUMP_BUTTON=0x20 the button, default L)
 #include "mods.h"
 #include "traversal.h"
@@ -43,6 +44,7 @@ std::atomic<bool> g_auto_wind{env_on("WWHD_MOD_AUTO_WIND")};
 std::atomic<bool> g_jump{env_on("WWHD_MOD_JUMP")};
 std::atomic<bool> g_jump_double{env_on("WWHD_MOD_JUMP_DOUBLE")};
 std::atomic<bool> g_jump_no_auto{env_on("WWHD_MOD_JUMP_NO_AUTO")};
+std::atomic<bool> g_jump_seamless{env_on("WWHD_MOD_JUMP_SEAMLESS")};  // (this fork)
 std::atomic<uint32_t> g_jump_button{[] {
     const char* e = getenv("WWHD_MOD_JUMP_BUTTON");
     const uint32_t b = e ? (uint32_t)strtoul(e, nullptr, 0) : 0x20;
@@ -85,6 +87,8 @@ bool double_jump() { return g_jump_double.load(kRelaxed); }
 void set_double_jump(bool on) { g_jump_double = on; }
 bool no_auto_jump() { return g_jump_no_auto.load(kRelaxed); }
 void set_no_auto_jump(bool on) { g_jump_no_auto = on; }
+bool seamless_landing() { return g_jump_seamless.load(kRelaxed); }
+void set_seamless_landing(bool on) { g_jump_seamless = on; }
 uint32_t jump_button() { return g_jump_button.load(kRelaxed); }
 void set_jump_button(uint32_t b) { if (valid_jump_button(b)) g_jump_button = b; }
 

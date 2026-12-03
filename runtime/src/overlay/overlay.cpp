@@ -1879,7 +1879,11 @@ void builtin_options(const std::string& id) {
         bool no_auto = mods::no_auto_jump();
         if (ImGui::Checkbox(menu_i18n::tr("No automatic jumps off ledges"), &no_auto))
             hostui::post([no_auto] { mods::set_no_auto_jump(no_auto); hostui::set("mod.jump-anywhere.no-auto", no_auto ? "1" : "0"); mods::packages::remember_option("jump-anywhere.no-auto", no_auto); });
+        bool seamless = mods::seamless_landing();
+        if (ImGui::Checkbox("Seamless landing (run on when a direction is held)", &seamless))
+            hostui::post([seamless] { mods::set_seamless_landing(seamless); hostui::set("mod.jump-anywhere.seamless", seamless ? "1" : "0"); mods::packages::remember_option("jump-anywhere.seamless", seamless); });
         help(menu_i18n::tr("Link drops off ledges instead of jumping when automatic ledge jumps are off; press the button just after leaving the edge to jump. On one input with the moon jump cheat, the moon jump wins while it is on."));
+        help("Seamless landing: when Link lands holding a direction he runs on at the speed he had, without the landing stop. Big drops still roll or hurt.");
     } else if (id == "quick-use") {
         ImGui::TextUnformatted(menu_i18n::tr("Quick-use animation speed"));
         for (float speed : {1.f, 1.25f, 1.5f}) {
