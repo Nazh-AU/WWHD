@@ -10,6 +10,7 @@
 // its opening as before; when the menu then does not open (a cutscene), the switch goes back to Items.
 // Leaving Items plays its slide-out (still running when the menu is first drawn); that is run to its end at once.
 // The game's tab is put back only when the menu has fully closed (back in Play, where the screens are not drawn).
+// ZL / ZR in the open menu step through the tabs (tab_frame below).
 // debug: WWHD_MINUS_MAP_TRACE=1 logs the state and the tab each frame while a request is being served.
 #include "minus_map_switch.h"
 
@@ -99,14 +100,36 @@ bool switch_to(Cpu* c, uint32_t ui, uint32_t tab) {
     c->thread = thread;
     return ld32(ui + kUiActiveTab) == tab;
 }
+
+// ZL / ZR: the previous / next tab while the menu is open (its Menu state: not opening or closing, no subwindow such
+// as an item's Info), no tab switch already under way (+0x224 = +0x228) and no tab button chosen this frame. The
+// tab at +0x228 is the game's own switch (its execute calls changeActiveScreen every frame): the screen left slides
+// out and the new one in, as with the tab buttons. A press made outside the menu is dropped on the next frame.
+std::atomic<int> g_tab_step{0};
+void tab_frame(uint32_t ui, uint32_t d) {
+    const int step = g_tab_step.exchange(0, std::memory_order_relaxed);
+    if (!step) return;
+    static const uint32_t kInMenu = GD(0x1049ECB0);
+    if (d != kInMenu) return;
+    const uint32_t tab = ld32(ui + kUiActiveTab), buttons = ld32(ui + kUiMenuButtons);
+    if (tab > 2 || ld32(ui + kUiTransitionTab) != tab) return;
+    if (!object(buttons, 0x64) || ld32(buttons + kButtonsSelected) <= 2) return;
+    const uint32_t next = uint32_t((int(tab) + step + 3) % 3);
+    st32(ui + kUiTransitionTab, next);
+    LOG("[menu] %s: tab %u -> %u (screens: items %08X, map %08X, bottles %08X)", step < 0 ? "ZL" : "ZR", tab, next,
+        screen_state(ld32(ui + kUiItems)), screen_state(ld32(ui + 0x218)), screen_state(ld32(ui + kUiBottles)));
+}
 }  // namespace
 
 void request() { g_request.store(true, std::memory_order_relaxed); }
+void tab_request(int step) { g_tab_step.store(step < 0 ? -1 : 1, std::memory_order_relaxed); }
 
 void frame(Cpu* c) {
     static const uint32_t kIngameUi = GD(0x101F8344), kToMenu = GD(0x1049EC84), kPlay = GD(0x1049EC00);
     const uint32_t ui = ld32(kIngameUi);
     const bool ok = object(ui, 0x24C);
+    if (ok) tab_frame(ui, descriptor(ui));
+    else g_tab_step.store(0, std::memory_order_relaxed);
     if (g_request.exchange(false, std::memory_order_relaxed) && ok && g_saved == ~0u && !menu(descriptor(ui))) {
         g_saved = ld32(ui + kUiTransitionTab), g_frames = 0, g_opened = false, g_switched = false;
         LOG("[minus] map: the menu opens on its MAP tab (the game's tab was %u)", g_saved);

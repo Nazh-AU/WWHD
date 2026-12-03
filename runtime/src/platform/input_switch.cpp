@@ -358,6 +358,17 @@ void update() {
         s.buttons &= ~uint32_t(kMinus);
         if (now < pulseUntil) s.buttons |= screen_mode::single_screen() && !g_pro.load(std::memory_order_relaxed) ? kPlus : kMinus;
     }
+    // (this fork, 2026-12-03) ZL / ZR in the game's open menu: the previous / next tab (minus_map_switch.h; acted on
+    // only while the menu is open). The physical buttons, whatever Controls maps them to; not both together (the
+    // ZL + ZR + Minus combo) and not while the settings overlay is open. The game still gets them (it ignores them there).
+    {
+        static u64 was = 0;
+        const u64 z = held & (HidNpadButton_ZL | HidNpadButton_ZR), pressed = z & ~was;
+        was = z;
+        if (pressed && z != (HidNpadButton_ZL | HidNpadButton_ZR) && !overlay::is_open() && screen_mode::single_screen() &&
+            !g_pro.load(std::memory_order_relaxed))
+            minus_map::tab_request((pressed & HidNpadButton_ZL) ? -1 : 1);
+    }
     // both sticks clicked together: a capture of the next frame (its passes in the log, its pictures on the
     // SD card) for a picture that goes wrong, when turned on in the Switch tab; the game gets the clicks as usual
     {
