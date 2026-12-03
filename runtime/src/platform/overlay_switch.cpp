@@ -40,6 +40,7 @@
 #include "../screen_mode.h"
 #include "background_shaders_switch.h"
 #include "debug_switch.h"
+#include "mod_hud_switch.h"
 #include "prepare_graphics_switch.h"
 #include "settings_switch.h"
 #include "shader_wait_switch.h"
@@ -1008,6 +1009,11 @@ void register_ext() {
     ext::add_frame_layer({frame_layer_wanted, [](float w, float h) {
                               frame_layer_draw(w, h);
                               return true;
+                          }});
+    // (this fork) the boost ring and the climb wheel (mod_hud_switch.cpp): only on frames where one is visible
+    ext::add_frame_layer({[](std::string&) { return mod_hud::wanted(); }, [](float w, float h) {
+                              mod_hud::draw(w, h);
+                              return false;
                           }});
 }
 }  // namespace overlay_switch
