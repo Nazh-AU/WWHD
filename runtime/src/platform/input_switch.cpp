@@ -334,17 +334,21 @@ void update() {
     // otherwise it is the game's Minus (the Wii U GamePad's: TV / Off-TV Play).
     // ZL + ZR + Minus is never a short press for the game, also where the picture switch is off
     // (overlay_switch::screen_swap_allowed: developer options hidden, single screen): then it does nothing.
+    // (this fork, 2026-12-03) Nor is a Minus with a shoulder button (L, R, ZL or ZR) held when it is pressed or
+    // released: the combo pressed by hand (the shoulders a moment before or after Minus) is never a tap.
     {
+        constexpr u64 kShoulders = HidNpadButton_L | HidNpadButton_R | HidNpadButton_ZL | HidNpadButton_ZR;
         static bool down = false, other = false;  // other: this press opened / closed the menu or was the combo
         static u64 since = 0, pulseUntil = 0;
         const u64 now = armTicksToNs(armGetSystemTick());
         const bool minus = held & HidNpadButton_Minus;
         if (minus) {
-            if (!down) down = true, other = false, since = now;
+            if (!down) down = true, other = (held & kShoulders) != 0, since = now;
             if (overlay::is_open() || ((held & HidNpadButton_ZL) && (held & HidNpadButton_ZR)) || now - since >= 450000000ull)
                 other = true;
         } else if (down) {
             down = false;
+            if (held & kShoulders) other = true;
             if (!other && !overlay::is_open()) {
                 pulseUntil = now + 100000000ull;
                 // (this fork) single screen: the tap opens the menu on its MAP tab (minus_map_switch.h)

@@ -992,7 +992,11 @@ void register_ext() {
             latched = latched && combo;
             return false;
         }
-        if (!latched) gfxsw::set_gamepad_view(!gfxsw::gamepad_view());
+        if (!latched) {
+            LOG("[screen] ZL + ZR + Minus: the picture switches (developer options %d, single screen %d)", int(dev_options()),
+                int(screen_mode::single_screen()));
+            gfxsw::set_gamepad_view(!gfxsw::gamepad_view());
+        }
         latched = true;
         return true;
     });
