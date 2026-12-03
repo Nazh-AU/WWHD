@@ -416,8 +416,10 @@ void prompt(ImDrawList *d, ImVec2 center, float radius) {
 }
 } // namespace
 void observe(Cpu *cpu) {
+#ifndef __SWITCH__  // (this fork) on the Switch it still reads the game's icon font (face_icon: the Shortcuts popup)
     if (!input_map::file_select_quit())
         return;
+#endif
     const char *stage = reinterpret_cast<const char *>(mem::ptr(GD(0x1046F0B0) + 0x5134));
     if (std::strncmp(stage, "Name", 8)) {
         last_idle = 0;
@@ -496,6 +498,11 @@ static bool context_valid() {
     return input_map::file_select_quit() && !overlay::is_open() && tv_visible.load() && last_idle.load() > 0;
 }
 bool visible() {
+#ifdef __SWITCH__
+    // (this fork) no Quit button or X prompt on the Switch: there is no system menu to quit to (the Wii U's went
+    // there), and B already returns to the title screen
+    return false;
+#endif
     if (!context_valid())
         return false;
     const double age = now() - last_idle.load();

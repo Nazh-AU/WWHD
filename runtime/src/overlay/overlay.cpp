@@ -2924,12 +2924,14 @@ void controls_controller_page(input_map::Mapping& m, bool pro) {
              "reaches the game only in menus, so L1 can jump without turning the page. On: as on the Wii U (for a "
              "GamePad picture on a second screen).");
     }
+#ifndef __SWITCH__  // (this fork) the Switch has no Quit button there (file_select_quit.cpp: B returns to the title)
     if (check("File select Quit button", m.file_select_quit, &v)) {
         m.file_select_quit = v;
         edit_set(m);
     }
     help("Show a Quit button on the file selection screen. Down from Quest Log 3 (or Up from Quest Log 1) selects it\n"
          "like a Quest Log; X or a click works too.");
+#endif
     if (check("Skip controller selection", m.skip_controller_selection, &v)) {
         m.skip_controller_selection = v;
         edit_set(m);
