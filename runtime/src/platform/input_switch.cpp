@@ -25,6 +25,7 @@
 #include "../gfx/switch_renderer.h"
 #include "debug_server.h"
 #include "input_switch.h"
+#include "minus_map_switch.h"
 #include "settings_switch.h"
 
 namespace mods {
@@ -328,8 +329,9 @@ void update() {
     // Minus is shared with the settings menu (held half a second opens it, overlay.cpp) and ZL + ZR + Minus
     // (TV / GamePad picture): the game gets a Minus only as a short press that did neither, after its release
     // (a pulse of 100 ms, read by a few game frames). In the single-screen GamePad experience it is the game's Plus
-    // (the paused item menu), since the GamePad's Minus would leave Off-TV Play (screen_mode.cpp) and the window
-    // shows only the GamePad picture; otherwise it is the game's Minus (the Wii U GamePad's: TV / Off-TV Play).
+    // with the menu opening on its MAP tab (minus_map_switch.h: the sea chart, or the dungeon map), since the
+    // GamePad's Minus would leave Off-TV Play (screen_mode.cpp) and the window shows only the GamePad picture;
+    // otherwise it is the game's Minus (the Wii U GamePad's: TV / Off-TV Play).
     // ZL + ZR + Minus is never a short press for the game, also where the picture switch is off
     // (overlay_switch::screen_swap_allowed: developer options hidden, single screen): then it does nothing.
     {
@@ -343,7 +345,11 @@ void update() {
                 other = true;
         } else if (down) {
             down = false;
-            if (!other && !overlay::is_open()) pulseUntil = now + 100000000ull;
+            if (!other && !overlay::is_open()) {
+                pulseUntil = now + 100000000ull;
+                // (this fork) single screen: the tap opens the menu on its MAP tab (minus_map_switch.h)
+                if (screen_mode::single_screen() && !g_pro.load(std::memory_order_relaxed)) minus_map::request();
+            }
         }
         s.buttons &= ~uint32_t(kMinus);
         if (now < pulseUntil) s.buttons |= screen_mode::single_screen() && !g_pro.load(std::memory_order_relaxed) ? kPlus : kMinus;

@@ -635,7 +635,8 @@ const MenuTexts kMenuEnglish = {
     .gyroOff = "Gyro off.",
     .gyroStick = " The right stick is pushed: the game ignores the gyro until it is released.",
     .menuHeading = "Menu",
-    .menuNote = "Minus held half a second opens this menu (a short Minus goes to the game); B or Minus closes it.\n"
+    .menuNote = "Minus held half a second opens this menu (a short Minus goes to the game: the Map in the single "
+        "screen); B or Minus closes it.\n"
         "L / R change tabs; Plus opens Shortcuts: Y Night mode, A restarts the game, Plus quits (those two after "
         "1.5 s), B goes back.",
     // Dev tab: what a player sees before ticking the box
@@ -814,8 +815,8 @@ const MenuTexts kMenuSpanish = {
     .gyroOff = "Giroscopio desactivado.",
     .gyroStick = " El stick derecho está empujado: el juego ignora el giroscopio hasta que lo sueltes.",
     .menuHeading = "Menú",
-    .menuNote = "Mantener Menos medio segundo abre este menú (una pulsación corta de Menos va al juego); B o Menos lo "
-        "cierran.\n"
+    .menuNote = "Mantener Menos medio segundo abre este menú (una pulsación corta de Menos va al juego: el mapa en la "
+        "pantalla única); B o Menos lo cierran.\n"
         "L / R cambian de pestaña; Más abre Atajos: Y modo nocturno, A reinicia el juego, Más sale (esos dos tras "
         "1,5 s), B vuelve.",
     // Dev tab: what a player sees before ticking the box
@@ -996,8 +997,8 @@ const MenuTexts kMenuFrench = {
     .gyroOff = "Gyroscope désactivé.",
     .gyroStick = " Le stick droit est poussé : le jeu ignore le gyroscope jusqu'à ce qu'il soit relâché.",
     .menuHeading = "Menu",
-    .menuNote = "Maintenir Moins une demi-seconde ouvre ce menu (un appui court sur Moins va au jeu) ; B ou Moins le "
-        "ferme.\n"
+    .menuNote = "Maintenir Moins une demi-seconde ouvre ce menu (un appui court sur Moins va au jeu : la carte en "
+        "écran unique) ; B ou Moins le ferme.\n"
         "L / R changent d'onglet ; Plus ouvre Raccourcis : Y mode nuit, A redémarre le jeu, Plus quitte (ces deux "
         "après 1,5 s), B revient.",
     // Dev tab: what a player sees before ticking the box
@@ -1178,8 +1179,8 @@ const MenuTexts kMenuGerman = {
     .gyroOff = "Gyroskop aus.",
     .gyroStick = " Der rechte Stick ist gedrückt: Das Spiel ignoriert das Gyroskop, bis er losgelassen wird.",
     .menuHeading = "Menü",
-    .menuNote = "Minus eine halbe Sekunde halten öffnet dieses Menü (kurz Minus geht ans Spiel); B oder Minus "
-        "schließt es.\n"
+    .menuNote = "Minus eine halbe Sekunde halten öffnet dieses Menü (kurz Minus geht ans Spiel: im Einzelbildschirm die "
+        "Karte); B oder Minus schließt es.\n"
         "L / R wechseln den Reiter; Plus öffnet Kurzbefehle: Y Nachtmodus, A startet das Spiel neu, Plus beendet es "
         "(beide nach 1,5 s), B geht zurück.",
     // Dev tab: what a player sees before ticking the box
@@ -1359,8 +1360,8 @@ const MenuTexts kMenuItalian = {
     .gyroOff = "Giroscopio disattivato.",
     .gyroStick = " Lo stick destro è spinto: il gioco ignora il giroscopio finché non viene rilasciato.",
     .menuHeading = "Menu",
-    .menuNote = "Tenere premuto Meno per mezzo secondo apre questo menu (una pressione breve di Meno va al gioco); B "
-        "o Meno lo chiude.\n"
+    .menuNote = "Tenere premuto Meno per mezzo secondo apre questo menu (una pressione breve di Meno va al gioco: la "
+        "mappa nello schermo unico); B o Meno lo chiude.\n"
         "L / R cambiano scheda; Più apre Scorciatoie: Y modalità notte, A riavvia il gioco, Più esce (questi due dopo "
         "1,5 s), B torna indietro.",
     // Dev tab: what a player sees before ticking the box
@@ -1535,8 +1536,8 @@ const MenuTexts kMenuPortuguese = {
     .gyroOff = "Giroscópio desativado.",
     .gyroStick = " O direcional analógico direito está inclinado: o jogo ignora o giroscópio até você soltá-lo.",
     .menuHeading = "Menu",
-    .menuNote = "Segurar Menos por meio segundo abre este menu (um toque curto em Menos vai para o jogo); B ou Menos o "
-        "fecham.\n"
+    .menuNote = "Segurar Menos por meio segundo abre este menu (um toque curto em Menos vai para o jogo: o mapa na "
+        "tela única); B ou Menos o fecham.\n"
         "L / R trocam de aba; Mais abre Atalhos: Y modo noturno, A reinicia o jogo, Mais sai (esses dois após 1,5 s), "
         "B volta.",
     // Dev tab: what a player sees before ticking the box

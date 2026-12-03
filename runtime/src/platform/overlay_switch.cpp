@@ -829,13 +829,13 @@ void tab_developer() {
             });
         };
         ImGui::TextUnformatted("The controller acts as");
-        if (radio_tip("GamePad, single screen", saved == int(ControllerMode::kSingle), "Plays in Off-TV Play from the title screen on: no controller choice, Minus is the item menu.\nTakes effect at the next start.")) choose(ControllerMode::kSingle, "single");
+        if (radio_tip("GamePad, single screen", saved == int(ControllerMode::kSingle), "Plays in Off-TV Play from the title screen on: no controller choice, Minus opens the Map.\nTakes effect at the next start.")) choose(ControllerMode::kSingle, "single");
         ImGui::SameLine();
         if (radio_tip("Wii U GamePad", saved == int(ControllerMode::kGamePad), "The game as on the Wii U with the GamePad (TV play, its controller choice). Applies at once\nfrom the Pro Controller choice.")) choose(ControllerMode::kGamePad, "gamepad");
         ImGui::SameLine();
         if (radio_tip("Wii U Pro Controller", saved == int(ControllerMode::kPro), "The game as on the Wii U with the Pro Controller. The GamePad lies on the table and sends nothing.")) choose(ControllerMode::kPro, "pro");
         help("For testing (not offered to players). GamePad, single screen: play in Off-TV Play from the\n"
-             "title screen on, no controller choice, Minus the item menu. Wii U GamePad and Pro Controller:\n"
+             "title screen on, no controller choice, Minus the Map. Wii U GamePad and Pro Controller:\n"
              "the game as on the Wii U (TV play, its controller choice); between those two the choice applies\n"
              "at once, to or from the single screen from the next start.");
         if ((saved == int(ControllerMode::kSingle)) != single) note("Applies at the next start.");

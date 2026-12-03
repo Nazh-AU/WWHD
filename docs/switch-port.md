@@ -1648,6 +1648,8 @@ console's touch screen is the GamePad's (items, map, bottles). Runtime: `runtime
   title, instead of back to the picker (`@0270ADD0`).
 - **Minus** reaches the game as Plus (the paused item menu): the GamePad's Minus would leave Off-TV Play, and
   "TV mode" has nothing to show on one screen.
+  Since 2026-12-03 a tap opens that menu on its MAP tab (the sea chart, or the dungeon map in a dungeon:
+  `platform/minus_map_switch.cpp`); Plus stays the item menu.
   ZL + ZR + Minus (the TV / GamePad picture switch) works only with developer options shown or another controller
   choice (since 2026-12-03); otherwise it does nothing (in single screen the TV picture is only the game's "playing
   on the Wii U GamePad" notice, easy to reach by accident with ZL and ZR held).
