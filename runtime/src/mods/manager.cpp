@@ -212,6 +212,8 @@ void load_saved() {
     number("mod.direct-camera.speed", "WWHD_MOD_CAMERA_SPEED", .5f, 2.f, set_camera_speed);
     number("mod.camera-distance.factor", "WWHD_MOD_CAMERA_DISTANCE_FACTOR", 1.f, 2.f, set_camera_distance_factor);
     number("mod.camera-distance.max", "WWHD_MOD_CAMERA_DISTANCE_MAX", 800.f, 3000.f, set_camera_distance_max);
+    number("mod.camera-distance.sail", "WWHD_MOD_CAMERA_DISTANCE_SAIL", 1.f, 2.5f, set_camera_distance_sail_factor);
+    number("mod.camera-distance.sail-max", "WWHD_MOD_CAMERA_DISTANCE_SAIL_MAX", 800.f, 4000.f, set_camera_distance_sail_max);
     std::string button;
     if (!std::getenv("WWHD_MOD_MOVE_BUTTON") && hostui::get("mod.move-speed.button", button)) {
         char* end = nullptr;

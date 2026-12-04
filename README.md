@@ -181,8 +181,9 @@ The full list, with the numbers: [CHANGELOG-WWHD.md](CHANGELOG-WWHD.md).
   and Miiverse say what works on this port (press + for the items and the map, touch in handheld, the gyro aiming
   setting, Miiverse has closed). English, French and Spanish; untick it to see the original texts.
 - **Camera distance** (Mods tab, off by default, v0.4.0): the normal camera up to twice as far from Link (1.0x to
-  2.0x), with a maximum distance so big rooms keep their own camera. It still comes in front of walls; targeting,
-  talking, aiming, sailing and cutscenes keep their own distances.
+  2.0x), with a maximum distance so big rooms keep their own camera. Sailing has its own slider, **Sailing
+  distance** (1.0x to 2.5x, 1.0x by default), with its own maximum. It still comes in front of walls; targeting,
+  talking, aiming and cutscenes keep their own distances.
 - **Seamless landing** (Jump anywhere's options, off by default, v0.4.0): land with a direction held and Link runs on
   without the landing stop. Big drops still roll or hurt.
 - **Stamina wheel position** (Climb any wall's and Run/swim speed's options, v0.4.0): the climb wheel and the boost

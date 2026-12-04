@@ -14,7 +14,8 @@
 //                                                WWHD_MOD_JUMP_SEAMLESS=1 seamless landing,
 //                                                WWHD_MOD_JUMP_BUTTON=0x20 the button, default L)
 //   WWHD_MOD_CAMERA_DISTANCE=1 camera distance (this fork; WWHD_MOD_CAMERA_DISTANCE_FACTOR=1.5,
-//                                                WWHD_MOD_CAMERA_DISTANCE_MAX=1500)
+//                                                WWHD_MOD_CAMERA_DISTANCE_MAX=1500, WWHD_MOD_CAMERA_DISTANCE_SAIL=1.8,
+//                                                WWHD_MOD_CAMERA_DISTANCE_SAIL_MAX=2500)
 #include "camera_distance.h"
 #include "mods.h"
 #include "traversal.h"
@@ -51,6 +52,8 @@ std::atomic<bool> g_jump_seamless{env_on("WWHD_MOD_JUMP_SEAMLESS")};  // (this f
 std::atomic<bool> g_camera_distance{env_on("WWHD_MOD_CAMERA_DISTANCE")};  // (this fork)
 std::atomic<float> g_camera_factor{camera_distance::clamp_factor(getenv("WWHD_MOD_CAMERA_DISTANCE_FACTOR") ? (float)atof(getenv("WWHD_MOD_CAMERA_DISTANCE_FACTOR")) : 1.0f)};
 std::atomic<float> g_camera_max{camera_distance::clamp_cap(getenv("WWHD_MOD_CAMERA_DISTANCE_MAX") ? (float)atof(getenv("WWHD_MOD_CAMERA_DISTANCE_MAX")) : camera_distance::kDefaultCap)};
+std::atomic<float> g_camera_sail{camera_distance::clamp_sail_factor(getenv("WWHD_MOD_CAMERA_DISTANCE_SAIL") ? (float)atof(getenv("WWHD_MOD_CAMERA_DISTANCE_SAIL")) : 1.0f)};
+std::atomic<float> g_camera_sail_max{camera_distance::clamp_sail_cap(getenv("WWHD_MOD_CAMERA_DISTANCE_SAIL_MAX") ? (float)atof(getenv("WWHD_MOD_CAMERA_DISTANCE_SAIL_MAX")) : camera_distance::kDefaultSailCap)};
 std::atomic<uint32_t> g_jump_button{[] {
     const char* e = getenv("WWHD_MOD_JUMP_BUTTON");
     const uint32_t b = e ? (uint32_t)strtoul(e, nullptr, 0) : 0x20;
@@ -101,6 +104,10 @@ float camera_distance_factor() { return g_camera_factor.load(kRelaxed); }
 void set_camera_distance_factor(float f) { g_camera_factor = camera_distance::clamp_factor(f); }
 float camera_distance_max() { return g_camera_max.load(kRelaxed); }
 void set_camera_distance_max(float d) { g_camera_max = camera_distance::clamp_cap(d); }
+float camera_distance_sail_factor() { return g_camera_sail.load(kRelaxed); }
+void set_camera_distance_sail_factor(float f) { g_camera_sail = camera_distance::clamp_sail_factor(f); }
+float camera_distance_sail_max() { return g_camera_sail_max.load(kRelaxed); }
+void set_camera_distance_sail_max(float d) { g_camera_sail_max = camera_distance::clamp_sail_cap(d); }
 uint32_t jump_button() { return g_jump_button.load(kRelaxed); }
 void set_jump_button(uint32_t b) { if (valid_jump_button(b)) g_jump_button = b; }
 

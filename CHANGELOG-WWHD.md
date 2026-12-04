@@ -90,8 +90,11 @@ otherwise. Your numbers will differ by spot and by session.
   for the small and the double meter and one or two rows of hearts.
 - **New: Camera distance** (off by default, with the Camera mods). Moves the normal camera further from Link, from
   1.0x to 2.0x, up to a maximum distance (800 to 3000, default 1500) so the big rooms keep their own camera. It still
-  comes in front of walls; targeting, talking, aiming, sailing and cutscenes keep their own distances. After
-  targeting, the camera doesn't quite go back out to the distance you set.
+  comes in front of walls; targeting, talking, aiming and cutscenes keep their own distances. After
+  targeting, the camera doesn't quite go back out to the distance you set. Sailing has its own **Sailing
+  distance** (1.0x to 2.5x, 1.0x by default: the boat's camera as before) and **Sailing maximum** (800 to 4000,
+  default 2500; the boat's camera is 800 to 1000, so the on-foot 1500 would have capped it). It covers the boat's
+  camera and looking around in the boat.
 - **New: Seamless landing** (with Jump anywhere's options, off by default). Land with a direction held and Link runs
   on at the speed he had in the air, without the landing stop. Big drops still roll or hurt.
 

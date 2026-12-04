@@ -143,6 +143,12 @@ float camera_distance_factor();
 void set_camera_distance_factor(float f);
 float camera_distance_max();
 void set_camera_distance_max(float d);
+// sailing (the boat's camera and its free look): its own factor (1..2.5, default 1: unchanged) and maximum
+// (800..4000, default 2500)
+float camera_distance_sail_factor();
+void set_camera_distance_sail_factor(float f);
+float camera_distance_sail_max();
+void set_camera_distance_sail_max(float d);
 // Format 1 controls.json only (input_map::adopt_legacy_jump_button): the Wii U button Jump anywhere
 // used before it had an input of its own (input_map kJump). One of L3, R3, L, R, ZL, ZR (default L).
 uint32_t jump_button();

@@ -486,8 +486,14 @@ static void camera_trace(uint32_t cam, const char* mode, int16_t before) {
 }
 extern "C" void hook_0250D4E8(Cpu* c) {
     uint32_t cam = c->r[3];
+    const uint32_t style = c->r[4];
     int16_t before = (int16_t)ld16(cam + 0x42);
-    f_0250D4E8_orig(c);
+    {
+        // (this fork) the sailing distance (mods/camera_distance.h): the boat's ride camera, style in r4
+        CameraDistanceScope distance(style, camera_distance::kEngineRide, true);
+        f_0250D4E8_orig(c);
+    }
+    camera_distance_ride_observe(style, cam);
     camera_trace(cam, "ride", before);
 }
 

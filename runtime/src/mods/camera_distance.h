@@ -2,9 +2,12 @@
 // far from Link. Only the distances the game reads from its camera style table are scaled, for the length of one
 // call of the camera function: the game's own easing and its collision check (dCamera_c::bumpCheck, which runs
 // after the camera function) work with the longer distance, so the camera still comes in front of walls.
-// Z-targeting, talking, first person, aiming, the boat, the hookshot, cutscenes and fixed cameras keep their own.
+// Z-targeting, talking, first person, aiming, the hookshot, cutscenes and fixed cameras keep their own.
 // 1.0x (or the mod off) changes nothing. A distance never grows past the maximum (default 1500): the big-room styles
 // (already 1250 to 1500) stay as they are.
+// (2026-12-05) Sailing has its own factor (1.0x to 2.5x, default 1.0x: the boat's camera was never scaled) and its own
+// maximum (800 to 4000, default 2500): the boat's ride camera (engine 8, BN07 800, BP07 900, BN08/BP08 1000 at +0x30)
+// and the boat's free look (MM07, the manual camera while Link is in the ship: 750 / 500 / 1000).
 #pragma once
 
 #include <algorithm>
@@ -14,10 +17,14 @@ namespace mods {
 namespace camera_distance {
 constexpr float kMinFactor = 1.0f, kMaxFactor = 2.0f;
 constexpr float kMinCap = 800.0f, kMaxCap = 3000.0f, kDefaultCap = 1500.0f;
-enum Engine : uint32_t { kEngineFollow = 1, kEngineManual = 10 };
+constexpr float kMaxSailFactor = 2.5f;
+constexpr float kMinSailCap = 800.0f, kMaxSailCap = 4000.0f, kDefaultSailCap = 2500.0f;
+enum Engine : uint32_t { kEngineFollow = 1, kEngineRide = 8, kEngineManual = 10 };
 
 inline float clamp_factor(float f) { return f == f ? std::clamp(f, kMinFactor, kMaxFactor) : kMinFactor; }
 inline float clamp_cap(float c) { return c == c ? std::clamp(c, kMinCap, kMaxCap) : kDefaultCap; }
+inline float clamp_sail_factor(float f) { return f == f ? std::clamp(f, kMinFactor, kMaxSailFactor) : kMinFactor; }
+inline float clamp_sail_cap(float c) { return c == c ? std::clamp(c, kMinSailCap, kMaxSailCap) : kDefaultSailCap; }
 // one distance of the style table: `v` the game's, `k` the factor, `cap` the maximum. Values that are not
 // distances (the table's -100000 / -10000 "unused") stay; a distance already past the cap stays as it is.
 inline float scaled(float v, float k, float cap) {
@@ -26,8 +33,9 @@ inline float scaled(float v, float k, float cap) {
 }
 }  // namespace camera_distance
 
-// Around one followCamera / manualCamera call (true60.cpp, camera.cpp): the style row's distances scaled, the exact
-// words put back when it ends.
+// Around one followCamera / manualCamera / rideCamera call (true60.cpp, camera.cpp): the style row's distances scaled,
+// the exact words put back when it ends. In the ship (the ride camera, and the manual camera's free look) the sailing
+// factor and maximum apply, else the main ones.
 class CameraDistanceScope {
 public:
     CameraDistanceScope(uint32_t style, camera_distance::Engine engine, bool in_ship);
@@ -39,4 +47,8 @@ private:
     uint32_t addr_[3] = {}, word_[3] = {};
     int n_ = 0;
 };
+
+// After a rideCamera call (camera.cpp): logs the camera's actual distance (its direction globe's radius, dCamera_c
+// +0x3C) once, ~3 s after each boat style change, to check the scaled value is the one the camera keeps.
+void camera_distance_ride_observe(uint32_t style, uint32_t cam);
 }  // namespace mods

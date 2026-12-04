@@ -723,6 +723,21 @@ void register_builtin() {
         it.enabled = [] { return mods::camera_distance_on(); };
         add(std::move(it));
     }
+    {  // (this fork, 2026-12-05) the sailing distance: its own factor
+        Item it;
+        it.id = "camera-distance.sail", it.tab = "camera", it.label = "Sailing distance", it.kind = Kind::Number;
+        it.help = "How far the camera stays while sailing (1.00x: the game's own).";
+        it.min = 1.0f, it.max = 2.5f, it.step = 0.05f;
+        it.get = [] { return mods::camera_distance_sail_factor(); };
+        it.set = [](float v) {
+            mods::set_camera_distance_sail_factor(v);
+            hostui::set("mod.camera-distance.sail", std::to_string(mods::camera_distance_sail_factor()));
+            mods::packages::remember_option("camera-distance.sail", mods::camera_distance_sail_factor());
+        };
+        it.format = times;
+        it.enabled = [] { return mods::camera_distance_on(); };
+        add(std::move(it));
+    }
     add(builtin_toggle("camera", "mouse-camera", "Mouse camera",
                        "Click the game picture to look around with the mouse; Esc lets it go."));
     {

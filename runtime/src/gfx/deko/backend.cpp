@@ -2490,9 +2490,12 @@ void poll_display_rate() {
         // the modes on offer, at start and again at each change (a TV switched from 4K 60 Hz to 1080p 120 Hz)
         Vi2DisplayModeCapability cap{};
         if (R_SUCCEEDED(vi2QueryDisplayModeCapability(d, &cap)))
-            LOG("[dk] display: modes 0x%llx (60 Hz %s, 120 Hz %s, VRR %s)", (unsigned long long)cap.refresh_rates,
-                cap.refresh_rates & 1 ? "yes" : "no", cap.refresh_rates & 2 ? "yes" : "no",
-                cap.refresh_rates >> 63 ? "yes" : "no");
+            // (2026-12-05) with VI2's HDR word (bits 0-1, meaning unknown: research only, NEXT WORK pinned 7c) and the
+            // second refresh set
+            LOG("[dk] display: modes 0x%llx (60 Hz %s, 120 Hz %s, VRR %s), HDR 0x%llx, second set 0x%llx",
+                (unsigned long long)cap.refresh_rates, cap.refresh_rates & 1 ? "yes" : "no",
+                cap.refresh_rates & 2 ? "yes" : "no", cap.refresh_rates >> 63 ? "yes" : "no",
+                (unsigned long long)cap.hdr_output_formats, (unsigned long long)cap.refresh_rates_secondary);
         LOG("[dk] display rate: %u Hz, VRR %s (VI2)%s", hz, vrr ? "on" : "off", feed ? "" : " (WWHD_VI2_HZ=0: not used)");
     }
     if (forced != lastForced && (forced || lastForced > 0))

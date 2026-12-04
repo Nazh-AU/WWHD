@@ -4,7 +4,10 @@
 //   follow (engine 1, FN01 to FN43, FP01, FP38, LE01, LW01, FN81, FN82): +0x30 the distance while moving, +0x34 the
 //     distance at rest (FN01: 480 / 280);
 //   manual (engine 10, the right-stick camera, MM01 to MM23, MM81 to MM83): +0x30, +0x34, +0x38 its distances
-//     (MM01: 250 / 150 / 700). The boat's free look (MM07) keeps its own: not while Link is in the boat.
+//     (MM01: 250 / 150 / 700). The boat's free look (MM07: 750 / 500 / 1000) takes the sailing factor and maximum;
+//   ride (engine 8, the boat only: BN07, BP07, BN08, BP08, BW07, BE07, BE08, dCamera_c::rideCamera 0250D4E8): +0x30 its
+//     distance (BN07 800, BP07 900, BN08 1000; the follow camera's +0x30 is its upper radius too), sailing factor.
+//     rideCamera reads its whole style row at its start (0250D5E4 to 0250D65C).
 // The words are scaled before the call and the exact words put back after it, so nothing else ever reads a changed
 // table. WWHD_CAMERA_DISTANCE_LOG=1 logs every style change (otherwise the first 20 of a session).
 #include "camera_distance.h"
@@ -24,6 +27,7 @@ using namespace camera_distance;
 constexpr uint32_t kStyleSize = 0x84, kStyleCount = 145, kStyleEngine = 4;
 constexpr uint32_t kFollow[2] = {0x30, 0x34};
 constexpr uint32_t kManual[3] = {0x30, 0x34, 0x38};
+constexpr uint32_t kRide[1] = {0x30};
 const uint32_t kStyles = GD(0x1004487C);
 
 void log_style(uint32_t style, uint32_t row, Engine engine, const float* before, const float* after, int n) {
@@ -42,20 +46,21 @@ void log_style(uint32_t style, uint32_t row, Engine engine, const float* before,
     int at = 0;
     for (int i = 0; i < n && at < int(sizeof text); i++)
         at += std::snprintf(text + at, sizeof text - at, "%s%.0f -> %.0f", i ? ", " : "", before[i], after[i]);
-    LOG("[camera-distance] style %u %s (%s): %s", style, name, engine == kEngineFollow ? "follow" : "manual", n ? text : "unchanged");
+    LOG("[camera-distance] style %u %s (%s): %s", style, name,
+        engine == kEngineFollow ? "follow" : engine == kEngineRide ? "ride, sailing" : "manual", n ? text : "unchanged");
 }
 }  // namespace
 
 CameraDistanceScope::CameraDistanceScope(uint32_t style, Engine engine, bool in_ship) {
     if (!camera_distance_on() || style >= kStyleCount) return;
-    const float k = camera_distance_factor();
+    const bool sailing = engine == kEngineRide || (engine == kEngineManual && in_ship);
+    const float k = sailing ? camera_distance_sail_factor() : camera_distance_factor();
     if (k <= kMinFactor) return;
-    if (engine == kEngineManual && in_ship) return;
     const uint32_t row = kStyles + style * kStyleSize;
     if (ld32(row + kStyleEngine) != engine) return;
-    const float cap = camera_distance_max();
-    const uint32_t* offs = engine == kEngineFollow ? kFollow : kManual;
-    const int count = engine == kEngineFollow ? 2 : 3;
+    const float cap = sailing ? camera_distance_sail_max() : camera_distance_max();
+    const uint32_t* offs = engine == kEngineFollow ? kFollow : engine == kEngineRide ? kRide : kManual;
+    const int count = engine == kEngineFollow ? 2 : engine == kEngineRide ? 1 : 3;
     float before[3] = {}, after[3] = {};
     int logged = 0;
     for (int i = 0; i < count; i++) {
@@ -67,6 +72,18 @@ CameraDistanceScope::CameraDistanceScope(uint32_t style, Engine engine, bool in_
         before[logged] = v, after[logged] = s, logged++;
     }
     log_style(style, row, engine, before, after, logged);
+}
+
+void camera_distance_ride_observe(uint32_t style, uint32_t cam) {
+    static uint32_t last = ~0u;
+    static int calls = 0;
+    if (style != last) last = style, calls = 0;
+    if (++calls != 90 || !camera_distance_on() || style >= kStyleCount) return;  // ~3 s at 30 steps a second
+    const uint32_t row = kStyles + style * kStyleSize;
+    const float table = u32_as_f32(ld32(row + kRide[0]));
+    const float k = camera_distance_sail_factor(), aim = scaled(table, k, camera_distance_sail_max());
+    LOG("[camera-distance] sailing: style %u, camera distance now %.0f (table %.0f, %.2fx -> %.0f)", style,
+        u32_as_f32(ld32(cam + 0x3C)), table, k, aim);
 }
 
 CameraDistanceScope::~CameraDistanceScope() {
