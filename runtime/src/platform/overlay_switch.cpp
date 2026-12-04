@@ -265,6 +265,24 @@ void tab_picture() {
                 note(tx.drawnLately, share * 100.0f);
         }
     }
+    // (local, 2026-12-05) the frame rate counter, directly under the frame rate (it was after Night mode)
+    {
+        heading(tx.fpsHeading);
+        const char* const modes[] = {tx.fpsOff, tx.fpsRate, tx.fpsLoad};
+        const int fm = gfxsw::fps_overlay_mode();
+        const int shown = dev_options() || fm == 2 ? 3 : 2;  // "and load" is a diagnostic: with developer options
+        for (int i = 0; i < shown; i++) {
+            if (i) ImGui::SameLine();
+            const char* const tips[] = {tx.fpsOffTip, tx.fpsRateTip, tx.fpsLoadTip};
+            char id[8];
+            snprintf(id, sizeof id, "fps%d", i);
+            if (radio_tip(lbl(modes[i], id).c_str(), fm == i, tips[i])) {
+                gfxsw::set_fps_overlay_mode(i);
+                hostui::post([i] { hostui::set(kKeyFpsCounter, std::to_string(i)); });
+            }
+        }
+        help(tx.fpsHelp);
+    }
 
     heading(tx.colours);
     gfxsw::PictureGrade g = gfxsw::picture_grade_now();
@@ -417,21 +435,6 @@ void tab_picture() {
         }
         help("How strong Night mode is, in steps of 10%.");
     }
-    heading(tx.fpsHeading);
-    const char* const modes[] = {tx.fpsOff, tx.fpsRate, tx.fpsLoad};
-    const int fm = gfxsw::fps_overlay_mode();
-    const int shown = dev_options() || fm == 2 ? 3 : 2;  // "and load" is a diagnostic: with developer options
-    for (int i = 0; i < shown; i++) {
-        if (i) ImGui::SameLine();
-        const char* const tips[] = {tx.fpsOffTip, tx.fpsRateTip, tx.fpsLoadTip};
-        char id[8];
-        snprintf(id, sizeof id, "fps%d", i);
-        if (radio_tip(lbl(modes[i], id).c_str(), fm == i, tips[i])) {
-            gfxsw::set_fps_overlay_mode(i);
-            hostui::post([i] { hostui::set(kKeyFpsCounter, std::to_string(i)); });
-        }
-    }
-    help(tx.fpsHelp);
     {
         // (#38) video clips: the Capture button held records the last 30 s; 96 MiB of memory, off by default
         heading(tx.clipsHeading);
