@@ -584,23 +584,19 @@ const MenuTexts kMenuEnglish = {
     .clipsUnsupported = "This console does not support video recording.",
     .clipsFailed = "The console did not accept the video buffer: clips are off (details in the log).",
     .clipsKeptUntilRestart = "Off from the next start: until then clips still work and the 96 MiB stay in use.",
-    // Picture tab: experimental features
-    .experimental = "Experimental features",
-    .experimentalWarn = "Unfinished: 60 fps needs a big overclock (sys-clk or similar) to hold. Not saved.",
+    // Video tab: frame rate
+    .frameRateHeading = "Frame rate",
     .fps30 = "30 fps (original)",
     .fps30Tip = "The game as it was: 30 logic steps and 30 drawn frames a second.",
     .fpsInterp = "60 fps interpolation",
-    .fpsInterpTip = "The game logic keeps 30 steps a second and a blended frame is drawn between them:\n"
-        "doubles the drawing work, so it also needs a big overclock to hold 60 fps.",
+    .fpsInterpTip = "The game logic keeps 30 steps a second and a blended frame is drawn between them.",
     .fpsTrue60 = "True 60 (experimental)",
-    .fpsTrue60Tip = "Runs the game logic at 60 steps a second. Needs a big CPU and GPU overclock (sys-clk) to hold 60 "
-        "fps.",
-    .fpsModesHelp = "Frame rate modes the game was not made for (the screen is 60 Hz). Not saved: 30 fps at the next "
-        "start.",
+    .fpsTrue60Tip = "Runs the game logic itself at 60 steps a second, which the game wasn't made for.",
+    .fpsModesHelp = "Saved; takes effect at the next start.",
     .keepSpeed = "Keep game speed",
     .keepSpeedHelp = "When the console cannot draw 60 frames a second, skip in-between frames instead of slowing\n"
         "the whole game down: the game logic keeps its 30 steps a second. Off: every in-between frame\n"
-        "is drawn and the game runs slower than real time. Not saved: off at the next start.",
+        "is drawn and the game runs slower than real time. Not saved: at the next start it is on at 120 fps and off at 60.",
     .drawnLately = "In-between frames drawn lately: %.0f%%",
     // Controls tab
     .rumbleHeading = "Rumble",
@@ -759,26 +755,19 @@ const MenuTexts kMenuSpanish = {
     .clipsUnsupported = "Esta consola no admite la grabación de vídeo.",
     .clipsFailed = "La consola no aceptó el búfer de vídeo: los clips están desactivados (detalles en el log).",
     .clipsKeptUntilRestart = "Desactivado desde el próximo arranque: hasta entonces los clips siguen funcionando y los 96 MiB siguen en uso.",
-    // Picture tab: experimental features
-    .experimental = "Funciones experimentales",
-    .experimentalWarn = "Sin terminar: mantener 60 fps necesita un gran overclock (sys-clk o similar). No se guarda.",
+    // Video tab: frame rate
+    .frameRateHeading = "Velocidad de fotogramas",
     .fps30 = "30 fps (original)",
     .fps30Tip = "El juego tal como era: 30 pasos de lógica y 30 fotogramas dibujados por segundo.",
     .fpsInterp = "Interpolación a 60 fps",
-    .fpsInterpTip = "La lógica del juego sigue a 30 pasos por segundo y se dibuja un fotograma mezclado entre ellos:\n"
-        "duplica el trabajo de dibujo, así que también necesita un gran overclock para mantener 60 fps.",
+    .fpsInterpTip = "La lógica del juego sigue a 30 pasos por segundo y se dibuja un fotograma mezclado entre ellos.",
     .fpsTrue60 = "60 reales (experimental)",
-    .fpsTrue60Tip = "Ejecuta la lógica del juego a 60 pasos por segundo. Necesita un gran overclock de CPU y GPU "
-        "(sys-clk) para mantener 60 fps.",
-    .fpsModesHelp = "Modos de fps para los que el juego no se hizo (la pantalla va a 60 Hz). No se guarda: 30 fps en el "
-        "siguiente arranque.",
+    .fpsTrue60Tip = "Ejecuta la propia lógica del juego a 60 pasos por segundo, algo para lo que el juego no se hizo.",
+    .fpsModesHelp = "Se guarda; se aplica en el siguiente arranque.",
     .keepSpeed = "Mantener la velocidad del juego",
-    .keepSpeedHelp = "Cuando la consola no puede dibujar 60 fotogramas por segundo, se saltan fotogramas intermedios en "
-        "vez de\n"
-        "ralentizar todo el juego: la lógica mantiene sus 30 pasos por segundo. Desactivado: se dibujan todos "
-        "los\n"
-        "intermedios y el juego va más lento que el tiempo real. No se guarda: desactivado en el siguiente "
-        "arranque.",
+    .keepSpeedHelp = "Cuando la consola no puede dibujar 60 fotogramas por segundo, se saltan fotogramas intermedios en vez de\n"
+        "ralentizar todo el juego: la lógica mantiene sus 30 pasos por segundo. Desactivado: se dibujan todos los\n"
+        "intermedios y el juego va más lento que el tiempo real. No se guarda: en el siguiente arranque está activado a 120 fps y desactivado a 60.",
     .drawnLately = "Fotogramas intermedios dibujados últimamente: %.0f%%",
     // Controls tab
     .rumbleHeading = "Vibración",
@@ -940,27 +929,19 @@ const MenuTexts kMenuFrench = {
     .clipsUnsupported = "Cette console ne prend pas en charge l'enregistrement vidéo.",
     .clipsFailed = "La console n'a pas accepté la mémoire vidéo : les clips sont désactivés (détails dans le journal).",
     .clipsKeptUntilRestart = "Désactivé au prochain démarrage : d'ici là, les clips fonctionnent encore et les 96 Mio restent utilisés.",
-    // Picture tab: experimental features
-    .experimental = "Fonctions expérimentales",
-    .experimentalWarn = "Inachevé : tenir 60 fps demande un fort overclock (sys-clk ou équivalent). Non enregistré.",
+    // Video tab: frame rate
+    .frameRateHeading = "Fréquence d'images",
     .fps30 = "30 fps (d'origine)",
     .fps30Tip = "Le jeu tel qu'il était : 30 étapes de logique et 30 images dessinées par seconde.",
     .fpsInterp = "Interpolation à 60 fps",
-    .fpsInterpTip = "La logique du jeu garde 30 étapes par seconde et une image intermédiaire est dessinée entre elles "
-        ":\n"
-        "le travail de dessin double, il faut donc aussi un fort overclock pour tenir 60 fps.",
+    .fpsInterpTip = "La logique du jeu garde 30 étapes par seconde et une image intermédiaire est dessinée entre elles.",
     .fpsTrue60 = "60 réels (expérimental)",
-    .fpsTrue60Tip = "Fait tourner la logique du jeu à 60 étapes par seconde. Demande un fort overclock du CPU et du GPU "
-        "(sys-clk) pour tenir 60 fps.",
-    .fpsModesHelp = "Modes de fps pour lesquels le jeu n'a pas été conçu (l'écran est à 60 Hz). Non enregistré : 30 fps "
-        "au prochain démarrage.",
+    .fpsTrue60Tip = "Fait tourner la logique du jeu elle-même à 60 étapes par seconde, ce pour quoi le jeu n'a pas été conçu.",
+    .fpsModesHelp = "Enregistré ; prend effet au prochain démarrage.",
     .keepSpeed = "Garder la vitesse du jeu",
-    .keepSpeedHelp = "Quand la console ne peut pas dessiner 60 images par seconde, des images intermédiaires sont sautées "
-        "au lieu de\n"
-        "ralentir tout le jeu : la logique garde ses 30 étapes par seconde. Désactivé : chaque image "
-        "intermédiaire\n"
-        "est dessinée et le jeu tourne plus lentement que le temps réel. Non enregistré : désactivé au "
-        "prochain démarrage.",
+    .keepSpeedHelp = "Quand la console ne peut pas dessiner 60 images par seconde, des images intermédiaires sont sautées au lieu de\n"
+        "ralentir tout le jeu : la logique garde ses 30 étapes par seconde. Désactivé : chaque image intermédiaire\n"
+        "est dessinée et le jeu tourne plus lentement que le temps réel. Non enregistré : au prochain démarrage, activé à 120 fps et désactivé à 60.",
     .drawnLately = "Images intermédiaires dessinées récemment : %.0f%%",
     // Controls tab
     .rumbleHeading = "Vibrations",
@@ -1122,26 +1103,19 @@ const MenuTexts kMenuGerman = {
     .clipsUnsupported = "Diese Konsole unterstützt keine Videoaufnahme.",
     .clipsFailed = "Die Konsole hat den Videopuffer nicht angenommen: Clips sind aus (Details im Log).",
     .clipsKeptUntilRestart = "Aus ab dem nächsten Start: bis dahin funktionieren Clips weiter und die 96 MiB bleiben belegt.",
-    // Picture tab: experimental features
-    .experimental = "Experimentelle Funktionen",
-    .experimentalWarn = "Unfertig: 60 fps zu halten braucht starkes Übertakten (sys-clk o. Ä.). Wird nicht gespeichert.",
+    // Video tab: frame rate
+    .frameRateHeading = "Bildrate",
     .fps30 = "30 fps (original)",
     .fps30Tip = "Das Spiel wie es war: 30 Logikschritte und 30 gezeichnete Bilder pro Sekunde.",
     .fpsInterp = "60-fps-Interpolation",
-    .fpsInterpTip = "Die Spiellogik bleibt bei 30 Schritten pro Sekunde, dazwischen wird ein gemischtes Bild "
-        "gezeichnet:\n"
-        "das verdoppelt die Zeichenarbeit, daher braucht es ebenfalls starkes Übertakten für 60 fps.",
+    .fpsInterpTip = "Die Spiellogik bleibt bei 30 Schritten pro Sekunde, dazwischen wird ein gemischtes Bild gezeichnet.",
     .fpsTrue60 = "Echte 60 (experimentell)",
-    .fpsTrue60Tip = "Lässt die Spiellogik mit 60 Schritten pro Sekunde laufen. Braucht starkes CPU- und GPU-Übertakten "
-        "(sys-clk), um 60 fps zu halten.",
-    .fpsModesHelp = "Bildratenmodi, für die das Spiel nicht gemacht wurde (der Bildschirm hat 60 Hz). Nicht gespeichert: "
-        "30 fps beim nächsten Start.",
+    .fpsTrue60Tip = "Lässt die Spiellogik selbst mit 60 Schritten pro Sekunde laufen, wofür das Spiel nicht gemacht wurde.",
+    .fpsModesHelp = "Wird gespeichert; gilt ab dem nächsten Start.",
     .keepSpeed = "Spieltempo halten",
-    .keepSpeedHelp = "Wenn die Konsole keine 60 Bilder pro Sekunde zeichnen kann, werden Zwischenbilder übersprungen, "
-        "statt das\n"
-        "ganze Spiel zu verlangsamen: Die Logik behält ihre 30 Schritte pro Sekunde. Aus: Jedes Zwischenbild "
-        "wird\n"
-        "gezeichnet und das Spiel läuft langsamer als Echtzeit. Nicht gespeichert: aus beim nächsten Start.",
+    .keepSpeedHelp = "Wenn die Konsole keine 60 Bilder pro Sekunde zeichnen kann, werden Zwischenbilder übersprungen, statt das\n"
+        "ganze Spiel zu verlangsamen: Die Logik behält ihre 30 Schritte pro Sekunde. Aus: Jedes Zwischenbild wird\n"
+        "gezeichnet und das Spiel läuft langsamer als Echtzeit. Nicht gespeichert: beim nächsten Start bei 120 fps an und bei 60 aus.",
     .drawnLately = "Zuletzt gezeichnete Zwischenbilder: %.0f%%",
     // Controls tab
     .rumbleHeading = "Vibration",
@@ -1305,26 +1279,19 @@ const MenuTexts kMenuItalian = {
     .clipsUnsupported = "Questa console non supporta la registrazione video.",
     .clipsFailed = "La console non ha accettato il buffer video: le clip sono disattivate (dettagli nel log).",
     .clipsKeptUntilRestart = "Disattivato dal prossimo avvio: fino ad allora le clip funzionano ancora e i 96 MiB restano in uso.",
-    // Picture tab: experimental features
-    .experimental = "Funzioni sperimentali",
-    .experimentalWarn = "Incompleto: tenere 60 fps richiede un forte overclock (sys-clk o simili). Non viene salvato.",
+    // Video tab: frame rate
+    .frameRateHeading = "Frequenza dei fotogrammi",
     .fps30 = "30 fps (originale)",
     .fps30Tip = "Il gioco com'era: 30 passi di logica e 30 fotogrammi disegnati al secondo.",
     .fpsInterp = "Interpolazione a 60 fps",
-    .fpsInterpTip = "La logica del gioco resta a 30 passi al secondo e tra un passo e l'altro si disegna un fotogramma "
-        "fuso:\n"
-        "raddoppia il lavoro di disegno, quindi serve anche un forte overclock per tenere 60 fps.",
+    .fpsInterpTip = "La logica del gioco resta a 30 passi al secondo e tra un passo e l'altro si disegna un fotogramma fuso.",
     .fpsTrue60 = "60 reali (sperimentale)",
-    .fpsTrue60Tip = "Esegue la logica del gioco a 60 passi al secondo. Serve un forte overclock di CPU e GPU (sys-clk) "
-        "per tenere 60 fps.",
-    .fpsModesHelp = "Modalità di fps per cui il gioco non è stato fatto (lo schermo è a 60 Hz). Non salvato: 30 fps al "
-        "prossimo avvio.",
+    .fpsTrue60Tip = "Esegue la logica stessa del gioco a 60 passi al secondo, cosa per cui il gioco non è stato fatto.",
+    .fpsModesHelp = "Salvato; ha effetto al prossimo avvio.",
     .keepSpeed = "Mantieni la velocità del gioco",
-    .keepSpeedHelp = "Quando la console non riesce a disegnare 60 fotogrammi al secondo, salta i fotogrammi intermedi "
-        "invece di\n"
-        "rallentare tutto il gioco: la logica mantiene i suoi 30 passi al secondo. Disattivato: ogni "
-        "fotogramma intermedio\n"
-        "viene disegnato e il gioco va più lento del tempo reale. Non salvato: disattivato al prossimo avvio.",
+    .keepSpeedHelp = "Quando la console non riesce a disegnare 60 fotogrammi al secondo, salta i fotogrammi intermedi invece di\n"
+        "rallentare tutto il gioco: la logica mantiene i suoi 30 passi al secondo. Disattivato: ogni fotogramma intermedio\n"
+        "viene disegnato e il gioco va più lento del tempo reale. Non salvato: al prossimo avvio è attivo a 120 fps e disattivato a 60.",
     .drawnLately = "Fotogrammi intermedi disegnati di recente: %.0f%%",
     // Controls tab
     .rumbleHeading = "Vibrazione",
@@ -1481,25 +1448,19 @@ const MenuTexts kMenuPortuguese = {
     .clipsUnsupported = "Este console não suporta gravação de vídeo.",
     .clipsFailed = "O console não aceitou o buffer de vídeo: os clipes estão desativados (detalhes no log).",
     .clipsKeptUntilRestart = "Desativado a partir da próxima inicialização: até lá os clipes continuam funcionando e os 96 MiB continuam em uso.",
-    // Picture tab: experimental features
-    .experimental = "Recursos experimentais",
-    .experimentalWarn = "Inacabado: manter 60 fps exige um grande overclock (sys-clk ou similar). Não é salvo.",
+    // Video tab: frame rate
+    .frameRateHeading = "Taxa de quadros",
     .fps30 = "30 fps (original)",
     .fps30Tip = "O jogo como era: 30 passos de lógica e 30 quadros desenhados por segundo.",
     .fpsInterp = "Interpolação a 60 fps",
-    .fpsInterpTip = "A lógica do jogo continua a 30 passos por segundo e um quadro mesclado é desenhado entre eles:\n"
-        "dobra o trabalho de desenho, então também exige um grande overclock para manter 60 fps.",
+    .fpsInterpTip = "A lógica do jogo continua a 30 passos por segundo e um quadro mesclado é desenhado entre eles.",
     .fpsTrue60 = "60 reais (experimental)",
-    .fpsTrue60Tip = "Roda a lógica do jogo a 60 passos por segundo. Exige um grande overclock de CPU e GPU (sys-clk) "
-        "para manter 60 fps.",
-    .fpsModesHelp = "Modos de fps para os quais o jogo não foi feito (a tela é de 60 Hz). Não é salvo: 30 fps na próxima "
-        "inicialização.",
+    .fpsTrue60Tip = "Roda a própria lógica do jogo a 60 passos por segundo, algo para o qual o jogo não foi feito.",
+    .fpsModesHelp = "É salvo; vale a partir da próxima inicialização.",
     .keepSpeed = "Manter a velocidade do jogo",
-    .keepSpeedHelp = "Quando o console não consegue desenhar 60 quadros por segundo, pula quadros intermediários em vez "
-        "de deixar\n"
+    .keepSpeedHelp = "Quando o console não consegue desenhar 60 quadros por segundo, pula quadros intermediários em vez de deixar\n"
         "o jogo inteiro mais lento: a lógica mantém seus 30 passos por segundo. Desativado: todos os quadros\n"
-        "intermediários são desenhados e o jogo fica mais lento que o tempo real. Não é salvo: desativado na "
-        "próxima inicialização.",
+        "intermediários são desenhados e o jogo fica mais lento que o tempo real. Não é salvo: na próxima inicialização fica ativado a 120 fps e desativado a 60.",
     .drawnLately = "Quadros intermediários desenhados recentemente: %.0f%%",
     // Controls tab
     .rumbleHeading = "Vibração",

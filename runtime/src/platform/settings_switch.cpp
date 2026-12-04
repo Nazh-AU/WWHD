@@ -352,7 +352,12 @@ void apply_at_start() {
                 LOG("[interp] saved frame rate %s not applied: set in [dev] (WWHD_INTERP / WWHD_INTERP_FPS / WWHD_TRUE60)", v.c_str());
         } else if (hostui::get(kKeyFrameRate, v) && !v.empty()) {
             if (v == "true60") interp::set_mode(2);
-            else if (const int f = atoi(v.c_str()); f > 30) {
+            else if (int f = atoi(v.c_str()); f > 30) {
+                // (local, 2026-12-05) 240 fps is no longer offered (both screens top out at 120 Hz): a saved 240 is 120
+                if (f > 120) {
+                    LOG("[interp] saved frame rate %d fps: read as 120 (the screens top out at 120 Hz)", f);
+                    f = 120;
+                }
                 interp::set_fps(f);
                 interp::set_mode(1);
             } else interp::set_mode(0);

@@ -80,7 +80,7 @@ constexpr const char* kKeyDevOptions = "switchDevOptions";  // "Show developer o
 constexpr const char* kKeyMainSampler = "switchMainSampler";
 // Debug: draws wait for their shaders (shader_wait_switch.h, #49): 0 off (the default) .. 3 always
 constexpr const char* kKeyShaderWait = "switchShaderWait";
-// (local) the Switch tab's frame rate: "30", "40", "60", "120", "240" (frame interpolation at that rate; 30 off) or
+// (local) the Switch tab's frame rate: "30", "40", "60", "120" (frame interpolation at that rate; 30 off; a saved "240" is read as 120) or
 // "true60"; applied at start unless WWHD_INTERP, WWHD_INTERP_FPS or WWHD_TRUE60 is set
 constexpr const char* kKeyFrameRate = "switchFrameRate";
 // per mode: <key>.handheld / <key>.docked

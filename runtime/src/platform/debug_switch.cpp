@@ -46,6 +46,7 @@ namespace render { uint64_t frame_count(); }
 namespace envlight { void request(int mode); std::string describe(); }  // (this fork, option B) interp_envlight.cpp
 namespace threads { std::string fast_send(int mode); }  // (this fork, campaign D) threads.cpp
 namespace interp { std::string fast_interp_cmd(int mode); }  // (this fork, campaign F) interp.cpp
+namespace interp { std::string docked_vrr_cmd(int mode); }  // (local, 2026-12-05) interp.cpp
 extern "C" int wwhd_fast_psq;                                    // (this fork, campaign G) espresso_fp.c
 extern "C" unsigned long long wwhd_fast_psq_n[2], wwhd_fast_psq_bad[2];
 extern "C" int wwhd_fast_mtx;                                    // (this fork, campaign C) ppc_mtx.c
@@ -463,6 +464,9 @@ debugsrv::Reply envlight_cmd(const debugsrv::Args& a) {
 debugsrv::Reply fastinterp_cmd(const debugsrv::Args& a) {
     return debugsrv::ok(interp::fast_interp_cmd(a.empty() ? -1 : atoi(a[0].c_str())));
 }
+debugsrv::Reply dockedvrr_cmd(const debugsrv::Args& a) {
+    return debugsrv::ok(interp::docked_vrr_cmd(a.empty() ? -1 : atoi(a[0].c_str())));
+}
 debugsrv::Reply fastpsq_cmd(const debugsrv::Args& a) {
     if (!a.empty()) {
         __atomic_store_n(&wwhd_fast_psq, atoi(a[0].c_str()), __ATOMIC_RELAXED);
@@ -637,6 +641,8 @@ void start() {
     debugsrv::add_command("fastmtx", "fastmtx [0|1|2]        (test) native PSMTXConcat (2 check)",
                           fastmtx_cmd);
     debugsrv::add_command("fastinterp", "fastinterp [0|1|2]     (test) cheaper interpolation bookkeeping (2 check)", fastinterp_cmd);
+    debugsrv::add_command("dockedvrr", "dockedvrr [0|1|2]      (test) docked TV as VRR: 1 even pacing, 2 free pacing (not saved)",
+                          dockedvrr_cmd);
     debugsrv::add_command("envlight", "envlight [0|1|2]       (test) in-between passes' light sets: 0 off, 1 reuse, 2 check",
                           envlight_cmd);
     debugsrv::add_command("profile", "profile [s] | status   sample the main and render threads (logs/prof_*.samples)",

@@ -118,9 +118,8 @@ struct MenuTexts {
     const char* clipsUnsupported;
     const char* clipsFailed;
     const char* clipsKeptUntilRestart;
-    // Picture tab: experimental features
-    const char* experimental;
-    const char* experimentalWarn;
+    // Video tab: frame rate
+    const char* frameRateHeading;  // (local) the Video tab's Frame rate section (was "Experimental features")
     const char* fps30;
     const char* fps30Tip;
     const char* fpsInterp;

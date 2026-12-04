@@ -202,6 +202,52 @@ void set_display_vrr(bool on) {
         LOG("[interp] display VRR %s: %s", on ? "on" : "off",
             on ? "paced 120 fps may draw 3 frames a step (90 fps) when 4 do not fit" : "frames a step divide the refreshes");
 }
+// (local, 2026-12-05) Docked 90 fps: docked, VI2 reports VRR off to games the system does not list for it (docked VRR
+// from system update 23.0.0), and the TV's signal stays at a fixed 120 Hz (a Samsung TV's Game Bar, 5 Dec). Without
+// this, paced 120 fps keeps only frame counts that divide the refreshes of a step (2 or 4), so a view that fits 3
+// falls to 60. Mode 1 (the default): docked is treated as VRR, the handheld panel's tiers (60, 90, 120); frames are
+// still evenly handed over, and at 90 they stay on the fixed 120 Hz signal for 1, 1 and 2 refreshes in turn. Mode 0
+// ([dev] WWHD_DOCKED_VRR=0): the old steady tiers only. Mode 2: mode 1 with free pacing (each frame presented when
+// ready; no gain on a fixed signal). Panning on the sea (5 Dec): 99 / 100 fps in mode 1, 75 / 61 in mode 0.
+// backend.cpp poll_display_rate applies it, only docked and only while VI2 itself says VRR off. WWHD_DOCKED_VRR is
+// read at first use, after settings.ini's [dev] section is in the environment; the debug command `dockedvrr` wins
+// over it until the next start.
+constexpr int kDockedVrrDefault = 1;
+static std::atomic<int> g_docked_vrr_cmd{-1};  // the debug command's mode (-1: none)
+static std::atomic<bool> g_free_pacing{false};
+int docked_vrr_env() {
+    static const int v = [] {
+        const char* e = getenv("WWHD_DOCKED_VRR");
+        const int m = e && *e ? std::clamp(atoi(e), 0, 2) : -1;
+        if (m >= 0)
+            LOG("[interp] WWHD_DOCKED_VRR=%d ([dev]; the default is %d)%s", m, kDockedVrrDefault,
+                m == 0 ? ": docked 120 fps keeps the steady tiers (60 when 120 does not fit)"
+                       : m == 2 ? ": frames presented when ready (free pacing)" : "");
+        return m;
+    }();
+    return v;
+}
+int docked_vrr_mode() {
+    const int c = g_docked_vrr_cmd.load(std::memory_order_relaxed);
+    if (c >= 0) return c;
+    const int e = docked_vrr_env();
+    return e >= 0 ? e : kDockedVrrDefault;
+}
+void set_free_pacing(bool on) {
+    if (g_free_pacing.exchange(on) != on)
+        LOG("[interp] free pacing %s: %s", on ? "on" : "off",
+            on ? "each frame is presented when ready (docked VRR)" : "even frame pacing as set");
+}
+std::string docked_vrr_cmd(int mode) {
+    if (mode >= 0) {
+        g_docked_vrr_cmd.store(std::clamp(mode, 0, 2), std::memory_order_relaxed);
+        LOG("[interp] dockedvrr %d (debug command): applied at the next display check (within a second)", std::clamp(mode, 0, 2));
+    }
+    char buf[192];
+    snprintf(buf, sizeof buf, "dockedvrr %d; now: display %d Hz, treated as VRR %s, free pacing %s", docked_vrr_mode(), display_hz(),
+             g_display_vrr.load(std::memory_order_relaxed) ? "yes" : "no", g_free_pacing.load(std::memory_order_relaxed) ? "on" : "off");
+    return buf;
+}
 void set_present_vsync(bool on) {
     if (g_present_vsync.exchange(on) != on) LOG("[interp] presentation %s the display's vsync", on ? "waits for" : "does not wait for");
 }
@@ -2037,7 +2083,7 @@ int64_t frame_interval_ns() {
             g_env_even ? "WWHD_INTERP_EVEN_PACING" : "default on this platform",
             g_even_pacing ? "a frame ready early waits for its slot before it is presented" : "frames are presented when ready");
     }
-    if (!g_even_pacing) return 0;
+    if (!g_even_pacing || g_free_pacing.load(std::memory_order_relaxed)) return 0;  // (local) free pacing: docked VRR mode 2
     if (!enabled() || frames_per_step() < 2) return 0;
     if (fps40()) return frame_ns();  // every frame 1.5 vsyncs apart, whatever the step's frames
     return int64_t(kPacedStep.count()) / (std::max(1, g_step_n) + 1);

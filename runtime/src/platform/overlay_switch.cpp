@@ -221,6 +221,51 @@ void tab_picture() {
         note(tx.resNow, unsigned(1280.0f * now + 0.5f), unsigned(720.0f * now + 0.5f));
     }
 
+    // (local, 2026-12-05) the frame rate, right after the resolution (was the bottom "Experimental features"
+    // section with its outdated overclock warning)
+    heading(tx.frameRateHeading);
+    {
+        // the upstream 60 fps modes (the Switch 1's screen is 60 Hz: 60 fps only)
+        //  the Switch 2 also offers 40 and 120 fps interpolation (240 dropped 5 Dec: the screens top out at 120 Hz).
+        const int m = interp::mode();
+        auto choose = [](int mode, int fps = 60) {
+            hostui::post([mode, fps] {
+                if (mode == 1) interp::set_fps(fps);
+                interp::set_mode(mode);
+                // (local) saved (switch_settings::kKeyFrameRate), applied at the next start
+                hostui::set(switch_settings::kKeyFrameRate, mode == 2 ? std::string("true60") : std::to_string(mode == 1 ? fps : 30));
+                LOG("[interp] frame rate mode from the Switch tab: %s (saved)", interp::mode_name());
+            });
+        };
+        if (radio_tip(lbl(tx.fps30, "interp0").c_str(), m == 0, tx.fps30Tip)) choose(0);
+        ImGui::SameLine();
+        if (radio_tip(lbl(tx.fpsInterp, "interp1").c_str(), m == 1 && interp::fps() == 60, tx.fpsInterpTip)) choose(1);
+        ImGui::SameLine();
+        if (radio_tip(lbl(tx.fpsTrue60, "interp2").c_str(), m == 2, tx.fpsTrue60Tip)) choose(2);
+#ifdef __SWITCH2__
+        // (local) 40 fps: 3 refreshes per frame on the 120 Hz screen (backend.cpp asks the display for 120 Hz)
+        if (radio_tip("40 fps##interp40", m == 1 && interp::fps() == 40,
+                      "Frame interpolation at 40 fps: steady and lighter on the battery.")) choose(1, 40);
+        ImGui::SameLine();
+        if (radio_tip("120 fps##interp120", m == 1 && interp::fps() == 120,
+                      "Frame interpolation at 120 fps.")) choose(1, 120);
+        // (local, 2026-12-05) no 240 fps: the handheld screen and docked output both top out at 120 Hz (a saved 240
+        // is read as 120: settings_switch.cpp)
+#endif
+        help(tx.fpsModesHelp);
+        if (m == 1) {
+            bool paced;
+            if (check(lbl(tx.keepSpeed, "paced").c_str(), interp::paced_interpolation(), &paced, !getenv("WWHD_INTERP_PACED")))
+                hostui::post([paced] {
+                    interp::set_paced_interpolation(paced);
+                    LOG("[interp] keep game speed from the Switch tab: %s (not saved)", paced ? "on" : "off");
+                });
+            help(tx.keepSpeedHelp);
+            if (float share = interp::paced_drawn_share(); share >= 0)
+                note(tx.drawnLately, share * 100.0f);
+        }
+    }
+
     heading(tx.colours);
     gfxsw::PictureGrade g = gfxsw::picture_grade_now();
     bool changed = false, done = false;
@@ -400,50 +445,6 @@ void tab_picture() {
         else if (a == video_clips::Availability::kUnsupported) note("%s", tx.clipsUnsupported);
         else if (video_clips::failed()) warn("%s", tx.clipsFailed);
         else if (video_clips::recording() && !video_clips::enabled()) note("%s", tx.clipsKeptUntilRestart);
-    }
-    heading(tx.experimental);
-    warn("%s", tx.experimentalWarn);
-    {
-        // the upstream 60 fps modes (the Switch 1's screen is 60 Hz: 60 fps only)
-        //  the Switch 2 also offers 120hz (and 240hz for fun) interpolation.
-        const int m = interp::mode();
-        auto choose = [](int mode, int fps = 60) {
-            hostui::post([mode, fps] {
-                if (mode == 1) interp::set_fps(fps);
-                interp::set_mode(mode);
-                // (local) saved (switch_settings::kKeyFrameRate), applied at the next start
-                hostui::set(switch_settings::kKeyFrameRate, mode == 2 ? std::string("true60") : std::to_string(mode == 1 ? fps : 30));
-                LOG("[interp] frame rate mode from the Switch tab: %s (saved)", interp::mode_name());
-            });
-        };
-        if (radio_tip(lbl(tx.fps30, "interp0").c_str(), m == 0, tx.fps30Tip)) choose(0);
-        ImGui::SameLine();
-        if (radio_tip(lbl(tx.fpsInterp, "interp1").c_str(), m == 1 && interp::fps() == 60, tx.fpsInterpTip)) choose(1);
-        ImGui::SameLine();
-        if (radio_tip(lbl(tx.fpsTrue60, "interp2").c_str(), m == 2, tx.fpsTrue60Tip)) choose(2);
-#ifdef __SWITCH2__
-        // (local) 40 fps: 3 refreshes per frame on the 120 Hz screen (backend.cpp asks the display for 120 Hz)
-        if (radio_tip("40 fps##interp40", m == 1 && interp::fps() == 40,
-                      "Frame interpolation at 40 fps: steady and lighter on the battery.")) choose(1, 40);
-        ImGui::SameLine();
-        if (radio_tip("120 fps##interp120", m == 1 && interp::fps() == 120,
-                      "Frame interpolation at 120 fps.")) choose(1, 120);
-        ImGui::SameLine();
-        if (radio_tip("240 fps##interp240", m == 1 && interp::fps() == 240,
-                      "Frame interpolation at 240 fps (drawn without waiting for the screen).")) choose(1, 240);
-#endif
-        help(tx.fpsModesHelp);
-        if (m == 1) {
-            bool paced;
-            if (check(lbl(tx.keepSpeed, "paced").c_str(), interp::paced_interpolation(), &paced, !getenv("WWHD_INTERP_PACED")))
-                hostui::post([paced] {
-                    interp::set_paced_interpolation(paced);
-                    LOG("[interp] keep game speed from the Switch tab: %s (not saved)", paced ? "on" : "off");
-                });
-            help(tx.keepSpeedHelp);
-            if (float share = interp::paced_drawn_share(); share >= 0)
-                note(tx.drawnLately, share * 100.0f);
-        }
     }
 }
 

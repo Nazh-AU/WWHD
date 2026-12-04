@@ -31,6 +31,7 @@ here for anyone who'd like to try them and help test.
 - **The game pauses when the controller goes** (on by default), and opens the system's controller screen.
 - **Shortcuts: Restart and Quit** (+ in the settings menu), greyed out for a moment so a double press can't quit.
 - **Switch wording:** messages written for the Wii U GamePad and Miiverse say what works on this port (on by default).
+- **Docked 120 fps steps down to 90 instead of 60**, as in handheld: about a third more frames in busy views.
 - **Mods:** the boost ring and the climb wheel now show on the Switch, with a position setting; new **Camera
   distance** and **Seamless landing** options (both off by default).
 
@@ -133,8 +134,12 @@ The full list, with the numbers: [CHANGELOG-WWHD.md](CHANGELOG-WWHD.md).
 - **Uses the Switch 2's extra CPU cores.** The Switch 2 gives the game two more cores (4 and 5) that nothing used. The
   shader compiler's background jobs now run there, but only once start-up is over (running there during start-up was
   part of what caused the start-up crash).
-- **Frame rate choice, saved.** 30, 40, 60, 120, 240 or true 60, chosen on the settings menu's Video tab and used from
-  the next start.
+- **Frame rate choice, saved.** 30, 40, 60, 120 or true 60, chosen on the settings menu's Video tab and used from
+  the next start (240 was dropped in v0.4.0: both screens top out at 120 Hz; a saved 240 is read as 120).
+- **Docked 120 fps steps down to 90** (v0.4.0), not 60, the same as in handheld: about a third more frames in busy
+  views (about 99 fps against 61 to 75 when panning on the sea). On TVs without VRR those moments show slightly
+  unevenly, because the TV stays at 120 Hz. Docked VRR from system update 23.0.0 is only for games on Nintendo's
+  list, and WWHD isn't on it.
 
 ### Controls on the Switch
 
@@ -215,6 +220,7 @@ under a `[dev]` line:
 | `WWHD_DK_ASYNC_COPY=1` | The vertex copy helper thread back on. |
 | `WWHD_DK_REPEAT_DRAW=1` | The repeat-draw fast path on (off by default, still being tested). |
 | `WWHD_CONTROLLER_PAUSE=0` | The pause when no controller is connected. |
+| `WWHD_DOCKED_VRR=0` | Docked 120 fps keeps the old steady steps (60 when 120 doesn't fit, never 90). |
 | `WWHD_PORT_WORDING=0` | The Switch wording (the original Wii U texts; the Mods tab's checkbox does the same). |
 
 More testing and developer options, and the details behind each change, are in

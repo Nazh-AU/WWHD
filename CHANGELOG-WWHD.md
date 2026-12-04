@@ -66,6 +66,19 @@ otherwise. Your numbers will differ by spot and by session.
 - **No Quit button on the file select screen.** The Quit button and its X prompt never did anything on the Switch;
   they are gone. B still goes back to the title screen.
 
+### Frame rate
+
+- **Docked 120 fps now steps down to 90 instead of 60**, the same as in handheld. In busy views that's about a third
+  more frames (panning the camera on the sea: about 99 fps, against 61 to 75 before, at the same load and
+  resolution). On TVs without VRR those moments show slightly unevenly: the TV stays at 120 Hz, so each frame stays on
+  screen for one or two refreshes in turn. Docked, the console doesn't send VRR to WWHD (docked VRR from system update
+  23.0.0 is only for games on Nintendo's list). `WWHD_DOCKED_VRR=0` under `[dev]` restores the old behaviour.
+- **No 240 fps choice any more.** The console's screen and the docked output both top out at 120 Hz. A saved 240 fps
+  is read as 120.
+- **The frame rate has its own section** in the Video tab, right after Resolution (it was at the bottom, under
+  "Experimental features"). The orange warning there is gone: the frame rate is saved, and the Switch 2 holds 60 at
+  its own clocks without an overclock. The help texts now say the same.
+
 ### Mods
 
 - **The boost ring and the climb wheel now show on the Switch.** The run/swim boost's ring ("Sprint after a roll" and
@@ -93,9 +106,11 @@ otherwise. Your numbers will differ by spot and by session.
   `fastsend`, `fastinterp`, `fastpsq`, `fastmtx`.
 - `WWHD_CONTROLLER_PAUSE=0` turns off the controller pause; `WWHD_PORT_WORDING=0` the Switch wording
   (`WWHD_PORT_WORDING_TRACE=1` logs each replaced text); `WWHD_DK_TEX_IDLE_SECONDS` sets how long an unused texture
-  is kept (300 seconds by default, 0 for never).
+  is kept (300 seconds by default, 0 for never). `WWHD_DOCKED_VRR=0` keeps docked 120 fps on the old steady
+  tiers (`=2` also hands each frame to the screen as soon as it is ready; no gain on a fixed 120 Hz signal).
 - Debug server: `repeatdraw 0|1` switches the repeat-draw fast path live; `ctrlscreen` opens the controller pause on
-  demand. `perf_test.py toggle` takes a third arm (`--cmd-c`), and an arm can be several commands separated by `;`.
+  demand; `dockedvrr 0|1|2` switches docked 90 fps live (not saved). `perf_test.py toggle` takes a third arm
+  (`--cmd-c`), and an arm can be several commands separated by `;`.
 - New log lines: `[controller]` (the pause and the controller screen), `[camera-distance]` (the camera's distances
   as it changes style), `[hud]` (when the boost ring and the climb wheel show, and where), `[letterbox] item scene
   bars removed` (an item scene's bars, with the camera mode and Link's status).

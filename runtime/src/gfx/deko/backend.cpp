@@ -17,7 +17,8 @@ extern "C" char* fake_heap_end;  // libnx: the end of the heap malloc grows into
 #include "dk_sync.h"
 #include "frame_pacing.h"  // (this fork, #23) vblank statistics and pacing modes
 #include "../../interp_pacing.h"  // (local, 120 fps) even frame delivery (EvenSchedule)
-namespace interp { int output_fps(); bool interp_on(); int fps(); void set_display_hz(int hz); void set_display_vrr(bool on); }
+namespace interp { int output_fps(); bool interp_on(); int fps(); void set_display_hz(int hz); void set_display_vrr(bool on);
+                   int docked_vrr_mode(); void set_free_pacing(bool on); }
 #include "../../platform/background_shaders_switch.h"  // (this fork) the counter's shader line
 #include "../../platform/update_notice_switch.h"  // (local, quit to hbmenu) the update check's thread
 #include "../../platform/thread_sampler.h"  // (this fork) the sampler's hitch mode
@@ -2478,20 +2479,34 @@ void poll_display_rate() {
         LOG("[dk] display rate: VI2 refused the query (rc 0x%X): not read again", rc);
         return;
     }
-    if (hz == lastHz && int(vrr) == lastVrr) return;
-    if (lastVrr < 0) {
+    // (local, 2026-12-05) docked 90 fps (interp.cpp docked_vrr_mode): docked with VI2 saying VRR off, the TV is
+    // treated as VRR (1, the default), with free pacing (2); 0 ([dev] WWHD_DOCKED_VRR=0) the steady tiers only
+    static int lastForced = -1;
+    const int dockedVrr = interp::docked_vrr_mode();
+    const bool docked = g_opMode.load(std::memory_order_relaxed) == 1;
+    const int forced = !vrr && docked && dockedVrr > 0 ? dockedVrr : 0;
+    if (hz == lastHz && int(vrr) == lastVrr && forced == lastForced) return;
+    if (hz != lastHz || int(vrr) != lastVrr) {
+        // the modes on offer, at start and again at each change (a TV switched from 4K 60 Hz to 1080p 120 Hz)
         Vi2DisplayModeCapability cap{};
         if (R_SUCCEEDED(vi2QueryDisplayModeCapability(d, &cap)))
             LOG("[dk] display: modes 0x%llx (60 Hz %s, 120 Hz %s, VRR %s)", (unsigned long long)cap.refresh_rates,
                 cap.refresh_rates & 1 ? "yes" : "no", cap.refresh_rates & 2 ? "yes" : "no",
                 cap.refresh_rates >> 63 ? "yes" : "no");
+        LOG("[dk] display rate: %u Hz, VRR %s (VI2)%s", hz, vrr ? "on" : "off", feed ? "" : " (WWHD_VI2_HZ=0: not used)");
     }
-    LOG("[dk] display rate: %u Hz, VRR %s (VI2)%s", hz, vrr ? "on" : "off", feed ? "" : " (WWHD_VI2_HZ=0: not used)");
+    if (forced != lastForced && (forced || lastForced > 0))
+        LOG("[dk] docked VRR (mode %d: 1 the default, [dev] WWHD_DOCKED_VRR or debug dockedvrr; %s, VI2 VRR %s): %s",
+            dockedVrr, docked ? "docked" : "handheld",
+            vrr ? "on" : "off",
+            forced == 2 ? "the TV treated as VRR, free pacing" : forced == 1 ? "the TV treated as VRR, even pacing" : "not applied");
     lastHz = hz;
     lastVrr = vrr;
+    lastForced = forced;
     if (feed) {
         interp::set_display_hz(int(hz));
-        interp::set_display_vrr(vrr);  // (local, 120 fps) a VRR screen shows any frame count per step evenly
+        interp::set_display_vrr(vrr || forced > 0);  // (local, 120 fps) a VRR screen shows any frame count per step evenly
+        interp::set_free_pacing(forced == 2);
     }
 }
 #endif
