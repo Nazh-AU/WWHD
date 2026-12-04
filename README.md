@@ -75,7 +75,7 @@ The full list, with the numbers: [CHANGELOG-WWHD.md](CHANGELOG-WWHD.md).
   shadow work wait until the drawing has passed that point removes the flicker (the exact cause was never found).
   That wait does cost frame rate (Outset village ran 54 fps with it, 59 without), and a play check found the flicker
   only in Beedle's shop (not at Windfall at night, the Forsaken Fortress, Dragon Roost Cavern or the Forbidden Woods),
-  so since v0.2.0 the fix is on there only. Since v0.4.0 it is also on in the submarines, below deck on Tetra's
+  so since v0.2.0 the fix is on there only. From v0.4.0 it is also on in the submarines, below deck on Tetra's
   pirate ship and in the Islet of Steel, after the flicker showed up in a submarine.
 - **No crash after a long stay in the item menu** (v0.4.0). Leaving the + menu after a few minutes in it could crash
   the game: the world's textures were thrown out after 75 seconds unseen, and bringing them all back in one frame
@@ -97,7 +97,7 @@ The full list, with the numbers: [CHANGELOG-WWHD.md](CHANGELOG-WWHD.md).
 - **No letterbox while targeting, now working.** With "Letterbox while targeting" unticked in the Mods tab, the bars
   stay off for any targeting (enemies, people, signs, or holding L at nothing), including when the camera is moved
   with the right stick or you lock on mid-move, and (since v0.2.0) while aiming, launching or swinging on the
-  grappling hook (since v0.4.0 also while hanging on it after a launch). The camera's letterbox "shift" sound is
+  grappling hook (from v0.4.0 also while hanging on it after a launch). The camera's letterbox "shift" sound is
   muted with them. Cutscenes, events, scripted cameras and
   minigames keep their bars. The bow, hookshot and boomerang share the hook's aiming bars but are not tested yet.
 
@@ -135,7 +135,7 @@ The full list, with the numbers: [CHANGELOG-WWHD.md](CHANGELOG-WWHD.md).
   shader compiler's background jobs now run there, but only once start-up is over (running there during start-up was
   part of what caused the start-up crash).
 - **Frame rate choice, saved.** 30, 40, 60, 120 or true 60, chosen on the settings menu's Video tab and used from
-  the next start (240 was dropped in v0.4.0: both screens top out at 120 Hz; a saved 240 is read as 120).
+  the next start (240 is dropped from v0.4.0: both screens top out at 120 Hz; a saved 240 is read as 120).
 - **Docked 120 fps steps down to 90** (v0.4.0), not 60, the same as in handheld: about a third more frames in busy
   views (about 99 fps against 61 to 75 when panning on the sea). On TVs without VRR those moments show slightly
   unevenly, because the TV stays at 120 Hz. Docked VRR from system update 23.0.0 is only for games on Nintendo's
