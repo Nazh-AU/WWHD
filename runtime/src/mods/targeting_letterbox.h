@@ -9,7 +9,27 @@ struct Context {
     bool aim = false;        // (local) defaultTriming's aim bars: camera mode 10 or 11 with an aim status (kAimStatus)
     bool launch = false;     // (local) defaultTriming's size-2 bars: camera mode 10 or 11 with kLaunchStatus
     bool launch_latched = false;  // (local) this camera's size 2 is still the one a launch set (see suppress_launch)
+    bool item_scene = false;      // (local) Link's item scene runs this camera (item_scene below)
 };
+// (local, 2026-12-04) Link's item scenes: showing an item that does nothing here (X with a Chu jelly: procNotUse,
+// player status1 0x800), opening (0x4000), drinking (0x2000) or catching (0x1000) with a bottle, setting or throwing
+// bait, throwing a bottle, writing the Tingle Bottle letter. Each calls dCamera_c::StartEventCamera (0253E70C: caller's
+// id at camera +0x410, type at +0x414, flag 0x20000000 at +0x510, the "scripted" of the logs) with event type 0x12 and
+// only a "Type" parameter, so eventCamera keeps its default trim 2 ("CINESCO", 024FF33C; a "Trim" parameter would give
+// STAN 0, VIST 1, DEMO 3, NONE 4, KEEP) and CalcTrimSize grows the size-2 bars while no event runs (024FF914).
+// Real cutscenes play the event manager's camera instead (flag clear, play +0x52E4), and the other StartEventCamera
+// users have other types (Wind Waker 0x0C, death 9, ship warp 0x0E, the thrown bottle's camera 6): they keep their bars.
+constexpr uint32_t kActorEventCamera = 0x20000000;
+constexpr uint32_t kItemSceneCameraType = 0x12;
+constexpr bool item_scene(uint32_t camera_flags, uint32_t camera_type, uint32_t requester, uint32_t link_id) {
+    return (camera_flags & kActorEventCamera) != 0 && camera_type == kItemSceneCameraType && link_id != 0 &&
+           requester == link_id;
+}
+// (local, 2026-12-04) the item scenes' size-2 bars, under the same switch; events keep theirs (the event check is the
+// game's own there too: CalcTrimSize shrinks size 2 while an event runs).
+constexpr bool suppress_item_scene(bool enabled, const Context& c) {
+    return !enabled && c.size == 2 && c.item_scene && !c.event;
+}
 // (local, 2026-12-01) defaultTriming (024FBF9C) sets the Vista trim itself in camera modes 10 and 11 when the player's
 // status 0 (play + 0x5CD8) has one of these aims: bow 0x1000, hookshot 0x4000, grappling hook 0x20000, boomerang
 // 0x80000 (024FC048-024FC068, mask 0xA5000; status 0x40000 there gives trim size 2, not Vista, and is left alone).

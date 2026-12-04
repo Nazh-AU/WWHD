@@ -52,7 +52,10 @@ mods::targeting_letterbox::Context context(uint32_t camera) {
                 mods::targeting_letterbox::aim_bars(mode, ld32(play + 0x5CD8)),
             static_cast<int32_t>(ld32(camera + 0x604)) < 0 &&
                 mods::targeting_letterbox::launch_bars(mode, ld32(play + 0x5CD8)),
-            launch_trim_camera == camera && (mode == 10 || mode == 11)};
+            launch_trim_camera == camera && (mode == 10 || mode == 11),
+            // (local, 2026-12-04) Link's item scene (targeting_letterbox.h item_scene; play +0x5B34: Link)
+            mods::targeting_letterbox::item_scene(ld32(camera + 0x510), ld32(camera + 0x414), ld32(camera + 0x410),
+                                                  ld32(play + 0x5B34) ? ld32(ld32(play + 0x5B34) + 4) : 0)};
 }
 // (local, 2026-12-01) bars the mod leaves (mod on, bars of trim size 1 or 2, not removed): camera mode and flags, once
 // per change, so a new case is easy to name. Cutscenes and events show here too (event 1 or scripted 1).
@@ -186,7 +189,21 @@ extern "C" void site_024FF93C(Cpu* c) {
     const uint32_t camera = c->r[31];
     const auto state = context(camera);
     const bool suppressed = targeting_letterbox::suppress_launch(letterbox_while_targeting(), state);
-    if (suppressed) c->f[12].ps0 = c->f[12].ps1 = 0.0;
+    // (local, 2026-12-04) Link's item scenes (targeting_letterbox.h suppress_item_scene)
+    const bool item = !suppressed && targeting_letterbox::suppress_item_scene(letterbox_while_targeting(), state);
+    if (suppressed || item) c->f[12].ps0 = c->f[12].ps1 = 0.0;
+    if (item) {
+        // once per scene: a gap of more than one logic step since the last call starts a new one (first 20)
+        static uint64_t last_step = ~0ull;
+        static unsigned logged = 0;
+        const uint64_t now = step();
+        if ((last_step == ~0ull || now > last_step + 1) && logged < 20) {
+            ++logged;
+            LOG("[letterbox] item scene bars removed: camera mode %u, player status1 %08X",
+                state.mode, ld32(GD(0x1046F0B0) + 0x5CDC));
+        }
+        last_step = now;
+    }
     // (local) a removed launch's size 2 stays removed while it stays in place (hanging or swinging on the grapple)
     if (suppressed && state.launch) launch_trim_camera = camera;
     else if (!suppressed && camera == launch_trim_camera) launch_trim_camera = 0;
@@ -197,7 +214,7 @@ extern "C" void site_024FF93C(Cpu* c) {
         last = now;
         if (now) LOG("[letterbox] launch bars removed: camera mode %u, player status0 %08X", now >> 24, status0);
     }
-    if (!letterbox_while_targeting() && !suppressed) log_kept(camera, state);
+    if (!letterbox_while_targeting() && !suppressed && !item) log_kept(camera, state);
 }
 // Before Vista target - old height. Default-on does not change a guest register or byte.
 extern "C" void site_024FF980(Cpu* c) {

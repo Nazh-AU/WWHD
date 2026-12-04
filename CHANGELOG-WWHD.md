@@ -27,6 +27,10 @@ otherwise. Your numbers will differ by spot and by session.
 - **No letterbox while hanging or swinging on the grappling hook.** With "Letterbox while targeting" unticked, the bars
   came back while hanging or swinging after a grappling hook launch (seen in the Dragon Roost boss room). They now
   stay off. Not yet checked in that boss fight.
+- **No letterbox when Link shows or uses an item.** With "Letterbox while targeting" unticked, the cinema bars
+  appeared when Link held up an item that does nothing there (X with a Chu jelly), opened, drank from or caught
+  something with a bottle, or set out or threw bait. These item scenes now stay without bars. Real cutscenes, the
+  Wind Waker and ship warps keep theirs.
 
 ### Wording
 
@@ -93,7 +97,8 @@ otherwise. Your numbers will differ by spot and by session.
 - Debug server: `repeatdraw 0|1` switches the repeat-draw fast path live; `ctrlscreen` opens the controller pause on
   demand. `perf_test.py toggle` takes a third arm (`--cmd-c`), and an arm can be several commands separated by `;`.
 - New log lines: `[controller]` (the pause and the controller screen), `[camera-distance]` (the camera's distances
-  as it changes style), `[hud]` (when the boost ring and the climb wheel show, and where).
+  as it changes style), `[hud]` (when the boost ring and the climb wheel show, and where), `[letterbox] item scene
+  bars removed` (an item scene's bars, with the camera mode and Link's status).
 
 ## v0.3.0 (1 December 2026)
 

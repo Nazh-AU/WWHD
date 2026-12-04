@@ -5,6 +5,8 @@
 #include "guest_addr.h"
 #include <cassert>
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #ifdef _WIN32
@@ -14,6 +16,7 @@
 #endif
 extern "C" void site_024FC080(Cpu*);
 extern "C" void site_024FF980(Cpu*);
+extern "C" void site_024FF93C(Cpu*);
 extern "C" void hook_02515280(Cpu*);
 extern "C" void hook_024FBF9C(Cpu*);
 extern "C" void site_024FF4C0(Cpu*);
@@ -37,6 +40,10 @@ uint64_t step() { return now; }
 double game_time() { return now / 30.0; }
 bool trace_on() { return false; }
 void trace(const char*, ...) {}
+}
+// (local) the [letterbox] log lines (LOG) go to stdout here
+void log_msg(const char* fmt, ...) {
+    va_list a; va_start(a, fmt); std::vprintf(fmt, a); va_end(a); std::putchar('\n');
 }
 extern "C" void f_02515280_orig(Cpu* c) { st32(c->r[3] + 0x600, c->r[4]); }
 extern "C" void f_024FBF9C_orig(Cpu* c) {
@@ -122,6 +129,33 @@ int main(int argc, char** argv) {
         height = std::fma(float(c.f[11].ps0) - height, .25f, height);
         assert(height == ((i >= 2 && i < 6) ? previous * .75f : std::fma(48 - previous, .25f, previous)));
         assert(ld32(camera + 0x600) == 1);
+    }
+    // (local, 2026-12-04) Link's item scenes (event camera type 0x12 that Link started: the Chu jelly, bottles, bait)
+    // lose their size-2 bars with the bars off; other event cameras, other callers, other sizes and events keep them.
+    const uint32_t link = camera + 0x2000;
+    st32(play + 0x5B34, link); st32(link + 4, 77);
+    st32(play + 0x52E4, 0); st8(play + 0x5CEA, 0); st8(play + 0x581C, 0);
+    st32(play + 0x5CD8, 0); st32(camera + 0x13C, 0); st32(camera + 0x12C, 0);
+    for (bool on : {false, true}) for (unsigned size : {1u, 2u, 3u})
+    for (uint32_t flags : {0u, 0x20000000u}) for (uint32_t type : {0x12u, 0x0Cu, 0x0Eu, 6u, 9u})
+    for (uint32_t requester : {77u, 78u}) for (bool event : {false, true}) {
+        st32(camera + 0x600, size); st32(camera + 0x510, flags); st32(camera + 0x414, type);
+        st32(camera + 0x410, requester); st8(play + 0x5292, event);
+        mods::set_letterbox_while_targeting(on);
+        Cpu c{}; c.r[31] = camera; c.f[12].ps0 = c.f[12].ps1 = 80;
+        Cpu before = c;
+        ++now; site_024FF93C(&c);
+        const bool removed = !on && size == 2 && flags && type == 0x12 && requester == 77 && !event;
+        if (removed) before.f[12].ps0 = before.f[12].ps1 = 0;
+        assert(std::memcmp(&before, &c, sizeof(c)) == 0);
+    }
+    // No Link (title screen, stage change): nothing counts as his.
+    st32(play + 0x5B34, 0); st32(camera + 0x410, 0); st32(camera + 0x600, 2);
+    st32(camera + 0x510, 0x20000000); st32(camera + 0x414, 0x12); st8(play + 0x5292, 0);
+    mods::set_letterbox_while_targeting(false);
+    {
+        Cpu c{}; c.r[31] = camera; c.f[12].ps0 = c.f[12].ps1 = 80;
+        site_024FF93C(&c); assert(c.f[12].ps0 == 80 && c.f[12].ps1 == 80);
     }
     return 0;
 }
