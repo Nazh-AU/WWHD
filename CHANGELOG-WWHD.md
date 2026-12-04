@@ -6,6 +6,95 @@ changelog (ZeldaWWHDRecomp), kept as it comes with each upstream sync.
 Frame rates below were measured in handheld on one Switch 2, at 1080p with the 120 fps setting, unless a line says
 otherwise. Your numbers will differ by spot and by session.
 
+## v0.4.0 (date to be set)
+
+### Fixes
+
+- **No crash after a long stay in the item menu.** Leaving the + menu after a few minutes in it could crash the game
+  ("There was a problem"). Textures the game had not drawn for 75 seconds were thrown out (meant to be 5 minutes, but
+  it counted frames as if the game ran at 30 fps, and the menus run at 120), and bringing them all back in one frame
+  needed more memory blocks than the renderer could make. Unused textures are now kept for 5 minutes of real time,
+  and a frame with a lot to load shares larger blocks.
+- **Closing the settings menu with B no longer swings the sword.** The button that closed the menu also reached the
+  game: B swung Link's sword, and in the item menu it closed that menu too. A button still held when the settings
+  menu closes is now kept from the game until you let go of it.
+- **Button mods ignore presses made in a menu.** With Jump anywhere on L, changing tabs with L in the item menu made
+  Link jump as soon as the menu closed. The jump, the run/swim boost and the moon jump now react only to presses made
+  in play.
+- **Shadow flicker fix in more ship interiors.** The flickering shadow bands also showed up in a submarine, so the fix
+  that was on in Beedle's shop ship only is now also on in the submarines, below deck on Tetra's pirate ship and in
+  the Islet of Steel. Everywhere else it stays off, as before.
+- **No letterbox while hanging or swinging on the grappling hook.** With "Letterbox while targeting" unticked, the bars
+  came back while hanging or swinging after a grappling hook launch (seen in the Dragon Roost boss room). They now
+  stay off. Not yet checked in that boss fight.
+
+### Wording
+
+- **Switch wording** (on by default, in the Mods tab). Messages written for the Wii U GamePad, the Pro Controller and
+  Miiverse now say what works on this port: press + for the items and the map, touch in handheld mode, the port's
+  own gyro aiming setting, and that Miiverse has closed (the Tingle Bottle is a keepsake). This includes Lesson Five
+  (how to save), the Hero's Charm (how to equip it) and the treasure charts' "Select this map / to open it" (it said
+  "Tap this map"). Over 50 messages, in the USA game's English, French and Spanish; German, Italian and Brazilian
+  Portuguese keep the original wording for now. No game file is changed: untick "Switch wording" to see the
+  original texts again.
+
+### Controls on the Switch
+
+- **A tap of Minus opens the map.** A quick tap of Minus opens the item menu straight on its MAP tab (the sea chart,
+  or the dungeon map in a dungeon), with no flash of another tab on the way in or out. + still opens the items, and
+  holding Minus still opens the settings menu. A tap with L, R, ZL or ZR held doesn't count.
+- **ZL and ZR change tabs in the + menu.** ZL goes to the previous tab and ZR to the next (Items, MAP, Bottles),
+  wrapping round. L still flips between the items and the map, as in the original.
+- **Shortcuts: Restart and Quit** (press + in the settings menu). **A** restarts the game (back to the title screen,
+  no trip through hbmenu), **+** quits to hbmenu, **Y** turns Night mode on or off, **B** closes. Restart and Quit
+  are greyed out for the first 1.5 seconds, so a quick double press of + can't quit by accident; after that, one
+  press does it (the "Sure?" step is gone).
+- **The game pauses when the controller goes** (on by default). If no full controller is connected for a second
+  (Joy-Cons taken off, the Pro Controller switched off; a single Joy-Con doesn't count as a full controller), the
+  game pauses, the sound goes quiet and the system's own controller screen opens. Connect a controller and close the
+  screen, and the game carries on. Link doesn't react to the A (or L + R) you close the screen with: the game only
+  gets that button once you let go of it. It waits 2 seconds after docking, undocking or coming back from the HOME
+  menu or sleep, and stays out of the way during Prepare graphics. `WWHD_CONTROLLER_PAUSE=0` under `[dev]` turns it
+  off.
+- **No more switching to the "GamePad" notice by accident.** ZL + ZR + Minus switches between the two pictures, and
+  in normal play the other one is only the game's "playing on the Wii U GamePad" notice, easy to reach with ZL and
+  ZR held while aiming. It now works only with developer options shown or another controller choice.
+- **No Quit button on the file select screen.** The Quit button and its X prompt never did anything on the Switch;
+  they are gone. B still goes back to the title screen.
+
+### Mods
+
+- **The boost ring and the climb wheel now show on the Switch.** The run/swim boost's ring ("Sprint after a roll" and
+  the boost buttons) and the stamina wheel of Climb any wall were never drawn on the Switch. They now are, with the
+  same look and fades as on PC.
+- **Stamina wheels: smaller, no notch, and a position setting.** Both wheels are 20% smaller, the dark notch at
+  3 o'clock is gone, and the new "Stamina wheel position" option (with Climb any wall's and Run/swim speed's options)
+  puts them beside the magic meter (the default), beside Link, or above Link's head. Beside the meter they follow it,
+  for the small and the double meter and one or two rows of hearts.
+- **New: Camera distance** (off by default, with the Camera mods). Moves the normal camera further from Link, from
+  1.0x to 2.0x, up to a maximum distance (800 to 3000, default 1500) so the big rooms keep their own camera. It still
+  comes in front of walls; targeting, talking, aiming, sailing and cutscenes keep their own distances. After
+  targeting, the camera doesn't quite go back out to the distance you set.
+- **New: Seamless landing** (with Jump anywhere's options, off by default). Land with a direction held and Link runs
+  on at the speed he had in the air, without the landing stop. Big drops still roll or hurt.
+
+### For testers and developers
+
+- **Five main-thread speed-ups behind `[dev]` switches, all off by default:** `WWHD_INTERP_ENVLIGHT=1` (in-between
+  frames reuse the game step's light settings), `WWHD_FAST_SEND=1` (cheaper messages between the game's threads),
+  `WWHD_FAST_INTERP=1` (cheaper frame-blending bookkeeping), `WWHD_FAST_PSQ=1` and `WWHD_FAST_MTX=1` (faster
+  translated maths). Each passed its picture and game-state checks. Together they take 3.5 to 5% off the game's main
+  thread (about 0.5 to 0.6 ms a frame at Windfall, Dragon Roost and Outset village), but no frame-rate change was
+  measured, so they stay off for now. The debug server turns each on and off live, with a check mode: `envlight`,
+  `fastsend`, `fastinterp`, `fastpsq`, `fastmtx`.
+- `WWHD_CONTROLLER_PAUSE=0` turns off the controller pause; `WWHD_PORT_WORDING=0` the Switch wording
+  (`WWHD_PORT_WORDING_TRACE=1` logs each replaced text); `WWHD_DK_TEX_IDLE_SECONDS` sets how long an unused texture
+  is kept (300 seconds by default, 0 for never).
+- Debug server: `repeatdraw 0|1` switches the repeat-draw fast path live; `ctrlscreen` opens the controller pause on
+  demand. `perf_test.py toggle` takes a third arm (`--cmd-c`), and an arm can be several commands separated by `;`.
+- New log lines: `[controller]` (the pause and the controller screen), `[camera-distance]` (the camera's distances
+  as it changes style), `[hud]` (when the boost ring and the climb wheel show, and where).
+
 ## v0.3.0 (1 December 2026)
 
 ### Frame rate and smoothness

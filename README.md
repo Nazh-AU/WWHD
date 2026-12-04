@@ -24,17 +24,19 @@ here for anyone who'd like to try them and help test.
 > [ZeldaWWHDRecomp](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp). The recompiler, the runtime, the renderer
 > and the Switch 2 port are theirs; everything below is built on top of their work.
 
-## What's new in v0.3.0
+## What's new in v0.4.0
 
-- **Dynamic resolution by frame-rate tier:** lowers the 3D resolution only when the GPU alone keeps the game from the
-  next frame rate. Forbidden Woods: about 93 -> 120 fps (it settles at 900p).
-- **New Upscaler option:** Stretch, FSR 1 or SGSR (the default), for 720p, 900p and dynamic resolution.
-- **New defaults:** a fresh install starts at 1080p in handheld and docked, with dynamic resolution on and SGSR.
-  Saved settings keep what you chose.
-- **No more 5 ms shadow-sync stalls** (about one a minute before).
+- **A tap of Minus opens the map**, and **ZL / ZR change tabs** in the + menu.
+- **No crash after a long stay in the item menu**, and closing the settings menu with B no longer swings the sword.
+- **The game pauses when the controller goes** (on by default), and opens the system's controller screen.
+- **Shortcuts: Restart and Quit** (+ in the settings menu), greyed out for a moment so a double press can't quit.
+- **Switch wording:** messages written for the Wii U GamePad and Miiverse say what works on this port (on by default).
+- **Mods:** the boost ring and the climb wheel now show on the Switch, with a position setting; new **Camera
+  distance** and **Seamless landing** options (both off by default).
 
-v0.2.0 brought the end of poor sessions, the shadow flicker fix limited to Beedle's shop, resolution by name,
-Sharpening and no letterbox for the grappling hook.
+v0.3.0 brought dynamic resolution by frame-rate tier, the Upscaler option (SGSR by default), 1080p as the default
+in handheld too, and the end of the shadow-sync stalls. v0.2.0 brought the end of poor sessions, the shadow flicker
+fix limited to Beedle's shop, resolution by name, Sharpening and no letterbox for the grappling hook.
 
 The full list, with the numbers: [CHANGELOG-WWHD.md](CHANGELOG-WWHD.md).
 
@@ -72,7 +74,17 @@ The full list, with the numbers: [CHANGELOG-WWHD.md](CHANGELOG-WWHD.md).
   shadow work wait until the drawing has passed that point removes the flicker (the exact cause was never found).
   That wait does cost frame rate (Outset village ran 54 fps with it, 59 without), and a play check found the flicker
   only in Beedle's shop (not at Windfall at night, the Forsaken Fortress, Dragon Roost Cavern or the Forbidden Woods),
-  so since v0.2.0 the fix is on there only.
+  so since v0.2.0 the fix is on there only. Since v0.4.0 it is also on in the submarines, below deck on Tetra's
+  pirate ship and in the Islet of Steel, after the flicker showed up in a submarine.
+- **No crash after a long stay in the item menu** (v0.4.0). Leaving the + menu after a few minutes in it could crash
+  the game: the world's textures were thrown out after 75 seconds unseen, and bringing them all back in one frame
+  needed more memory blocks than the renderer could make. Unused textures are now kept for 5 minutes of real time,
+  and a frame with a lot to load shares larger blocks.
+- **Closing the settings menu doesn't press buttons in the game** (v0.4.0). B that closed the menu used to swing
+  Link's sword too. A button still held when the menu closes is now kept from the game until it is let go.
+- **Jump anywhere on L no longer jumps after the item menu** (v0.4.0). Changing tabs with L in the item menu made
+  Link jump as soon as the menu closed. The jump, the run/swim boost and the moon jump now react only to presses made
+  in play.
 - **No more poor sessions** (v0.2.0). Some starts ran worse for the whole session (Forbidden Woods at 75 to 79 fps
   instead of 91): two of the game's threads hand work to each other, and the waiting one kept losing the race for its
   turn. It is now handed its turn directly. Before: 3 of 6 starts poor; now 0 of 6.
@@ -84,7 +96,8 @@ The full list, with the numbers: [CHANGELOG-WWHD.md](CHANGELOG-WWHD.md).
 - **No letterbox while targeting, now working.** With "Letterbox while targeting" unticked in the Mods tab, the bars
   stay off for any targeting (enemies, people, signs, or holding L at nothing), including when the camera is moved
   with the right stick or you lock on mid-move, and (since v0.2.0) while aiming, launching or swinging on the
-  grappling hook. The camera's letterbox "shift" sound is muted with them. Cutscenes, events, scripted cameras and
+  grappling hook (since v0.4.0 also while hanging on it after a launch). The camera's letterbox "shift" sound is
+  muted with them. Cutscenes, events, scripted cameras and
   minigames keep their bars. The bow, hookshot and boomerang share the hook's aiming bars but are not tested yet.
 
 ### In-game visuals and frame rate
@@ -123,6 +136,20 @@ The full list, with the numbers: [CHANGELOG-WWHD.md](CHANGELOG-WWHD.md).
 - **Frame rate choice, saved.** 30, 40, 60, 120, 240 or true 60, chosen on the settings menu's Video tab and used from
   the next start.
 
+### Controls on the Switch
+
+- **A tap of Minus opens the map** (v0.4.0): the item menu opens straight on its MAP tab (the sea chart, or the
+  dungeon map in a dungeon). + still opens the items, and holding Minus still opens the settings menu.
+- **ZL and ZR change tabs** in the + menu (v0.4.0): previous and next (Items, MAP, Bottles), wrapping round.
+- **The game pauses when the controller goes** (v0.4.0, on by default). With no full controller connected for a
+  second (a single Joy-Con doesn't count), the game pauses, the sound goes quiet and the system's own controller
+  screen opens; connect a controller and close it to carry on. Link doesn't react to the A (or L + R) you close it
+  with.
+- **No accidental switch to the "GamePad" notice** (v0.4.0): ZL + ZR + Minus switches the picture only with developer
+  options shown or another controller choice.
+- **No Quit button on the file select screen** (v0.4.0): it never did anything on the Switch. B still goes back to
+  the title screen.
+
 ### Look
 
 - **Sharpening** (Video tab, v0.2.0): Off, Low, Medium or High. Crisper detail in the 3D world at any resolution,
@@ -141,9 +168,20 @@ The full list, with the numbers: [CHANGELOG-WWHD.md](CHANGELOG-WWHD.md).
 - **Night mode** (Video tab): a warm tint with less blue light for playing late. Its strength is on a slider in 10%
   steps; at 100% green is cut to 67% and blue to 28%. Saved, and never applied to screenshots or debug captures.
 - **Shortcuts** (press + in the menu): a small popup where each shortcut is a button. **Y** toggles Night mode (its
-  tile glows gold while it is on), **A** quits (press twice: the first press shows "Sure?" for 3 seconds), and **B**
-  closes it. Each tile shows the game's own HUD picture of its button, so it matches the rest of the game. The game
-  stays visible behind it, with no dimming.
+  tile glows gold while it is on), **A** restarts the game (back to the title screen), **+** quits to hbmenu, and
+  **B** closes it. Restart and Quit are greyed out for the first 1.5 seconds, so a quick double press of + can't
+  quit by accident (v0.4.0; Quit used to need two presses of A). Each tile shows the game's own HUD picture of its
+  button, so it matches the rest of the game. The game stays visible behind it, with no dimming.
+- **Switch wording** (Mods tab, on by default, v0.4.0): messages written for the Wii U GamePad, the Pro Controller
+  and Miiverse say what works on this port (press + for the items and the map, touch in handheld, the gyro aiming
+  setting, Miiverse has closed). English, French and Spanish; untick it to see the original texts.
+- **Camera distance** (Mods tab, off by default, v0.4.0): the normal camera up to twice as far from Link (1.0x to
+  2.0x), with a maximum distance so big rooms keep their own camera. It still comes in front of walls; targeting,
+  talking, aiming, sailing and cutscenes keep their own distances.
+- **Seamless landing** (Jump anywhere's options, off by default, v0.4.0): land with a direction held and Link runs on
+  without the landing stop. Big drops still roll or hurt.
+- **Stamina wheel position** (Climb any wall's and Run/swim speed's options, v0.4.0): the climb wheel and the boost
+  ring, now drawn on the Switch, go beside the magic meter (the default), beside Link, or above Link's head.
 - **Delete** for each save state slot (Saves tab): press twice to confirm (the first press shows "Sure?" for 3
   seconds). Handy for clearing a state that no longer loads, for example one saved with old settings.
 - **Quick doors and Fast scene changes: 2x or 4x** (Mods tab). 4x was the only speed before and could feel rushed;
@@ -170,12 +208,14 @@ under a `[dev]` line:
 | `WWHD_CORE45=0` | The shader compiler's use of cores 4 and 5. |
 | `WWHD_DK_WORKER_SYNC=0` | The start-up wait for the shader compiler (the start-up crash can come back). |
 | `WWHD_QUIT_LOADER=0` | The return to hbmenu (Quit closes the game instead). |
-| `WWHD_SHADOW_RSYNC=0` | The shadow flicker fix's wait off everywhere, Beedle's shop included (the flicker comes back there). Without the line it is on in Beedle's shop only. |
+| `WWHD_SHADOW_RSYNC=0` | The shadow flicker fix's wait off everywhere, Beedle's shop included (the flicker comes back there). Without the line it is on in Beedle's shop, the submarines, below deck on Tetra's ship and the Islet of Steel only. |
 | `WWHD_SHADOW_RSYNC=1` | That wait on everywhere, as before v0.2.0 (costs frame rate). |
 | `WWHD_SHADOW_SYNC=0` | The other half of the shadow flicker fix off. |
 | `WWHD_UBO_HANDOFF=0` | The poor-session fix off (poor sessions can come back). |
 | `WWHD_DK_ASYNC_COPY=1` | The vertex copy helper thread back on. |
 | `WWHD_DK_REPEAT_DRAW=1` | The repeat-draw fast path on (off by default, still being tested). |
+| `WWHD_CONTROLLER_PAUSE=0` | The pause when no controller is connected. |
+| `WWHD_PORT_WORDING=0` | The Switch wording (the original Wii U texts; the Mods tab's checkbox does the same). |
 
 More testing and developer options, and the details behind each change, are in
 [docs/local-changes.md](docs/local-changes.md).
@@ -183,7 +223,7 @@ More testing and developer options, and the details behind each change, are in
 ## Status
 
 **Testing.** It plays well on my console, but it needs more people and more hours on it. Expect bugs. Latest
-version: v0.3.0 ([CHANGELOG-WWHD.md](CHANGELOG-WWHD.md)).
+version: v0.4.0 ([CHANGELOG-WWHD.md](CHANGELOG-WWHD.md)).
 
 Known issues:
 
@@ -192,6 +232,7 @@ Known issues:
 - The full debug capture (both sticks, a developer option, off by default) can crash the game. Don't use it for now.
 - Spinning the camera and then targeting can pull the camera in slightly (also happens without this fork's changes).
 - With Link pressed hard against a wall, the camera can skip a little (likely the game's own camera collision).
+- With Camera distance on, the camera doesn't quite go back out to the set distance after targeting.
 
 ## What you need
 
