@@ -24,7 +24,7 @@ here for anyone who'd like to try them and help test.
 > [ZeldaWWHDRecomp](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp). The recompiler, the runtime, the renderer
 > and the Switch 2 port are theirs; everything below is built on top of their work.
 
-## What's new in v0.4.0
+## Coming in v0.4.0
 
 - **A tap of Minus opens the map**, and **ZL / ZR change tabs** in the + menu.
 - **No crash after a long stay in the item menu**, and closing the settings menu with B no longer swings the sword.
@@ -229,7 +229,7 @@ More testing and developer options, and the details behind each change, are in
 ## Status
 
 **Testing.** It plays well on my console, but it needs more people and more hours on it. Expect bugs. Latest
-version: v0.4.0 ([CHANGELOG-WWHD.md](CHANGELOG-WWHD.md)).
+version: v0.3.0 ([CHANGELOG-WWHD.md](CHANGELOG-WWHD.md)).
 
 Known issues:
 
