@@ -118,6 +118,10 @@ otherwise. Your numbers will differ by spot and by session.
 - Debug server: `repeatdraw 0|1` switches the repeat-draw fast path live; `ctrlscreen` opens the controller pause on
   demand; `dockedvrr 0|1|2` switches docked 90 fps live (not saved). `perf_test.py toggle` takes a third arm
   (`--cmd-c`), and an arm can be several commands separated by `;`.
+- Debug server: `hittrace rec N` records N frames one by one around a fight (frame and thread times, logic steps and how many
+  the game's hit-stop held, texture uploads, shaders, file reads, sound voices, buttons); `tools/switch/hittrace.py`
+  records and analyses it. It showed that the freeze on a finishing blow is the game's own hit-stop (6 logic
+  steps, 200 ms), not a loading stall.
 - **Screenshots and captures after a restart no longer crash (likely).** The developer options' screenshot and full
   capture write their pictures on a thread of their own, which was left behind when the game quit or restarted. A
   later session started by the debug server's restart could then crash at its first capture. Both threads now end
