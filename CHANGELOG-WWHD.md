@@ -118,6 +118,10 @@ otherwise. Your numbers will differ by spot and by session.
 - Debug server: `repeatdraw 0|1` switches the repeat-draw fast path live; `ctrlscreen` opens the controller pause on
   demand; `dockedvrr 0|1|2` switches docked 90 fps live (not saved). `perf_test.py toggle` takes a third arm
   (`--cmd-c`), and an arm can be several commands separated by `;`.
+- **Screenshots and captures after a restart no longer crash (likely).** The developer options' screenshot and full
+  capture write their pictures on a thread of their own, which was left behind when the game quit or restarted. A
+  later session started by the debug server's restart could then crash at its first capture. Both threads now end
+  with the game (`[quit] screenshot writer` and `[quit] capture writer` in the log).
 - New log lines: `[controller]` (the pause and the controller screen), `[camera-distance]` (the camera's distances
   as it changes style), `[hud]` (when the boost ring and the climb wheel show, and where), `[letterbox] item scene
   bars removed` (an item scene's bars, with the camera mode and Link's status).
