@@ -101,6 +101,11 @@ otherwise. Your numbers will differ by spot and by session.
   camera and looking around in the boat.
 - **New: Seamless landing** (with Jump anywhere's options, off by default). Land with a direction held and Link runs
   on at the speed he had in the air, without the landing stop. Big drops still roll or hurt.
+- **New: Finishing blow pause** (Mods tab, Gameplay; **on by default with Off**). The
+  game freezes for 200 ms when a blow defeats an enemy, its own hit-stop. At a high frame rate this looked like a
+  stutter, so by default there is now no freeze on a kill. Short keeps at most 67 ms; Original is the game's
+  200 ms. Ordinary hits (33 ms), bosses, the Darknut's armour and the Ice Arrow keep their own pause. The same at
+  every frame rate.
 
 ### For testers and developers
 
