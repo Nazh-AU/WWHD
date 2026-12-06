@@ -56,6 +56,11 @@ otherwise. Your numbers will differ by spot and by session.
   no trip through hbmenu), **+** quits to hbmenu, **Y** turns Night mode on or off, **B** closes. Restart and Quit
   are greyed out for the first 1.5 seconds, so a quick double press of + can't quit by accident; after that, one
   press does it (the "Sure?" step is gone).
+- **Hold + and Minus together for 2 seconds to quit** to hbmenu, from anywhere: in play, in the item menu or in the
+  settings menu (not during Prepare graphics). It runs the same shutdown as Quit Game. While both are held neither
+  reaches the game or the menus (no item menu, no map, no settings menu), and letting go before 2 seconds does
+  nothing. + or Minus pressed on its own works as before; it reaches the game about a tenth of a second later,
+  while the port waits to see whether the other one follows. Listed in the Changes tab.
 - **The game pauses when the controller goes** (on by default). If no full controller is connected for a second
   (Joy-Cons taken off, the Pro Controller switched off; a single Joy-Con doesn't count as a full controller), the
   game pauses, the sound goes quiet and the system's own controller screen opens. Connect a controller and close the
