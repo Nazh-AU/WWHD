@@ -31,6 +31,9 @@ otherwise. Your numbers will differ by spot and by session.
   appeared when Link held up an item that does nothing there (X with a Chu jelly), opened, drank from or caught
   something with a bottle, or set out or threw bait. These item scenes now stay without bars. Real cutscenes, the
   Wind Waker and ship warps keep theirs.
+- **No more getting stuck on Quit Game in the settings menu.** Down at the end of a list jumped to Quit Game, Up from
+  there went to the tabs, and Down from the tabs went back to Quit Game. Now Down stops at the last item, Right moves
+  to Quit Game, and Up or Left from Quit Game goes back to the item you came from. Down from the tabs enters the page.
 
 ### Wording
 
