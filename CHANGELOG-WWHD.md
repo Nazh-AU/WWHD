@@ -121,13 +121,14 @@ otherwise. Your numbers will differ by spot and by session.
 
 ### For testers and developers
 
-- **Five main-thread speed-ups behind `[dev]` switches, all off by default:** `WWHD_INTERP_ENVLIGHT=1` (in-between
-  frames reuse the game step's light settings), `WWHD_FAST_SEND=1` (cheaper messages between the game's threads),
-  `WWHD_FAST_INTERP=1` (cheaper frame-blending bookkeeping), `WWHD_FAST_PSQ=1` and `WWHD_FAST_MTX=1` (faster
-  translated maths). Each passed its picture and game-state checks. Together they take 3.5 to 5% off the game's main
-  thread (about 0.5 to 0.6 ms a frame at Windfall, Dragon Roost and Outset village), but no frame-rate change was
-  measured, so they stay off for now. The debug server turns each on and off live, with a check mode: `envlight`,
-  `fastsend`, `fastinterp`, `fastpsq`, `fastmtx`.
+- **Five main-thread speed-ups, on by default:** in-between frames reuse the game step's light settings, cheaper
+  messages between the game's threads, cheaper frame-blending bookkeeping, and faster translated maths (paired
+  singles and matrices). Each passed its picture and game-state checks again before the switch (0 differences in
+  their check modes; lockstep pictures within the runs' noise, game state identical). Together they take 4 to 5% off
+  the game's main thread (about 0.5 to 0.6 ms a frame at Windfall, Dragon Roost and Outset village). The frame rate
+  in those places doesn't change yet; the time saved is headroom. Each can still be turned off under `[dev]`:
+  `WWHD_INTERP_ENVLIGHT=0`, `WWHD_FAST_SEND=0`, `WWHD_FAST_INTERP=0`, `WWHD_FAST_PSQ=0`, `WWHD_FAST_MTX=0`. The debug
+  server switches each live, with a check mode: `envlight`, `fastsend`, `fastinterp`, `fastpsq`, `fastmtx`.
 - `WWHD_CONTROLLER_PAUSE=0` turns off the controller pause; `WWHD_PORT_WORDING=0` the Switch wording
   (`WWHD_PORT_WORDING_TRACE=1` logs each replaced text); `WWHD_DK_TEX_IDLE_SECONDS` sets how long an unused texture
   is kept (300 seconds by default, 0 for never). `WWHD_DOCKED_VRR=0` keeps docked 120 fps on the old steady
