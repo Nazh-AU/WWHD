@@ -6,7 +6,7 @@ changelog (ZeldaWWHDRecomp), kept as it comes with each upstream sync.
 Frame rates below were measured in handheld on one Switch 2, at 1080p with the 120 fps setting, unless a line says
 otherwise. Your numbers will differ by spot and by session.
 
-## v0.4.0 (not released yet)
+## v0.4.0 (6 December 2026)
 
 ### Fixes
 
