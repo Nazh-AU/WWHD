@@ -7,8 +7,10 @@
 leaves the PC: the pack is derived from the game and is for the player's own console only.
 
   hdpack.py trial --tools DIR --work DIR [--gpu N]
-      the card check: the upscaler once on a picture this script draws (no game data), timed. Prints one JSON line:
-      ok, device (the Vulkan device ncnn used), seconds, the estimate for the whole pack in minutes.
+      the device check: the upscaler on a picture this script draws (no game data), timed, on every Vulkan device it
+      lists (a graphics card or built-in graphics); the fastest that works is kept. Prints one JSON line: ok, gpu
+      (the device number to give build), device (its name), seconds, the estimate for the whole pack in minutes,
+      and each device tried.
   hdpack.py build --game CONTENT --tools DIR --work DIR --out DIR [--gpu N] [--rebuild]
       the pack: extract (extract.py, particles.py) -> upscale (model A, 2x; sw2upscale.runner) -> colour match ->
       quick checks (sw2upscale.audit) -> which textures go in (wwhd_packspec.py) -> channel order -> DDS (texconv;
@@ -19,7 +21,8 @@ leaves the PC: the pack is derived from the game and is for the player's own con
 --tools holds what setup downloads and builds: realesrgan/realesrgan-ncnn-vulkan.exe and realesrgan/models/ (the
 official Real-ESRGAN release), texconv/texconv.exe (the official DirectXTex release), texdump/texdump.exe (built
 from wwhd/texdump.cpp with the runtime's own AddrLib). --gpu N picks a Vulkan device (default: the program's own
-choice). There is no CPU mode: the official realesrgan-ncnn-vulkan has none (-g -1 is "invalid gpu device").
+choice; setup passes the one the trial kept). Any Vulkan device will do, integrated graphics included; there is no
+CPU path (the official realesrgan-ncnn-vulkan has none: -g -1 is "invalid gpu device").
 """
 import argparse
 import csv
@@ -82,48 +85,56 @@ def trial_picture(w, h):
     return np.clip(rgb, 0, 255).astype(np.uint8)
 
 
-def run_once(exe, models, src, dst, gpu):
+TRIAL_TIMEOUT_S = 180  # one trial run on one device (a hung driver must not hold setup for long)
+
+
+def run_once(exe, models, src, dst, gpu, timeout=600):
     cmd = [exe, "-i", src, "-o", dst, "-n", "realesr-animevideov3-x2", "-s", "2", "-m", models, "-f", "png"]
     if gpu is not None:
         cmd += ["-g", str(gpu)]
     os.makedirs(dst, exist_ok=True)  # (a folder that does not exist is taken for a file name)
     t0 = time.time()
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        return False, 600.0, "timed out"
+        return False, float(timeout), "timed out"
+    except OSError as e:
+        return False, 0.0, str(e)
     return r.returncode == 0, time.time() - t0, (r.stderr or "") + (r.stdout or "")
 
 
-def trial(a):
-    t = tool_paths(a.tools)
-    base = os.path.join(a.work, "trial")
-    shutil.rmtree(base, ignore_errors=True)
-    out = dict(ok=False, device="", seconds=0.0, mpx_per_s=0.0, startup_s=0.0, estimate_min=0)
-    # a tiny picture times the program's start; a bigger one its speed (bigger again on a fast card, so the
-    # difference is long enough to measure)
+def vulkan_devices(log):
+    """The Vulkan devices the upscaler lists as it starts ("[0 NVIDIA GeForce RTX 5090]  queueC=..."): every one
+    ncnn found, integrated graphics included, as (number, name) in its order."""
+    seen = {}
+    for num, name in re.findall(r"^\[(\d+) ([^\]]+)\]", log, re.M):
+        seen.setdefault(int(num), name.strip())
+    return sorted(seen.items())
+
+
+def last_line(log):
+    return (log.strip().splitlines() or ["no result"])[-1][:200]
+
+
+def trial_device(run, base, gpu):
+    """The trial on one device: a tiny picture times the program's start, a bigger one its speed (bigger again on a
+    fast device, so the difference is long enough to measure). run(src, dst, gpu) -> (ok, seconds, log).
+    Returns {ok, seconds, startup_s, mpx_per_s, estimate_s} or {ok: False, error}."""
     sizes = {"small": 32, "big": 512, "bigger": 1536}
     times = {}
     for name, n in sizes.items():
         if name == "bigger" and times["big"] - times["small"] > 1.5:
             break
         src, dst = os.path.join(base, name, "in"), os.path.join(base, name, "out")
-        os.makedirs(src)
+        os.makedirs(src, exist_ok=True)
         Image.fromarray(trial_picture(n, n), "RGB").save(os.path.join(src, "t.png"))
-        ok, secs, log = run_once(t["exe"], t["models"], src, dst, a.gpu)
-        dev = re.findall(r"\[(\d+) ([^\]]+)\]", log)
-        if dev and not out["device"]:
-            out["device"] = dev[0][1].strip()
+        ok, secs, log = run(src, dst, gpu)
         res = os.path.join(dst, "t.png")
         if not ok or not os.path.exists(res) or Image.open(res).size != (2 * n, 2 * n):
-            out["error"] = (log.strip().splitlines() or ["no result"])[-1][:200]
-            print(json.dumps(out))
-            return 1
+            return dict(ok=False, error=last_line(log))
         px = np.array(Image.open(res).convert("RGB")).astype(np.float32)
         if px.std() < 5:  # (a broken driver can give a black or flat picture)
-            out["error"] = "the result is blank"
-            print(json.dumps(out))
-            return 1
+            return dict(ok=False, error="the result is blank")
         times[name] = secs
     startup = times["small"]
     last = "bigger" if "bigger" in times else "big"
@@ -131,11 +142,64 @@ def trial(a):
     rate = (sizes[last] ** 2) / 1e6 / work
     batches = 1542 // BATCH + 1
     est = startup * batches + WORK_MPX / rate + OVERHEAD_S
-    out.update(ok=True, seconds=round(times[last], 2), startup_s=round(startup, 2), mpx_per_s=round(rate, 3),
-               estimate_min=int(est / 60) + 1)
+    return dict(ok=True, seconds=round(times[last], 2), startup_s=round(startup, 2), mpx_per_s=round(rate, 3),
+                estimate_s=est)
+
+
+def trial(a, run=None):
+    """Setup's device check. The upscaler runs on any Vulkan device (a graphics card or the processor's built-in
+    graphics); the official release has no CPU path (-g -1 is "invalid gpu device"). So: list the Vulkan devices,
+    try the trial on each (only --gpu N when given), and keep the one with the shortest estimate. Prints one JSON line:
+    ok, gpu (the device number for build --gpu), device (its name), seconds, mpx_per_s, estimate_min, devices (each
+    one tried: gpu, device, ok, error or estimate_min) and, when not ok, reason ("no-vulkan": no device found;
+    "failed": none worked) and error."""
+    t = tool_paths(a.tools)
+    no_exe = run is None and not os.path.exists(t["exe"])
+    if run is None:
+        def run(src, dst, gpu):
+            return run_once(t["exe"], t["models"], src, dst, gpu, TRIAL_TIMEOUT_S)
+    base = os.path.join(a.work, "trial")
     shutil.rmtree(base, ignore_errors=True)
-    print(json.dumps(out))
-    return 0
+    out = dict(ok=False, gpu=None, device="", seconds=0.0, mpx_per_s=0.0, startup_s=0.0, estimate_min=0, devices=[])
+
+    def done(code):
+        shutil.rmtree(base, ignore_errors=True)
+        print(json.dumps(out))
+        return code
+
+    # the device list: the upscaler prints it as it starts, whatever happens after (a tiny picture, the program's
+    # own choice of device)
+    src, dst = os.path.join(base, "list", "in"), os.path.join(base, "list", "out")
+    os.makedirs(src)
+    Image.fromarray(trial_picture(32, 32), "RGB").save(os.path.join(src, "t.png"))
+    _, _, log = run(src, dst, None)
+    devices = vulkan_devices(log)
+    if a.gpu is not None:
+        devices = [d for d in devices if d[0] == a.gpu] or [(a.gpu, "")]
+    if not devices:
+        # (a program that hung or did not start says nothing about the devices)
+        out.update(reason="failed" if no_exe or log in ("timed out", "") else "no-vulkan",
+                   error=last_line(log))
+        return done(1)
+    best = None
+    for num, name in devices:
+        r = trial_device(run, os.path.join(base, "gpu%d" % num), num)
+        entry = dict(gpu=num, device=name, ok=r["ok"])
+        if r["ok"]:
+            entry["estimate_min"] = int(r["estimate_s"] / 60) + 1
+            if best is None or r["estimate_s"] < best[2]["estimate_s"]:
+                best = (num, name, r)
+        else:
+            entry["error"] = r["error"]
+        out["devices"].append(entry)
+    if best is None:
+        errs = ["%s: %s" % (d["device"] or "device %d" % d["gpu"], d["error"]) for d in out["devices"]]
+        out.update(reason="failed", error="; ".join(errs)[:400])
+        return done(1)
+    num, name, r = best
+    out.update(ok=True, gpu=num, device=name, seconds=r["seconds"], startup_s=r["startup_s"],
+               mpx_per_s=r["mpx_per_s"], estimate_min=int(r["estimate_s"] / 60) + 1)
+    return done(0)
 
 
 # ---------------------------------------------------------------------------------------------------------- build

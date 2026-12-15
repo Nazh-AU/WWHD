@@ -13,7 +13,8 @@ them here (`test_hdpack.py` checks it).
    (the effects' sprites in `Common/Particle/Particle.szs`), keyed as the runtime keys them (`wwhd/texdump.cpp`,
    built by setup with the runtime's own address library).
 2. **Upscale** at 2x with realesr-animevideov3 (model A), colour and alpha apart (`sw2upscale/runner.py`), through
-   the official realesrgan-ncnn-vulkan (any graphics card with a working Vulkan driver; the program has no CPU mode).
+   the official realesrgan-ncnn-vulkan (any graphics chip with a working Vulkan driver, built-in graphics included; the
+   program has no CPU path).
 3. **Match colours** to the originals (`sw2upscale/colourmatch.py`, `wwhd/bulk.py`).
 4. **Quick checks** (`sw2upscale/audit.py`) and the pack rules (`wwhd/wwhd_packspec.py`): noise patterns and thin
    strokes that change colour keep the original.
@@ -25,8 +26,10 @@ them here (`test_hdpack.py` checks it).
 Every texture's result is stamped (`stamps.json` in the work folder: the original's bytes, the model, the scale,
 the settings), so a second run only redoes what changed or was interrupted. `--rebuild` starts over.
 
-`hdpack.py trial` is setup's card check: the upscaler on a picture the script draws (no game data), timed twice
-(a tiny one for the program's start, a bigger one for its speed), giving the estimate setup shows.
+`hdpack.py trial` is setup's device check: the upscaler on a picture the script draws (no game data), timed twice
+(a tiny one for the program's start, a bigger one for its speed), on every Vulkan device the upscaler lists (a
+graphics card or the processor's built-in graphics). The fastest that works is kept, and setup passes its number to
+`build --gpu`; with none, setup says why and skips.
 
 ## Folders (all under `build/`, never in git)
 

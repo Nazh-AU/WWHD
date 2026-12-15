@@ -226,7 +226,7 @@ function Invoke-HdPython([string[]]$arguments) {
 }
 
 function Invoke-HdTrial([string]$hdTools, [string]$hdWork, $gpu) {
-    # the card check: hdpack.py trial; returns its JSON as an object, or $null
+    # the device check: hdpack.py trial; returns its JSON as an object, or $null
     $a = @('trial', '--tools', $hdTools, '--work', $hdWork)
     if ($null -ne $gpu) { $a += @('--gpu', [string]$gpu) }
     Push-Location $Root
@@ -304,21 +304,35 @@ function Make-HdTextures([string]$hdOut, [string]$hdWork, [string]$hdTools) {
         if ((Dkp-Bash $cmd) -ne 0 -or -not (Test-Path $texdump)) { Warn 'HD textures skipped: texdump did not build (see above)'; return $false }
     }
 
-    # the card check
+    # the device check
     $cards = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | ForEach-Object { $_.Name + ' (driver ' + $_.DriverVersion + ')' })
     if ($cards.Count) { Note ('graphics: ' + ($cards -join '; ')) }
-    # (no CPU mode: the official realesrgan-ncnn-vulkan has none; -g -1 is refused as "invalid gpu device")
-    $gpu = $null
-    Note 'trial run on the graphics card...'
+    # The upscaler runs on any Vulkan device, built-in graphics included; hdpack.py trial tries each one and keeps the
+    # fastest that works. (No CPU path: the official realesrgan-ncnn-vulkan has none; -g -1 is "invalid gpu device".)
+    Note 'trial run on each Vulkan graphics device of this PC...'
     $trial = Invoke-HdTrial $hdTools $hdWork $null
+    if ($trial -and $trial.devices) {
+        foreach ($d in @($trial.devices)) {
+            $n = if ($d.device) { $d.device } else { 'device ' + $d.gpu }
+            if ($d.ok) { Note ($n + ': works (about ' + $d.estimate_min + ' minutes)') }
+            else { Note ($n + ': did not work (' + $d.error + ')') }
+        }
+    }
     if (-not ($trial -and $trial.ok)) {
-        $why = if ($trial -and $trial.error) { $trial.error } else { 'no result' }
-        Warn ('the trial run on the graphics card did not work (' + $why + '): HD textures skipped.')
-        Note 'The upscaler needs a graphics card with a working Vulkan driver; updating the graphics driver may help.'
+        if ($trial -and $trial.reason -eq 'no-vulkan') {
+            Warn 'HD textures skipped: no Vulkan graphics device was found on this PC.'
+            Note 'The upscaler runs on any graphics chip with a Vulkan driver, the processor''s built-in graphics too.'
+            Note 'Installing the latest graphics driver from the chip''s maker (Intel, AMD or NVIDIA) usually adds Vulkan.'
+        } else {
+            $why = if ($trial -and $trial.error) { $trial.error } else { 'no result' }
+            Warn ('HD textures skipped: the trial run did not work on any graphics device here (' + $why + ').')
+            Note 'Installing the latest graphics driver from the chip''s maker (Intel, AMD or NVIDIA) may help.'
+        }
         Note 'Then run: setup.bat -HdOnly'
         return $false
     }
-    Ok ('the trial run works on ' + $trial.device + ' (' + $trial.seconds + ' s)')
+    $gpu = $trial.gpu
+    Ok ('using ' + $trial.device + ' (trial run ' + $trial.seconds + ' s)')
     Say ('  Estimate on this PC: about ' + $trial.estimate_min + ' minutes; about 250 MB on the SD card, and about 2 GB')
     Say '  here while it runs. You can stop with Ctrl+C and run setup.bat -HdOnly later: finished textures are kept.'
     $yes = [bool]$Hd -or (Ask-YesNo 'Make the HD textures now?')
@@ -628,8 +642,8 @@ if problems and any(problems):
     Say '  The first time, the console prepares the graphics as you play, so expect some stutter at first.'
     if ($hdMade) {
         Say '  HD textures: they are in build\sd too (switch\wwhd\hd2d\2x), so they go to the card with the rest. In the'
-        Say '  game, turn them on in the settings menu (Minus, Video tab, HD 2D art: 2x). After a later run, crc.txt in'
-        Say '  that folder lists every file with its checksum, so you can copy only the files that changed.'
+        Say '  game, hold Minus for half a second to open the settings menu, then Video tab, HD 2D art: 2x. After a later'
+        Say '  run, crc.txt in that folder lists every file with its checksum, so you can copy only the files that changed.'
     }
     Say '  These files contain the game: they are for your own console only. Do not share them.'
 } catch {
