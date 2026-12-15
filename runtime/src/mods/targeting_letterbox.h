@@ -21,7 +21,7 @@ struct Context {
 // users have other types (death 9, ship warp 0x0E, the thrown bottle's camera 6): they keep their bars.
 // (local, 2026-12-10) The Wind Waker: raising the baton and conducting (procTact's start, 023E984C: status1 0x1) calls
 // StartEventCamera with type 0x0C and no parameter at all, the same default trim 2, and the bars grew in the same way
-// (Tyson's play report, 9 Dec). It is Link's item scene too. What a song then does (wind change, the Ballad of Gales
+// (the owner's play report, 9 Dec). It is Link's item scene too. What a song then does (wind change, the Ballad of Gales
 // warp, the Command Melody, the sages' songs) runs as an event (event 1 or the event manager's camera): bars kept.
 constexpr uint32_t kActorEventCamera = 0x20000000;
 constexpr uint32_t kItemSceneCameraType = 0x12;

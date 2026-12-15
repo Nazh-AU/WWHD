@@ -7,8 +7,7 @@ packages), in an environment built from scratch: no bash, MSYS2, Docker, or anyt
 usage: python3 -I tools/switch/build_switch.py [--devkitpro DIR] [--icon PATH] [--name NAME]
   --devkitpro   a pinned toolchain folder (fetch.py prints it); default: fetch.py's in WWHD_TOOLCHAIN_DIR (the
                 installers' work folder) or build/toolchain, fetched if missing
-  --icon        the NRO's icon: an image or a game folder (default: the title-screen logo from WWHD_GAME_DIR's game,
-                else build/sd's or Rom's; make_icon.py); without one, devkitPro's default icon
+  --icon        ignored (accepted for old commands): the NRO's icon is always cmake/nro_icon.jpg
   --name        the name on the HOME screen (default: Wind Waker HD)
 Needs build/gen (tools/recomp/recomp.py). WWHD_JOBS: parallel compiles (default: half the processors).
 """
@@ -103,31 +102,6 @@ def pinned_toolchain(arg):
     return out.stdout.strip().splitlines()[-1]
 
 
-def nro_icon(icon_src):
-    """build/nro_icon.jpg from --icon or the game's files (make_icon.py), or "" for devkitPro's default icon"""
-    icon = os.path.join(ROOT, "build", "nro_icon.jpg")
-    if not icon_src:
-        for c in [os.environ.get("WWHD_GAME_DIR", ""), os.path.join(ROOT, "build", "sd", "switch", "wwhd", "game")] + \
-                 sorted(glob.glob(os.path.join(ROOT, "Rom", "Decrypted", "*"))) + [os.path.join(ROOT, "Rom")]:
-            if c and os.path.isdir(os.path.join(c, "meta")):
-                icon_src = c
-                break
-    if os.path.exists(icon):
-        os.remove(icon)
-    if not icon_src:
-        print("build_switch.py: no game files for the icon (--icon PATH, or WWHD_GAME_DIR); the NRO gets the default"
-              " icon", file=sys.stderr)
-        return ""
-    os.makedirs(os.path.dirname(icon), exist_ok=True)
-    rc = subprocess.call([sys.executable, os.path.join(ROOT, "tools", "switch", "forwarder", "make_icon.py"),
-                          icon_src, icon])
-    if rc != 0 or not os.path.isfile(icon):
-        print("build_switch.py: no NRO icon (making it from %s needs Pillow); the NRO gets the default icon" % icon_src,
-              file=sys.stderr)
-        return ""
-    return icon
-
-
 def future_dates_to_now():
     """Source files dated in the future (a zip's local-time dates read in an earlier time zone, a wrong clock) get
     the current time: newer than build.ninja for ever, they make ninja re-run CMake until it gives up ("manifest
@@ -180,8 +154,11 @@ def main(argv=None):
     os.chdir(ROOT)
     if not glob.glob(os.path.join("build", "gen", "code_*.c")):
         fail("build/gen is missing: run python3 tools/recomp/recomp.py game/code/cking.rpx build/gen first")
-    if a.icon and not os.path.exists(a.icon):
-        fail("icon file not found: " + a.icon)
+    if a.icon:
+        print("build_switch.py: --icon / WWHD_ICON ignored: the NRO's icon is always cmake/nro_icon.jpg", file=sys.stderr)
+    old_icon = os.path.join("build", "nro_icon.jpg")  # an icon made from the game's files by an older version
+    if os.path.exists(old_icon):
+        os.remove(old_icon)
     dkp = pinned_toolchain(a.devkitpro)
     with open(os.path.join(dkp, "toolchain.json")) as f:
         print("build_switch.py: devkitPro toolchain %s (%s)" % (json.load(f)["id"], dkp), flush=True)
@@ -202,7 +179,6 @@ def main(argv=None):
                 os.remove(path)
     cpus = os.cpu_count() or 2
     jobs = os.environ.get("WWHD_JOBS") or str(max(1, cpus // 2))
-    icon = nro_icon(a.icon)
     configure = [python_tool("cmake"), "-S", ".", "-B", build_dir, "-G", "Ninja",
                  "-DCMAKE_MAKE_PROGRAM=" + python_tool("ninja").replace("\\", "/"),
                  "-DCMAKE_TOOLCHAIN_FILE=" + toolchain_file,
@@ -214,7 +190,6 @@ def main(argv=None):
                  # training build (WWHD_PGO=GEN, with the players' compiler; issue #90)
                  "-DWWHD_PGO=" + pgo_mode(),
                  "-DWWHD_NACP_NAME=" + a.name,
-                 "-DWWHD_NRO_ICON=" + icon.replace("\\", "/"),
                  "-DPython3_EXECUTABLE=" + sys.executable.replace("\\", "/")]
     if pgo_mode() == "USE":
         configure.append("-DWWHD_PGO_DIR=" + os.path.abspath(os.environ["WWHD_PGO_DIR"]).replace("\\", "/"))

@@ -372,16 +372,14 @@ macro(switch_port_executable)
       nx_generate_nacp(OUTPUT "${WWHD_NACP_FILE}" NAME "${_nacp_name}" AUTHOR "centollOS & PalindromicBreadLoaf" VERSION "${_nacp_version}")
     endif()
 
-    # The icon: a finished 256x256 JPEG that tools/switch/build.sh made on the host (-DWWHD_NRO_ICON); without it
-    # the NRO uses the committed Wind Waker HD icon at cmake/nro_icon.jpg
-    set(WWHD_ICON_ARG "")
-    if(WWHD_NRO_ICON AND EXISTS "${WWHD_NRO_ICON}")
-      set(WWHD_ICON_ARG ICON "${WWHD_NRO_ICON}")
-    elseif(EXISTS "${CMAKE_SOURCE_DIR}/cmake/nro_icon.jpg")
-      set(WWHD_ICON_ARG ICON "${CMAKE_SOURCE_DIR}/cmake/nro_icon.jpg")
+    # The icon (hbmenu): always the committed WWHD icon, cmake/nro_icon.jpg (256x256 baseline JPEG), however the
+    # NRO is built (build.sh, build_switch.py, make_sd.py, a plain cmake). No icon is made from the game's files.
+    set(WWHD_NRO_ICON_FILE "${CMAKE_SOURCE_DIR}/cmake/nro_icon.jpg")
+    if(NOT EXISTS "${WWHD_NRO_ICON_FILE}")
+      message(FATAL_ERROR "the NRO icon is missing: ${WWHD_NRO_ICON_FILE}")
     endif()
 
-    nx_create_nro(wwhd NACP "${WWHD_NACP_FILE}" ${WWHD_ICON_ARG} OUTPUT ${WWHD_NRO_OUTPUT})
+    nx_create_nro(wwhd NACP "${WWHD_NACP_FILE}" ICON "${WWHD_NRO_ICON_FILE}" OUTPUT ${WWHD_NRO_OUTPUT})
   endif()
   switch_pgo_configure()  # (this fork) cmake/SwitchPgo.cmake: after all the target's sources are known
 endmacro()
