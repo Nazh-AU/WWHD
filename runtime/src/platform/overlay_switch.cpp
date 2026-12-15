@@ -449,7 +449,7 @@ void tab_picture() {
         // (v0.5.0 trial) HD world textures: upscaled 3D world textures (ground, buildings, characters, props) from the
         // packs' 3d folders, a choice apart from the 2D art's; Off by default, a size greyed out while its 3d folder is
         // empty; switches live. Saved as switchHd2d3d ("0", "2" or "4"). 4x only with developer options (or while it
-        // is the setting): on the console it looked no different from 2x for about four times the memory (Tyson, 7 Dec)
+        // is the setting): on the console it looked no different from 2x for about four times the memory (the owner, 7 Dec)
         const int cur = gfxsw::hd2d_3d(), files2 = gfxsw::hd2d_pack_3d_files(2), files4 = gfxsw::hd2d_pack_3d_files(4);
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("HD world textures (trial):");

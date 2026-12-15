@@ -6,6 +6,17 @@ changelog (ZeldaWWHDRecomp), kept as it comes with each upstream sync.
 Frame rates below were measured in handheld on one Switch 2, at 1080p with the 120 fps setting, unless a line says
 otherwise. Your numbers will differ by spot and by session.
 
+## Unreleased (hdpack-setup branch)
+
+### Setup
+
+- **New: HD textures in setup (optional step 7).** After the build, setup can make the HD 2D art pack (menus, map,
+  icons, HUD, on-screen text and 2D effects at twice the resolution) on your PC from your own game files: it
+  downloads the upscaler (Real-ESRGAN) and texconv from their official releases, runs a trial on a test picture,
+  shows how long it would take on your PC and asks. It needs a graphics card with a working Vulkan driver (about 3
+  minutes on an RTX 5090). The pack goes into `build\sd\switch\wwhd\hd2d\2x` with the rest. A later run only redoes
+  what changed. `setup.bat -HdOnly` makes it for a build you already have; `-NoHd` leaves it out.
+
 ## v0.5.0 (15 December 2026)
 
 HD packs aren't included with the port: they are made from the game's own pictures. A future update's setup can
