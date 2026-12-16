@@ -41,6 +41,7 @@ void pad_play_rules(input::PadState& p) {
         gen = g;
     }
     const uint32_t before = p.buttons;
+    aim_controls_pad(p);  // (this fork) Aim with L: the L input before the rules below take it out in play
     p.buttons = input_map::play_buttons(m, p.buttons, in_play);
     // debug: WWHD_PLAY_RULES_LOG=1 logs each change of what the rules hold back
     static const bool log = getenv("WWHD_PLAY_RULES_LOG") != nullptr;
