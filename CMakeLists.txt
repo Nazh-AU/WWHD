@@ -1641,6 +1641,10 @@ add_executable(quick_songs_test runtime/tools/quick_songs_test.cpp)  # (this for
 target_include_directories(quick_songs_test PRIVATE runtime/src)
 target_compile_options(quick_songs_test PRIVATE -UNDEBUG)
 add_test(NAME quick_songs COMMAND quick_songs_test)
+add_executable(dpad_items_test runtime/tools/dpad_items_test.cpp)  # (this fork) D-pad items: keys, swaps, presses, L + direction
+target_include_directories(dpad_items_test PRIVATE runtime/src)
+target_compile_options(dpad_items_test PRIVATE -UNDEBUG)
+add_test(NAME dpad_items COMMAND dpad_items_test)
 add_executable(startup_touch_test runtime/tools/startup_touch_test.cpp)
 target_include_directories(startup_touch_test PRIVATE runtime/src)
 target_compile_options(startup_touch_test PRIVATE -UNDEBUG)

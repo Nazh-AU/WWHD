@@ -215,6 +215,17 @@ void set_quick_songs(bool on);
 void quick_songs_pad(input::PadState& p, bool repeat);
 void quick_songs_service();  // frame boundary (interp.cpp): the list drawn
 void quick_songs_reset();    // a state load
+// ---- (this fork, 2026-12-17) D-pad items (dpad_items.cpp; rules in dpad_items.h): d-pad left, right and down hold
+// items on foot through the game's own fourth item button; L + a direction on the Items screen sets them. On by default
+// (AGENTS.md).
+bool dpad_items();
+void set_dpad_items(bool on);
+// the active controller's pad read, after Quick songs: the Items screen's L + direction, the d-pad's presses
+void dpad_items_pad(input::PadState& p, bool repeat);
+void dpad_items_after_input(Cpu* c, uint32_t link);  // setStickData (quick_use.cpp's hook), after the game's read
+void dpad_items_boomerang_release(Cpu* c);           // site 023EB548 (quick_use.cpp's), before quick use's
+void dpad_items_service(Cpu* c);                     // frame boundary (interp.cpp): assignments, the HUD
+void dpad_items_reset();                             // a state load
 // ---- the context buttons on the touch controls (context_touch.cpp; rules in touch_play.h) ----
 // the active controller's pad read, after the item ring: items by tap, auto put-away, the ZL latch (touch play only)
 void context_touch_pad(input::PadState& p, bool repeat);

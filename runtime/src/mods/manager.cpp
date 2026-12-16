@@ -105,6 +105,11 @@ const Entry catalogue[] = {
      "puts the Wind Waker away. The song is conducted for you in its time signature and at the game's tempo, so it "
      "works where it works by hand. Conduct by hand closes the list.",
      "WWHD_MOD_QUICK_SONGS", quick_songs, set_quick_songs, false, true},
+    {"dpad-items", "D-pad items", "Controls",  // (this fork, 2026-12-17) dpad_items.cpp
+     "D-pad left, right and down hold items on foot, as X, Y and R do. On the Items screen, hold L and press the "
+     "direction to put the item under the cursor there. Up is still the Wind Waker, and on the boat the d-pad works as "
+     "in the game.",
+     "WWHD_MOD_DPAD_ITEMS", dpad_items, set_dpad_items, false, true},
     {"soft-chest-light", "Soft chest light", "Gameplay",  // (this fork, 2026-12-09) soft_chest_light.cpp
      "The light when a big chest opens is dimmer, wider and softer, and the scene darkens less; the sparkles carry the moment. Off shows the game's bright shaft.",
      "WWHD_MOD_SOFT_CHEST_LIGHT", soft_chest_light, set_soft_chest_light, false, false},  // (v0.5.0) off by default

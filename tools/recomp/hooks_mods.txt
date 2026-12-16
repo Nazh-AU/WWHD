@@ -58,7 +58,7 @@
 @024EB868 # EnemyDistance: enemy-only cutoff, without changing returned distance
 @024EE574 # LockonReleaseDistanse: camera advisory release radius
 # Quick-use locked items (mods/quick_use.cpp): local ready-checker input policy, no global pad edits.
-023F32E4  # setStickData: cancel stale requests after native input, before action dispatch
+023F32E4  # setStickData: cancel stale requests after native input, before action dispatch; D-pad items' presses
 @023EFB44 # accepted slot change: retain one intent through the native equip animation
 @023F05EC # completed hammer equip: one local ready-item trigger result, native choice follows
 @0243CB70 # hammer front strike: native attack key success, trace observation only
@@ -83,7 +83,7 @@
 @023EC178 # rope retry itemButton result
 @023EAE84 # hookshot release latch predicate, local r11 only
 @023EC184 # rope release latch predicate, local r0 only
-@023EB548 # boomerang ready checker: local pad release word r8
+@023EB548 # boomerang ready checker: local pad release word r8 (also D-pad items: button 3's release)
 @023EB614 # boomerang ready checker: itemButton result
 # Camera-directed items (Leaf prototype, default off; accepted-use yaw only, no continuous/camera/input override)
 @023E7A70 # procFanSwing_init: accepted grounded use faces camera once, before fan-model setup
@@ -130,3 +130,6 @@
 0273A2E8  # MSBT text of a label index (story_mail's letters replace it through the mod-hook chain, inside)
 # Item menu tabs (platform/minus_map_switch.cpp): the Bottles tab hidden (a choice of it stays on the current tab)
 02714000  # hdIngameUi_c::changeActiveScreen: mSelected 2 / +0x228 2 turned into the current tab
+# D-pad items (mods/dpad_items.cpp, this fork 2026-12-17): button 3 (the game's fourth item button) for our items
+023E8C74  # daPy_lk_c::itemButton: button 3 reads R's held bit; our item answers with the fourth button's (0x80)
+0268F420  # hdMenuMain_c::getSelectedItemValue: the Items screen's answer to L + a direction (the key, then none)
