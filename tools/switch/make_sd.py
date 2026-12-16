@@ -354,8 +354,9 @@ def main():
     ap.add_argument("--jobs", type=int, help="parallel compiles")
     ap.add_argument("--keys", help="native build: your console's prod.keys, for the HOME-screen forwarder "
                     "(default: .switch\\prod.keys in your user folder; without it the forwarder is skipped)")
-    ap.add_argument("--icon", help="custom icon (TGA, PNG, JPG) for the NRO and forwarder (default: the title-screen "
-                    "logo from the game's files, else its meta/iconTex.tga)")
+    ap.add_argument("--icon", help="custom icon (TGA, PNG, JPG) for the HOME-screen forwarder (default: the "
+                    "title-screen logo from the game's files, else its meta/iconTex.tga); the NRO's icon is always "
+                    "cmake/nro_icon.jpg")
     ap.add_argument("--no-forwarder", action="store_true", help="native build: do not build the forwarder (.nsp)")
     ap.add_argument("--name", help="custom display name for the NRO (default: Wind Waker HD)")
     ap.add_argument("--guest-mod", action="append", default=[], help="a code mod built into the NRO (catalogue id, .zip or folder)")
@@ -419,14 +420,14 @@ def main():
         fail("%s is not an extracted game (code/cking.rpx, content/, meta/meta.xml)" % game)
     print("  " + game)
 
-    # the icon of the NRO and forwarder: --icon, else made from the game's files (forwarder/make_icon.py: the
+    # the forwarder's icon: --icon, else made from the game's files (forwarder/make_icon.py: the
     # title-screen logo over the boot screen, else meta/iconTex.tga)
     if not args.icon and not os.path.isfile(os.path.join(game, "meta", "bootTvTex.tga")) \
             and not os.path.isfile(os.path.join(game, "meta", "iconTex.tga")):
         print("  WARNING: no bootTvTex.tga or iconTex.tga in %s" % os.path.join(game, "meta"))
         print("  The disc image may not contain them. For the HOME screen icon, use --icon with an image,")
         print("  e.g. iconTex.tga from your Cemu mlc01 folder: --icon <mlc01/usr/title/.../meta/iconTex.tga>")
-        print("  Or the NRO/forwarder will use a default icon.")
+        print("  Or the forwarder will use a default icon.")
 
     step(2, "checking the game version and files")
     try:
@@ -488,11 +489,9 @@ def main():
         env["WWHD_JOBS"] = str(args.jobs)
     if native:
         env["WWHD_NATIVE"] = "1"
-    # build.sh makes the NRO's icon on this machine (with this Python, which has Pillow for the forwarder too)
+    # build.sh runs make_nacp.py with this Python (the NRO's icon is always cmake/nro_icon.jpg)
     env["WWHD_PYTHON"] = sys.executable
-    if args.icon:
-        env["WWHD_ICON"] = os.path.abspath(args.icon)
-    env["WWHD_GAME_DIR"] = game  # where build.sh makes the icon from
+    env.pop("WWHD_ICON", None)
     # the release's PGO profile (issue #90): build.sh and build_switch.py build with it (cmake/SwitchPgo.cmake checks
     # the compiler and gives a normal build if it differs)
     env.pop("WWHD_BUILD_DIR", None)  # the players' build folder, build/switch-dk (the NRO is taken from there)

@@ -3,8 +3,8 @@
 #   tools/switch/build.sh                        deko3d renderer: build/switch-dk/wwhd.nro
 #                                                (WWHD_DEKO3D_DEBUG_LIB=ON: deko3d's debug library,
 #                                                build/switch-dk/wwhd_dk_debug.nro)
-#   tools/switch/build.sh --icon PATH            custom icon, any path (TGA, PNG, JPG, or a game folder; default: the title-screen logo
-#                                                from the game's files, make_icon.py; needs python3 with Pillow here)
+#   (the NRO's icon is always cmake/nro_icon.jpg; --icon PATH and WWHD_ICON are accepted for old commands and
+#   ignored. The HOME-screen forwarder's icon is separate: tools/switch/forwarder)
 #   tools/switch/build.sh --name NAME            custom NRO display name (default: Wind Waker HD)
 #   tools/switch/build.sh --switch2              Switch 2 and its assorted libraries
 # The console also needs sdmc:/switch/wwhd/shadercache_dksh.bin (tools/switch/dksh_cache, docs/deko3d-plan.md).
@@ -22,16 +22,15 @@ switch2=${WWHD_SWITCH2:-0}
 name_src="${WWHD_NACP_NAME:-}"
 while [[ $# -gt 0 ]]; do
     case $1 in
-        --icon) icon_src=$2; shift 2 ;;
+        --icon) icon_src=$2; shift 2 ;;  # ignored (below)
         --name) name_src=$2; shift 2 ;;
         --switch2) switch2=1; shift ;;
         -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
         *) echo "build.sh: unknown option $1" >&2; exit 2 ;;
     esac
 done
-if [[ -n $icon_src && ! -e $icon_src ]]; then
-    echo "build.sh: icon file not found: $icon_src" >&2
-    exit 1
+if [[ -n $icon_src ]]; then
+    echo "build.sh: --icon / WWHD_ICON ignored: the NRO's icon is always cmake/nro_icon.jpg" >&2
 fi
 
 if ! ls build/gen/code_*.c >/dev/null 2>&1; then
@@ -108,40 +107,11 @@ options="$options -DWWHD_PGO=${WWHD_PGO:-OFF}"
 [[ -n ${WWHD_PGO_SCOPE:-} ]] && options="$options -DWWHD_PGO_SCOPE=$WWHD_PGO_SCOPE"
 [[ -n ${WWHD_PGO_DIR:-} ]] && options="$options -DWWHD_PGO_DIR=$WWHD_PGO_DIR"
 [[ -n ${WWHD_PGO_USE_FLAGS:-} ]] && options="$options \"-DWWHD_PGO_USE_FLAGS=$WWHD_PGO_USE_FLAGS\""
-# The NRO's icon is made here, on the host, as make_sd.py and the forwarder scripts do: the container has no
-# Pillow, so CMake gets a finished JPEG. Icon: --icon (any path), else made from the game's files (make_icon.py:
-# the title-screen logo, or meta/iconTex.tga) of WWHD_GAME_DIR (the extracted game, make_sd.py), else of build/sd,
-# else of Rom/Decrypted/* or Rom. Without one, or without python3 with Pillow, the NRO keeps the default icon.
-if [[ -z $icon_src ]]; then
-    for c in "${WWHD_GAME_DIR:-}" build/sd/switch/wwhd/game Rom/Decrypted/* Rom; do
-        if [[ -n $c && -d $c/meta ]]; then icon_src=$c; break; fi
-    done
-fi
-nro_icon=
-if [[ -n $icon_src ]]; then
-    py=${WWHD_PYTHON:-$(command -v python3 || command -v python || true)}
-    mkdir -p build
-    if [[ -n $py ]] && "$py" tools/switch/forwarder/make_icon.py "$icon_src" build/nro_icon.jpg; then
-        nro_icon=build/nro_icon.jpg
-    else
-        rm -f build/nro_icon.jpg
-        echo "build.sh: no NRO icon: making it from $icon_src needs python3 with Pillow (pip install pillow); the NRO gets the default icon" >&2
-    fi
-else
-    rm -f build/nro_icon.jpg
-    echo "build.sh: no game files for the icon (--icon PATH, or WWHD_GAME_DIR); the NRO gets the default icon" >&2
-fi
+rm -f build/nro_icon.jpg  # an icon made from the game's files by an older build.sh
 # The name has spaces, so these go in an array and not in $options (the native build expands $options unquoted);
 # the container gets them quoted for its inner shell (nro_opts_q). Passed every time: a cached value from an
 # earlier build must not outlive its option.
 nro_opts=("-DWWHD_NACP_NAME=${name_src:-Wind Waker HD}")  # as build_forwarder.sh's default for the HOME screen
-if [[ -z $nro_icon ]]; then
-    nro_opts+=("-DWWHD_NRO_ICON=")
-elif [[ $native == 1 ]]; then
-    nro_opts+=("-DWWHD_NRO_ICON=$PWD/$nro_icon")
-else
-    nro_opts+=("-DWWHD_NRO_ICON=/src/$nro_icon")
-fi
 # the native build's CMake runs make_nacp.py with the Python that runs make_sd.py (devkitPro's MSYS2 has none of
 # its own); the container has its own python3
 if [[ $native == 1 && -n ${WWHD_PYTHON:-} ]]; then
