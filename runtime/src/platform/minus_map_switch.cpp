@@ -310,6 +310,30 @@ std::string map_state() {
     return out;
 }
 
+// (17 Dec 2026, the owner) the sea chart zoomed out when the menu closes, so it never opens zoomed in. The game's own
+// call for that: hdMapDisplayCoordinator_c 02688FF0 (the MAP screen at ui+0x218; only for the sea chart, its +0x60
+// 0) -> the chart grid 02683808 (needs the zoom balloon, not in its map mode 3): the zoomed cells asked to zoom out
+// and the grid's "zoomed" byte +0x13F cleared. The game calls it only before the Wind's Requiem, warps and its own
+// cutscenes (0270F7BC: then ToPlay), never on a plain close. Not 026E83C4: that is the Telescope screen's
+// DemoEndWait state, not the chart's. 02688FF0 follows coord+0x28 -> +0x11C -> +0x14C without checks: checked here.
+void reset_chart_zoom(Cpu* c, uint32_t ui) {
+    static const uint32_t kCoordinatorZoomOut = GC(0x02688FF0);
+    const uint32_t coord = ld32(ui + 0x218);
+    if (!object(coord, 0x70) || ld32(coord + 0x60) != 0) return;  // (the dungeon map: the game's own reset)
+    const uint32_t menu_map = ld32(coord + 0x28);
+    const uint32_t chart = object(menu_map, 0x120) ? ld32(menu_map + 0x11C) : 0;
+    const uint32_t grid = object(chart, 0x154) ? ld32(chart + 0x14C) : 0;
+    const uint32_t balloon = object(chart, 0x154) ? ld32(chart + 0x150) : 0;
+    if (!object(grid, 0x140) || !object(balloon, 0x148)) return;
+    if (!ld8(grid + 0x13F)) return;  // not zoomed
+    if (ld32(balloon + 0x144) == 3) {
+        LOG("[minus] the sea chart is zoomed in but in its map mode 3: left as it is");
+        return;
+    }
+    guest_call(c, kCoordinatorZoomOut, {coord});
+    LOG("[minus] the menu closed with the sea chart zoomed in: zoomed out (grid %08X, zoomed byte %u)", grid, ld8(grid + 0x13F));
+}
+
 void request() { g_request.store(true, std::memory_order_relaxed); }
 bool bottles_tab_hidden() { return bottles_hidden(); }
 void tab_request(int step) { g_tab_step.store(step < 0 ? -1 : 1, std::memory_order_relaxed); }
@@ -329,6 +353,7 @@ void frame(Cpu* c) {
         static uint32_t last = 0;
         static const uint32_t kToPlay = GD(0x1049EBD4), kPlayState = GD(0x1049EC00);
         const uint32_t d = ok ? descriptor(ui) : 0;
+        if (ok && d == kToPlay && menu(last)) reset_chart_zoom(c, ui);  // (17 Dec 2026) the chart back to its normal zoom
         if (ok && d == kPlayState && (last == kToPlay || menu(last)) && g_saved == ~0u && g_restore == ~0u) {
             if (ld32(ui + kUiActiveTab) != kTabItems) {
                 LOG("[minus] the menu closed on tab %u: Items made current again (+ opens on Items)", ld32(ui + kUiActiveTab));
