@@ -23,6 +23,8 @@
 #include "context_buttons.h"
 #include "dpad_art.h"
 #include "game_layouts.h"
+#include "game_look.h"
+#include "story_notebook_game.h"
 #include "fast_forward.h"
 #include "game_settings_page.h"
 #include "guest_addr.h"
@@ -34,6 +36,7 @@
 #include "runtime.h"
 #include "story_bag.h"
 #include "story_notebook.h"
+#include "story_notebook_page.h"  // menu_screen, fit_to_screen
 #include "../input.h"
 #include "../menu_i18n.h"
 #include "../overlay/hostui.h"
@@ -126,6 +129,7 @@ int g_log = -1;                       // the Quest Log the keys are of, -1 none 
 std::atomic<uint32_t> g_blocked{0};   // directions hd-minimap has
 uint64_t g_frames = 0;
 bool g_drawn = false;
+uint32_t g_screen = 0;  // the screen our list was last published on (0 TV, 1 GamePad)
 
 std::string settings_key(int log) { return "mod.dpad-items.log" + std::to_string(log + 1); }
 void load_keys(int log) {
@@ -183,7 +187,7 @@ struct Seen {
     uint64_t pass = 0;                 // dpad_items_service's pass it was seen in (0 never)
 };
 std::mutex g_seen_mu;
-Seen g_cross, g_rbox;
+Seen g_cross, g_rbox[2];  // the HUD's d-pad on the TV; R's box on the TV (0) and the GamePad (1)
 std::atomic<uint64_t> g_pass{1};
 
 bool pane_seen(uint32_t pane, Seen& out) {
@@ -214,19 +218,24 @@ bool pane_seen(uint32_t pane, Seen& out) {
 bool fresh(const Seen& s) { return s.pass && s.pass + 3 >= g_pass.load(std::memory_order_relaxed); }
 
 // ---- drawing (the frame boundary) ----
-// In play: the d-pad's three items around the game's own d-pad picture, the size of the Wind Waker's picture on up
-// (P_Baton_00: 118 x 0.6 = 70.8 units of the cross's 58), each 44 of those units from the cross's centre (the
-// Wind Waker sits 39 above it). On the Items screen: three boxes like the game's Y / X / R ones (the same picture
-// and its proportions: 260 x 106, the label 78 wide 66 left of the box's centre, the icon 70 wide in the middle),
-// at 0.72 of their size, right-aligned with R's box in the free band above the row, right of the MAP tab.
-constexpr float kCrossUnits = 58, kIconUnits = 70.8f, kIconDist = 44;
-constexpr float kBoxScale = 0.72f, kBoxW = 260, kBoxH = 106, kBoxPitch = 285, kBoxCap = 38, kBoxAlpha = 200,
-                kLabelX = -66, kLabelW = 78, kItemW = 70, kBoxGap = 14;
+// In play: the d-pad's three items beside the game's own d-pad picture, each beside its own button (left of left,
+// right of right, below down) as the Wind Waker sits above up, without touching it: in the cross's 58 units the
+// buttons' outer edges are 27.6 from the centre (dpad_art.h: centres 17.4, radius 10.2), so an icon 56 wide (the
+// Wind Waker's stick looks about that big; its picture, P_Baton_00, is 70.8 with room round the stick) sits 57 out.
+// On the Items screen: three boxes like the game's Y / X / R ones (the same picture, 260 x 106), at 0.70 of their size,
+// right-aligned with R's box in the band above the row, right of the MAP tab, 8 units above the row (clear of the
+// paper's torn top edge). Inside, as the Y box shows its disc and item (measured on the console's picture: the disc
+// ends 99 units from the box's left, the item starts 34 further): the d-pad label 84 wide, 62 left of the centre
+// (its buttons reach 40 from its centre), the item 70 wide (the game's icon size) 45 right of the centre.
+constexpr float kCrossUnits = 58, kIconUnits = 56, kIconDist = 57;
+constexpr float kBoxScale = 0.70f, kBoxW = 260, kBoxH = 106, kBoxPitch = 285, kBoxCap = 38, kBoxAlpha = 200,
+                kLabelX = -62, kLabelW = 84, kItemX = 45, kItemW = 70, kBoxGap = 8;
 constexpr int kBoxOrder[kDirs] = {0, 2, 1};  // left to right: d-pad left, down, right (as the buttons sit)
 
 struct Out {
     std::vector<hud::Command> cmds;
     std::vector<hud::Handle> pics;
+    std::vector<hud::Command> texts;  // in the game's menu font (game_look::Look), drawn last
     void add(hud::Command c, hud::Handle pic = 0) {
         c.anchor = hud::Anchor::Center;  // layout-based places: the picture's centre stays the layout's
         cmds.push_back(std::move(c));
@@ -251,9 +260,10 @@ uint32_t with_alpha(uint32_t rgb, float a) { return (rgb & 0xFFFFFF00u) | uint32
 // the pictures of our own: the game's box (DropSlideL_00, read from the player's pack) and the d-pad labels
 struct Art {
     uint64_t generation = ~0ull;
-    hud::Handle box = 0, label[kDirs] = {};
+    hud::Handle box = 0, glow = 0, label[kDirs] = {};
     uint64_t box_tried = 0;  // the pass of the last try to read the box (retried every 300 passes until read)
 } g_art;
+game_look::Look g_look(kOwner, "dpad-items");  // the counts in the game's menu font
 void art_handles() {
     auto& store = hud::store();
     const uint64_t gen = store.state_generation();
@@ -265,6 +275,9 @@ void art_handles() {
         if (game_layouts::texture("IconSlideArea_00/DropSlideL_00^t", img, error))
             g_art.box = store.create_image(kOwner, img.width, img.height, img.width * 4, img.rgba.data(), img.rgba.size());
         else if (log_on()) LOG("[dpad-items] the game's box picture is not readable (%s): plain boxes", error.c_str());
+        // the box's glow when an item is put on it (the game's Switch window, W_*DropSlideSwich_00)
+        if (game_layouts::texture("IconSlideArea_00/DropSlideSwichL_00^t", img, error))
+            g_art.glow = store.create_image(kOwner, img.width, img.height, img.width * 4, img.rgba.data(), img.rgba.size());
     }
     static const int kArtDir[kDirs] = {dpad_art::kLeft, dpad_art::kRight, dpad_art::kDown};
     for (int d = 0; d < kDirs; d++)
@@ -286,40 +299,117 @@ void hud_items(Cpu* c, Out& o, const Seen& cross, const uint8_t items[kDirs], co
     }
 }
 
-void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs]) {
+// a d-pad box's place (TV units of the menu's 1280 x 720 layout): its centre, size and scale
+struct BoxPlace { float cx = 0, cy = 0, w = 0, h = 0, s = 0, k = 0; };
+BoxPlace box_place(const Seen& rbox, int dir) {
+    BoxPlace b;
+    b.k = rbox.h / kBoxH, b.s = kBoxScale * b.k;  // TV units per box unit: the live strip, then ours
+    b.w = kBoxW * b.s, b.h = kBoxH * b.s;
+    int i = 0;
+    while (i < kDirs - 1 && kBoxOrder[i] != dir) i++;
+    const float right = rbox.x + rbox.w / 2;
+    b.cx = right - b.w / 2 - (kDirs - 1 - i) * kBoxPitch * b.s;
+    b.cy = rbox.y - rbox.h / 2 - kBoxGap * b.k - b.h / 2;
+    return b;
+}
+
+// The number the game shows on an item's box (its display table at 100E7AB8 / 100E7E48, read 17 Dec; the save
+// info's bytes, as cheats.cpp writes them): arrows (s+0x89, max s+0x8F) on the bows, bombs (s+0x8A, max s+0x90),
+// All-Purpose Bait by its place (s+0xA0+key, max 3), spoils and the Joy Pendant (s+0xBC.., max 99, only when not
+// 0). In orange (255, 80, 0) when full, as the game's "Num" animation's second frame. The Picto Box's photo count
+// is not shown (where the game keeps it is not settled).
+struct Count { int n = -1; bool full = false; };
+Count count_of(uint32_t info, uint8_t item, uint8_t key) {
+    Count c;
+    if (!info) return c;
+    auto both = [&](uint32_t at, int max) { c.n = ld8(info + at), c.full = c.n >= max; };
+    if (item == 0x27 || item == 0x35 || item == 0x36) both(0x89, ld8(info + 0x8F));
+    else if (item == 0x31) both(0x8A, ld8(info + 0x90));
+    else if (item == 0x82 && key >= 0x24 && key <= 0x2B) both(0xA0 + key, 3);
+    else if (item >= 0x45 && item <= 0x4B) { both(0xBC + (item - 0x45), 99); if (c.n == 0) c.n = -1; }
+    else if (item == 0x1F) { both(0xC3, 99); if (c.n == 0) c.n = -1; }
+    return c;
+}
+
+// an item put on a box: the game's own icon flies there (start_flight), the box shows it when it lands (8 logic
+// steps, the flight's fixed length: distance / 8 a step, 02632BBC) with the game's pop (1.2 -> 0.97 -> 1.0 over 8
+// steps, BtnItemIcon_00_Decide) and its Switch glow until the pop ends
+constexpr uint64_t kFlightSteps = 8, kPopSteps = 8;
+uint64_t g_land[kDirs] = {};  // the step the item lands on its box (0: none flying)
+float pop_scale(uint64_t since) {
+    const float t = float(since) / kPopSteps;
+    if (t >= 1) return 1.f;
+    return t < 0.5f ? 1.2f - (1.2f - 0.97f) * (t / 0.5f) : 0.97f + 0.03f * ((t - 0.5f) / 0.5f);
+}
+
+void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], uint32_t info) {
     art_handles();
-    const float k = rbox.h / kBoxH, s = kBoxScale * k;  // TV units per box unit: the live strip, then ours
-    const float w = kBoxW * s, h = kBoxH * s, cap = kBoxCap * s, pitch = kBoxPitch * s;
-    const float right = rbox.x + rbox.w / 2, cy = rbox.y - rbox.h / 2 - kBoxGap * k - h / 2;
+    const uint64_t now = step();
     for (int i = 0; i < kDirs; i++) {
         const int d = kBoxOrder[i];
-        const float cx = right - w / 2 - (kDirs - 1 - i) * pitch, x = cx - w / 2, y = cy - h / 2;
+        const BoxPlace b = box_place(rbox, d);
+        const float s = b.s, w = b.w, h = b.h, cap = kBoxCap * s, cx = b.cx, cy = b.cy, x = cx - w / 2, y = cy - h / 2;
         const uint32_t box = with_alpha(0xFFFFFF00u, kBoxAlpha / 255.f * rbox.fade);
         if (g_art.box) {
-            // the game's window: its left end, the left end's last columns stretched, the left end mirrored
+            // the game's window: its left end, the left end's last column stretched, the left end mirrored
             o.picture(g_art.box, x, y, cap, h, box);
-            o.picture(g_art.box, x + cap, y, w - 2 * cap, h, box, 0.95f, 1.f);
+            constexpr float kLast = 1.f - 0.5f / kBoxCap;  // the centre of the left end's last column (no filtering in)
+            o.picture(g_art.box, x + cap, y, w - 2 * cap, h, box, kLast, kLast);
             o.picture(g_art.box, x + w - cap, y, cap, h, box, 1.f, 0.f);
         } else {
             o.rect(x, y, w, h, with_alpha(0x80827C00u, kBoxAlpha / 255.f * rbox.fade));
         }
+        const bool flying = g_land[d] && now < g_land[d];
+        const bool glowing = g_land[d] && now < g_land[d] + kPopSteps;
+        if (glowing && g_art.glow) {  // the Switch window over the box (its own size: 292 x 137 round 260 x 106)
+            const float gw = 292 * s, gh = 137 * s, gcap = kBoxCap * s * (137.f / 106.f), gx = cx - gw / 2, gy = cy - gh / 2;
+            const uint32_t gl = with_alpha(0xFFFFFF00u, rbox.fade);
+            constexpr float kLast = 1.f - 0.5f / kBoxCap;
+            o.picture(g_art.glow, gx, gy, gcap, gh, gl);
+            o.picture(g_art.glow, gx + gcap, gy, gw - 2 * gcap, gh, gl, kLast, kLast);
+            o.picture(g_art.glow, gx + gw - gcap, gy, gcap, gh, gl, 1.f, 0.f);
+        }
         const float lw = kLabelW * s;
         o.picture(g_art.label[d], cx + kLabelX * s - lw / 2, cy - lw / 2, lw, lw, with_alpha(0xFFFFFF00u, rbox.fade));
-        if (items[d] == kNone) continue;
-        const float iw = kItemW * s;
-        o.picture(item_ring_icons::handle(c, items[d], kOwner), cx + s - iw / 2, cy - iw / 2, iw, iw,
+        if (items[d] == kNone || flying) continue;
+        const float iw = kItemW * s * (g_land[d] ? pop_scale(now - g_land[d]) : 1.f), ix = cx + kItemX * s;
+        o.picture(item_ring_icons::handle(c, items[d], kOwner), ix - iw / 2, cy - iw / 2, iw, iw,
                   with_alpha(0xFFFFFF00u, rbox.fade));
+        // the count, at the icon's bottom right as the game's T_Num_00 (measured on the game's Y box: its centre
+        // 0.34 / 0.42 of the icon right / down, 0.40 of it high)
+        const Count n = count_of(info, items[d], g_keys.k[d]);
+        if (n.n >= 0) {
+            hud::Command t;
+            t.kind = hud::Command::Text;
+            t.text = story_notebook::font::kBold + std::to_string(n.n);
+            t.size = 0.40f * kItemW * s;
+            const float tw = g_look.measure(story_notebook::font::plain_text(t.text), t.size);
+            t.x = ix + 0.34f * kItemW * s - tw / 2, t.y = cy + 0.42f * kItemW * s - t.size / 2;
+            t.rgba = with_alpha(n.full ? 0xFF500000u : 0xFFFFFF00u, rbox.fade);
+            t.anchor = hud::Anchor::Center;
+            o.texts.push_back(t);
+        }
     }
 }
 
-void publish(Out& o) {
+void publish(Out& o, uint32_t screen) {
     auto& store = hud::store();
-    const hud::Handle list = store.begin(kOwner, 0);  // the TV picture
+    if (g_drawn && screen != g_screen) store.drop(kOwner);
+    g_screen = screen;
+    if (screen == 1) story_notebook::fit_to_screen(o.cmds, 1);  // (laid out in the 1280 x 720 layout units)
+    std::vector<hud::Handle> text_images;
+    std::vector<hud::Command> texts;
+    if (!o.texts.empty()) {
+        texts = g_look.render(std::move(o.texts), text_images, screen);
+        story_notebook::fit_to_screen(texts, screen);
+    }
+    const hud::Handle list = store.begin(kOwner, screen);
     if (!list) return;
     for (size_t i = 0; i < o.cmds.size(); i++) {
         if (o.pics[i]) store.picture(kOwner, list, o.pics[i], o.cmds[i]);
         else store.append(kOwner, list, o.cmds[i]);
     }
+    if (!texts.empty()) g_look.append(list, texts, text_images);
     store.commit(kOwner, list);
     g_drawn = true;
 }
@@ -331,10 +421,11 @@ void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_pag
         any |= items[d] != kNone;
         usable[d] = ctxbtn::item_usable(ctx, items[d]) && !(g_blocked.load() & kDirBits[d]);
     }
+    const uint32_t menu_screen = story_notebook::menu_screen(input::pro_controller());
     Seen cross, rbox;
     {
         std::lock_guard lk(g_seen_mu);
-        cross = g_cross, rbox = g_rbox;
+        cross = g_cross, rbox = g_rbox[menu_screen == 0 ? 0 : 1];
     }
     cross.fade *= cross.own;  // (the HUD fades the cross itself too)
     const bool show_play = any && on_foot(ctx) && !playctx::first_person(ctx) && fresh(cross) && cross.fade > 0;
@@ -345,9 +436,18 @@ void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_pag
     }
     item_ring_icons::keep_only(items, kDirs, kOwner);
     Out o;
-    if (show_menu) menu_boxes(c, o, rbox, items);
+    if (show_menu) {
+        g_look.ui = &story_notebook::game_ui();
+        std::vector<std::string> lines;
+        for (int d = 0; d < kDirs; d++) {
+            const Count n = count_of(info, items[d], g_keys.k[d]);
+            if (n.n >= 0) lines.push_back(story_notebook::font::kBold + std::to_string(n.n));
+        }
+        if (!lines.empty()) g_look.load_glyphs(c, lines);
+        menu_boxes(c, o, rbox, items, info);
+    }
     else hud_items(c, o, cross, items, usable);
-    publish(o);
+    publish(o, show_menu ? menu_screen : 0);
 }
 
 // ---- the menu's answer to our X press (game thread, inside the game's call) ----
@@ -362,6 +462,41 @@ void selected_value(Cpu* c, uint32_t menu) {
         g_answered = true;
     }
     c->r[3] = kNone;  // the game lifts nothing: X keeps its item
+}
+
+// The game's own flight of the item from its place to a box (game thread): what it does for X / Y / R (0269451C:
+// the cursor's place 0268E99C, checked by 0268F210, its cell = the menu's child; 02632BBC(cell, &target) plays
+// SE_MENU_ITEM_SET, shows the floating icon with its count and moves it to `target` in 8 steps, then the cell's
+// Decide pop), with our box's place as the target (layout units: centre origin, y up). False when the cursor is
+// not on an item (nothing flies; the box shows the item at once).
+bool start_flight(Cpu* c, uint32_t menu, int dir) {
+    static const uint32_t kCursorIndex = GC(0x0268E99C), kIndexOk = GC(0x0268F210), kFly = GC(0x02632BBC);
+    const uint32_t screen = story_notebook::menu_screen(input::pro_controller());
+    Seen rbox;
+    {
+        std::lock_guard lk(g_seen_mu);
+        rbox = g_rbox[screen == 0 ? 0 : 1];
+    }
+    if (!fresh(rbox) || !guest(menu, kChildren + 8)) return false;
+    Cpu call = *c;
+    const uint32_t idx = guest_call(&call, kCursorIndex, {menu});
+    if (idx >= 0x2E || idx >= ld32(menu + kChildren)) return false;
+    call = *c;
+    if (!guest_call(&call, kIndexOk, {menu, idx})) return false;
+    const uint32_t data = ld32(menu + kChildren + 4), cell = guest(data, 4 * (idx + 1)) ? ld32(data + 4 * idx) : 0;
+    if (!guest(cell, 0x100) || !ld8(cell + 0xFC)) return false;
+    static const uint32_t target = mem::host_alloc(8, 16);
+    if (!target) return false;
+    const BoxPlace b = box_place(rbox, dir);
+    const float tx = b.cx + kItemX * b.s - 640, ty = 360 - b.cy;
+    uint32_t bits;
+    std::memcpy(&bits, &tx, 4), st32(target, bits);
+    std::memcpy(&bits, &ty, 4), st32(target + 4, bits);
+    call = *c;
+    guest_call(&call, kFly, {cell, target});
+    g_land[dir] = step() + kFlightSteps;
+    if (log_on()) LOG("[dpad-items] the item flies from place %u to the %s box (%.0f, %.0f)", idx, dir_name(dir), tx, ty);
+    return true;
 }
 
 void apply_pending(Cpu* c) {
@@ -384,6 +519,7 @@ void apply_pending(Cpu* c) {
         }
     }
     store_keys();
+    if (p.key == kNone || !start_flight(c, p.menu, p.dir)) g_land[p.dir] = 0;
     LOG("[dpad-items] Quest Log %d: %s gets key %02X (item %02X)%s; keys now %s", g_log + 1, dir_name(p.dir), p.key,
         item_now(info, p.key), w.button >= 0 ? " (swapped with X / Y / R)" : "", format(g_keys).c_str());
 }
@@ -515,16 +651,24 @@ void dpad_items_quest_log_new(uint32_t log) {
 }
 
 // ---- the game's drawing (aspect.cpp's Pane::Draw hook, every pane: one byte compare for the others) ----
-void dpad_items_pane(uint32_t pane) {
+// The game draws its layouts for both screens (the TV and the GamePad, aspect.cpp root_on_tv): each copy is kept
+// apart. In single-screen play the TV picture shows (the HUD); the menu is the GamePad's picture
+// (story_notebook_page.h menu_screen), the TV's with the Pro Controller.
+void dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
     if (!g_on.load(std::memory_order_relaxed)) return;
     const char* n = (const char*)mem::ptr(pane + 0x80);
-    Seen* s = nullptr;
+    int kind = -1;
     if (n[0] == 'C') {
-        if (!std::strncmp(n, "CrossKeyBtn_00", 24)) s = &g_cross;
+        if (!std::strncmp(n, "CrossKeyBtn_00", 24)) kind = 0;
     } else if (n[0] == 'W' && n[2] == 'R') {
-        if (!std::strncmp(n, "W_RDropSlide_00", 24)) s = &g_rbox;
+        if (!std::strncmp(n, "W_RDropSlide_00", 24)) kind = 1;
     }
-    if (!s) return;
+    if (kind < 0) return;
+    uint32_t root = pane;
+    for (int i = 0; i < 32 && guest(ld32(root + 0x0C), 0x90); i++) root = ld32(root + 0x0C);
+    const bool tv = on_tv(root);
+    if (kind == 0 && !tv) return;  // (the GamePad's HUD copy)
+    Seen* s = kind == 0 ? &g_cross : &g_rbox[tv ? 0 : 1];
     Seen v;
     if (!pane_seen(pane, v)) return;
     v.pass = g_pass.load(std::memory_order_relaxed);

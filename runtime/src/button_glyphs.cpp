@@ -640,6 +640,7 @@ Point button_centre(uint32_t group, uint32_t picture) {
 struct GuideLayout {
     bool known = false;
     bool menu_pair = false;
+    bool ab_only = false;  // (this fork) either guide (TV 100EE5F8, GamePad 100EE378) showing A and B only
     int single_face = -1;
 };
 thread_local GuideLayout guide_layout;
@@ -656,14 +657,17 @@ void button_glyphs::calculate_parts(Cpu* c, PpcFunc calculate) {
         // Retained buttons describe the outgoing layout until its animation finishes.
         const uint8_t buttons = ld8(parts + 0xDD);
         guide_layout.menu_pair = vtable == GD(0x100EE5F8) && (buttons & 0x1F) == 3;
+        guide_layout.ab_only = (buttons & 0x1F) == 3;
         for (int i = 0; i < 4; ++i)
             if (buttons == (1u << i)) guide_layout.single_face = i;
     }
     // (this fork, 17 Dec 2026) D-pad items: the menu's A / B pair (Info / OK, Back) at the bottom right on the Items
     // and MAP tabs, out of the top-right band where the d-pad's boxes are. The whole cluster (N_All_00) is moved
     // for its matrices only, like the rearrangement below; its matrix is recalculated when the move starts or ends.
+    // Both guides: the menu shows the GamePad's in single-screen play (ui+0x188, vtable 100EE378; read on
+    // ZeldaSW2 17 Dec), the TV's (ui+0x18C, 100EE5F8) with the Pro Controller; both layouts are 1280 x 720.
     static std::atomic<bool> moved{false};
-    if (guide_layout.menu_pair) {
+    if (guide_layout.ab_only) {
         const bool down = mods::dpad_items_prompts_down();
         const uint32_t all = (down || moved.load(std::memory_order_relaxed))
                                  ? game_look::find_pane(game_look::layout_root(parts), "N_All_00") : 0;
@@ -672,7 +676,7 @@ void button_glyphs::calculate_parts(Cpu* c, PpcFunc calculate) {
             moved.store(down, std::memory_order_relaxed);
         }
         if (all && down) {
-            constexpr float kDown = 550;  // layout units (y up): A from about y 50 to 600 of the 720
+            constexpr float kDown = 520;  // layout units (y up): A from about y 50 to 570 of the 720, labels clear of the border
             std::vector<shared_patch::Held> held;
             shared_patch::hold_offset(held, all + 0x20, -kDown);
             calculate(c);
@@ -1276,12 +1280,14 @@ extern "C" void hook_028F7C7C(Cpu* c) {
 // as the Switch's four direction buttons: the port's own picture (mods/dpad_art.h, drawn in code), a linear RGBA8
 // 2D texture in host memory made once (as the shoulder atlas), put in the picture's material for its DrawSelf only
 // (through shared_patch, as the tints here). The Wind Waker's picture on up is the cross's child: drawn as before.
-uint32_t switch_dpad_texture() {
-    static std::once_flag once;
-    static uint32_t texture = 0;
-    std::call_once(once, [] {
+// Two sets: light (the game's own look) and dark (the port's Dark button look, PromptStyle::dark).
+uint32_t switch_dpad_texture(bool dark) {
+    static std::once_flag once[2];
+    static uint32_t textures[2] = {};
+    std::call_once(once[dark], [dark] {
+        uint32_t& texture = textures[dark];
         constexpr uint32_t kSize = 128;
-        const std::vector<uint8_t> px = dpad_art::draw(int(kSize), dpad_art::Look::kHud);
+        const std::vector<uint8_t> px = dpad_art::draw(int(kSize), dark ? dpad_art::Look::kHudDark : dpad_art::Look::kHud);
         const uint32_t t = mem::host_alloc(0x100, 256), image = mem::host_alloc(kSize * kSize * 4, 256);
         if (!t || !image) return;
         std::memset(mem::ptr(t), 0, 0x100);
@@ -1294,9 +1300,10 @@ uint32_t switch_dpad_texture() {
         Cpu init{}; init.r[3] = t;
         imp_gx2_GX2InitTextureRegs(&init);
         texture = t;
-        LOG("[dpad-items] the HUD's d-pad: the Switch's four buttons (%ux%u, the port's own picture)", kSize, kSize);
+        LOG("[dpad-items] the HUD's d-pad: the Switch's four buttons (%ux%u, the port's own picture, %s)", kSize, kSize,
+            dark ? "dark" : "light");
     });
-    return texture;
+    return textures[dark];
 }
 bool draw_switch_dpad(Cpu* c, uint32_t picture) {
     if (!mods::dpad_items_switch_dpad() || pane_name(picture) != "CrossKeyBtn_00") return false;
@@ -1305,7 +1312,7 @@ bool draw_switch_dpad(Cpu* c, uint32_t picture) {
     const uint32_t game = ld32(material + 0x28);  // its first texture: the game's 58 x 58 cross
     if ((game & 3) || game < mem::kMem2Start || game > mem::kMem2End - 0x90 || ld32(game + 4) != 58 || ld32(game + 8) != 58)
         return false;
-    const uint32_t ours = switch_dpad_texture();
+    const uint32_t ours = switch_dpad_texture(style().dark);
     if (!ours) return false;
     std::vector<shared_patch::Held> held;
     shared_patch::hold_value(held, material + 0x28, 4, ours);

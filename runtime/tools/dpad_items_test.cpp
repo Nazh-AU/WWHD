@@ -165,10 +165,14 @@ void test_art() {
     for (float c : {0.2f, 0.8f}) assert(px(hud, c, 0.5f, 3) == 255 && px(hud, 0.5f, c, 3) == 255);  // the buttons' centres
     assert(px(hud, 0.5f, 0.2f, 0) < 160);                                     // up's mark (dark) in the HUD look
     assert(px(hud, 0.5f, 0.12f, 0) > 200);                                    // the button around it (light)
+    const auto dark = dpad_art::draw(n, dpad_art::Look::kHudDark);
+    assert(px(dark, 0.5f, 0.2f, 0) > 200);                                    // up's mark (light) on the dark set
+    assert(px(dark, 0.5f, 0.29f, 0) < 90 && px(dark, 0.5f, 0.29f, 3) == 255); // the dark button round it
     const auto left = dpad_art::draw(n, dpad_art::Look::kLabel, dpad_art::kLeft);
-    assert(px(left, 0.2f, 0.5f, 0) < 100 && px(left, 0.2f, 0.5f, 3) == 255);  // the box's own direction: marked
-    assert(px(left, 0.8f, 0.5f, 3) < 160);                                    // the others faint
-    assert(px(left, 0.8f, 0.5f, 0) > 100);                                    // and not marked
+    assert(px(left, 0.2f, 0.5f, 0) > 200 && px(left, 0.2f, 0.5f, 3) == 255);  // the box's own direction: a light arrow
+    assert(px(left, 0.3f, 0.5f, 0) < 100);                                    // on a dark button
+    assert(px(left, 0.8f, 0.5f, 3) == 255);                                   // the others solid
+    assert(px(left, 0.8f, 0.5f, 0) > 100 && px(left, 0.8f, 0.5f, 0) < 160);  // grey, no mark
 }
 
 int main() {

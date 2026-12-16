@@ -3,8 +3,11 @@
 // HUD (sampled from the game's own pictures on the screen, 17 Dec 2026):
 //   kHud:   the in-game HUD's d-pad (it replaces the game's Wii U "+" picture, CrossKeyBtn_00): near-white
 //           buttons (235) with grey marks (132..143) and a soft shadow, as the game's cross.
-//   kLabel: the Items screen's d-pad boxes, beside the game's Y / X discs: grey buttons (128,132,138) with a
-//           darker lower edge and a dark mark (84) on the button the box stands for; the other three faint.
+//   kHudDark: the same for the HUD's dark buttons (the port's Dark look: the game's plates multiplied by
+//           button_glyphs::kDarkPlate, 4C5056): dark grey buttons, light marks.
+//   kLabel: the Items screen's d-pad boxes, with the weight of the game's Y / X discs: four solid grey buttons
+//           (128,132,138, a darker lower edge and rim); the one the box stands for filled with the discs' letter
+//           grey (84) and a light arrow, the other three without a mark.
 // Pure (no game memory): runtime/tools/dpad_items_test.cpp checks it on a computer.
 #pragma once
 #include <algorithm>
@@ -14,7 +17,7 @@
 
 namespace dpad_art {
 
-enum class Look { kHud, kLabel };
+enum class Look { kHud, kHudDark, kLabel };
 enum Dir { kUp = 0, kLeft = 1, kRight = 2, kDown = 3, kNoDir = -1 };
 
 namespace detail {
@@ -52,28 +55,34 @@ inline std::vector<uint8_t> draw(int size, Look look, int marked = kNoDir) {
                     Rgba d{0, 0, 0, 0};
                     for (int b = 0; b < 4; b++) {
                         const float dx = x - kCx[b], dy = y - kCy[b], r = std::sqrt(dx * dx + dy * dy);
-                        const bool hud = look == Look::kHud, mark = hud || b == marked;
+                        const bool hud = look != Look::kLabel, dark = look == Look::kHudDark, mark = hud || b == marked;
                         // the shadow: down and right, soft
                         const float sdx = dx - 0.02f, sdy = dy - 0.03f, sr = std::sqrt(sdx * sdx + sdy * sdy);
                         if (sr < kRadius + 0.01f) {
-                            const float a = std::clamp((kRadius + 0.01f - sr) / 0.03f, 0.f, 1.f) * (hud ? 0.32f : (mark ? 0.22f : 0.1f));
+                            const float a = std::clamp((kRadius + 0.01f - sr) / 0.03f, 0.f, 1.f) * (hud ? 0.32f : 0.22f);
                             over(d, 0, 0, 0, a);
                         }
                         if (r >= kRadius) continue;
-                        const float fade = hud || mark ? 1.f : 0.45f;  // kLabel: the other three buttons faint
+                        const float fade = 1.f;
                         const bool rim = r > kRadius - 0.022f;
                         const bool lower = dy > kRadius * 0.35f;  // the darker lower edge (as the game's discs)
                         float c[3];
-                        if (hud) {
+                        if (dark) {
+                            const float k = rim ? 0.62f : (lower && r > kRadius * 0.6f ? 0.88f : 1.f);
+                            c[0] = 76 * k / 255.f, c[1] = 80 * k / 255.f, c[2] = 86 * k / 255.f;
+                        } else if (hud) {
                             const float v = rim ? 150.f : (lower && r > kRadius * 0.6f ? 222.f : 236.f);
                             c[0] = c[1] = c[2] = v / 255.f;
+                        } else if (mark) {  // kLabel: the box's own direction
+                            const float k = rim ? 0.75f : 1.f;
+                            c[0] = 84 * k / 255.f, c[1] = 86 * k / 255.f, c[2] = 90 * k / 255.f;
                         } else {
                             const float k = rim ? 0.75f : (lower && r > kRadius * 0.55f ? 0.85f : 1.f);
                             c[0] = 128 * k / 255.f, c[1] = 132 * k / 255.f, c[2] = 138 * k / 255.f;
                         }
                         over(d, c[0], c[1], c[2], fade);
-                        if (mark && in_triangle(x, y, kCx[b], kCy[b], kOx[b], kOy[b], 0.075f)) {
-                            const float m = (hud ? 136.f : 84.f) / 255.f;
+                        if (mark && in_triangle(x, y, kCx[b], kCy[b], kOx[b], kOy[b], hud ? 0.075f : 0.085f)) {
+                            const float m = (dark ? 214.f : hud ? 136.f : 226.f) / 255.f;
                             over(d, m, m, m, 1.f);
                         }
                     }

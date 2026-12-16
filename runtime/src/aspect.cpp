@@ -628,7 +628,7 @@ extern "C" void hook_02877100(Cpu* c) {
             if (root != pane && root_on_tv(root)) return;
         }
     }
-    mods::dpad_items_pane(pane);  // (this fork) D-pad items: where the HUD's d-pad and the Items screen's R box are
+    mods::dpad_items_pane(pane, [](uint32_t root) { return root_on_tv(root); });  // (this fork) D-pad items: where the HUD's d-pad and the Items screen's R box are
     if (original()) {
         // (issue #58) a layout's root: the game begins its HUD / 2D layer in the target bound now, where deko3d's
         // edge smoothing runs (OP_LAYOUT_ROOT below says the same at other aspects). Only for a renderer that wants
