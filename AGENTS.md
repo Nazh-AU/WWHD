@@ -78,7 +78,9 @@ tab):
 - **D-pad items** (`dpad-items`, 2026-12-17): on. D-pad left, right and down hold items on foot through the game's
   own fourth item button (mods/dpad_items.h); L + a direction on the Items screen sets them. The d-pad does nothing
   there in the game; up (the Wind Waker) and the boat's d-pad are the game's own. Until the player puts an item on
-  a direction nothing changes in play (no HUD either); on the Items screen L reaches the game when let go.
+  a direction nothing changes in play but the HUD's d-pad picture (the Switch's four buttons, drawn by the port).
+  In the menu L no longer turns the Items / MAP tabs (ZL / ZR do; single screen, not the Pro Controller mode), and
+  the menu's A / B prompts sit at the bottom right on those tabs (the top right holds the d-pad's boxes).
 
 Was an exception, now off by default:
 - **Soft chest light** (`soft-chest-light`, on 2026-12-09, off from v0.5.0): stays in the Mods tab, unticked. On the

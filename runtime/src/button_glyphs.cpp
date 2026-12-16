@@ -24,6 +24,8 @@
 #include "input_map.h"
 #include "runtime.h"
 #include "guest_addr.h"
+#include "mods/dpad_art.h"
+#include "mods/game_look.h"
 #include "mods/mods.h"
 #include "shared_patch.h"
 
@@ -657,6 +659,28 @@ void button_glyphs::calculate_parts(Cpu* c, PpcFunc calculate) {
         for (int i = 0; i < 4; ++i)
             if (buttons == (1u << i)) guide_layout.single_face = i;
     }
+    // (this fork, 17 Dec 2026) D-pad items: the menu's A / B pair (Info / OK, Back) at the bottom right on the Items
+    // and MAP tabs, out of the top-right band where the d-pad's boxes are. The whole cluster (N_All_00) is moved
+    // for its matrices only, like the rearrangement below; its matrix is recalculated when the move starts or ends.
+    static std::atomic<bool> moved{false};
+    if (guide_layout.menu_pair) {
+        const bool down = mods::dpad_items_prompts_down();
+        const uint32_t all = (down || moved.load(std::memory_order_relaxed))
+                                 ? game_look::find_pane(game_look::layout_root(parts), "N_All_00") : 0;
+        if (all) {
+            st8(all + 0x44, ld8(all + 0x44) | 0x10);  // its matrix again (with the move, or without it once more)
+            moved.store(down, std::memory_order_relaxed);
+        }
+        if (all && down) {
+            constexpr float kDown = 550;  // layout units (y up): A from about y 50 to 600 of the 720
+            std::vector<shared_patch::Held> held;
+            shared_patch::hold_offset(held, all + 0x20, -kDown);
+            calculate(c);
+            shared_patch::release(held);
+            guide_layout = previous;
+            return;
+        }
+    }
     calculate(c);
     guide_layout = previous;
 }
@@ -1248,11 +1272,54 @@ extern "C" void hook_028F7C7C(Cpu* c) {
     restore(saved);  // also the glyph count, if the label merge changed it
 }
 
+// (this fork, 17 Dec 2026) D-pad items: the HUD's d-pad (Shortcut_00's CrossKeyBtn_00, a 58 x 58 Wii U "+") drawn
+// as the Switch's four direction buttons: the port's own picture (mods/dpad_art.h, drawn in code), a linear RGBA8
+// 2D texture in host memory made once (as the shoulder atlas), put in the picture's material for its DrawSelf only
+// (through shared_patch, as the tints here). The Wind Waker's picture on up is the cross's child: drawn as before.
+uint32_t switch_dpad_texture() {
+    static std::once_flag once;
+    static uint32_t texture = 0;
+    std::call_once(once, [] {
+        constexpr uint32_t kSize = 128;
+        const std::vector<uint8_t> px = dpad_art::draw(int(kSize), dpad_art::Look::kHud);
+        const uint32_t t = mem::host_alloc(0x100, 256), image = mem::host_alloc(kSize * kSize * 4, 256);
+        if (!t || !image) return;
+        std::memset(mem::ptr(t), 0, 0x100);
+        std::memcpy(mem::ptr(image), px.data(), px.size());
+        st32(t, 1); st32(t + 4, kSize); st32(t + 8, kSize); st32(t + 12, 1);  // 2D, one layer
+        st32(t + 0x10, 1); st32(t + 0x14, 0x1A);                               // one mip, RGBA8
+        st32(t + 0x1C, 1); st32(t + 0x20, kSize * kSize * 4); st32(t + 0x24, image);
+        st32(t + 0x30, 1); st32(t + 0x38, kSize); st32(t + 0x3C, kSize);       // linear-aligned
+        st32(t + 0x78, 1); st32(t + 0x80, 1); st32(t + 0x84, 0x00010203);
+        Cpu init{}; init.r[3] = t;
+        imp_gx2_GX2InitTextureRegs(&init);
+        texture = t;
+        LOG("[dpad-items] the HUD's d-pad: the Switch's four buttons (%ux%u, the port's own picture)", kSize, kSize);
+    });
+    return texture;
+}
+bool draw_switch_dpad(Cpu* c, uint32_t picture) {
+    if (!mods::dpad_items_switch_dpad() || pane_name(picture) != "CrossKeyBtn_00") return false;
+    const uint32_t material = ld32(picture + 0xF4);
+    if ((material & 3) || material < mem::kMem2Start || material > mem::kMem2End - 0x30) return false;
+    const uint32_t game = ld32(material + 0x28);  // its first texture: the game's 58 x 58 cross
+    if ((game & 3) || game < mem::kMem2Start || game > mem::kMem2End - 0x90 || ld32(game + 4) != 58 || ld32(game + 8) != 58)
+        return false;
+    const uint32_t ours = switch_dpad_texture();
+    if (!ours) return false;
+    std::vector<shared_patch::Held> held;
+    shared_patch::hold_value(held, material + 0x28, 4, ours);
+    f_02874D54_orig(c);
+    shared_patch::release(held);
+    return true;
+}
+
 // CommandGuide, the floating CommandA prompt and IconSlideArea use the same ABXY background
 // texture, with separate text panes for the letters. Style the picture's four vertex colours
 // instead of swapping that shared texture (which cannot distinguish A from B/X/Y).
 extern "C" void hook_02874D54(Cpu* c) {
     const uint32_t picture = c->r[3];
+    if (draw_switch_dpad(c, picture)) return;
     const int face = button_glyphs::face_picture(pane_name(picture));
     const PromptStyle look = style();
     if (face >= 0 && look.face == FaceStyle::kKeyboard && keycap_sheet(c,input_map::kA+face)) {

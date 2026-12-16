@@ -1,6 +1,7 @@
 // D-pad items (mods/dpad_items.h): the save's key lookup, the keys' text form, the one-button rule with its swaps,
 // the press on foot, and the Items screen's L + direction. No game files.
 #include "mods/dpad_items.h"
+#include "mods/dpad_art.h"
 
 #include <cassert>
 #include <cstdio>
@@ -153,7 +154,25 @@ void test_menu() {
 }
 }  // namespace
 
+// the port's own d-pad picture: four round buttons, clear between them and in the corners, marks where meant
+void test_art() {
+    constexpr int n = 64;
+    auto px = [&](const std::vector<uint8_t>& v, float x, float y, int ch) { return v[(size_t(y * n) * n + size_t(x * n)) * 4 + ch]; };
+    const auto hud = dpad_art::draw(n, dpad_art::Look::kHud);
+    assert(hud.size() == size_t(n) * n * 4);
+    assert(px(hud, 0.02f, 0.02f, 3) == 0 && px(hud, 0.97f, 0.97f, 3) == 0);  // the corners
+    assert(px(hud, 0.5f, 0.5f, 3) < 128);                                     // between the buttons
+    for (float c : {0.2f, 0.8f}) assert(px(hud, c, 0.5f, 3) == 255 && px(hud, 0.5f, c, 3) == 255);  // the buttons' centres
+    assert(px(hud, 0.5f, 0.2f, 0) < 160);                                     // up's mark (dark) in the HUD look
+    assert(px(hud, 0.5f, 0.12f, 0) > 200);                                    // the button around it (light)
+    const auto left = dpad_art::draw(n, dpad_art::Look::kLabel, dpad_art::kLeft);
+    assert(px(left, 0.2f, 0.5f, 0) < 100 && px(left, 0.2f, 0.5f, 3) == 255);  // the box's own direction: marked
+    assert(px(left, 0.8f, 0.5f, 3) < 160);                                    // the others faint
+    assert(px(left, 0.8f, 0.5f, 0) > 100);                                    // and not marked
+}
+
 int main() {
+    test_art();
     test_keys();
     test_text();
     test_assign();

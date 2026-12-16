@@ -13,12 +13,16 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
 #include <string>
 
 #include "context_buttons.h"
+#include "dpad_art.h"
+#include "game_layouts.h"
 #include "fast_forward.h"
 #include "game_settings_page.h"
 #include "guest_addr.h"
@@ -87,18 +91,20 @@ struct GuestMem {
 uint8_t item_now(uint32_t info, uint8_t key) {
     return info && key != kNone ? item_of_key(GuestMem{}, info + 0x20, key) : kNone;
 }
-// the Items screen has the controller: the menu's state is "in the menu" on its Items tab, and none of the port's
-// pages over it (the settings page, the story notebook, the bag's extra pages) is open
-bool items_page_open() {
+// the menu's tab when the menu has the controller: its state is "in the menu" and none of the port's pages over it
+// (the settings page, the story notebook, the bag's extra pages) is open; -1 otherwise (0 Items, 1 MAP)
+int menu_tab() {
     const uint32_t ui = ld32(kIngameUi);
-    if (!guest(ui, kUiActiveTab + 4)) return false;
+    if (!guest(ui, kUiActiveTab + 4)) return -1;
     static const uint32_t in_menu = GD(0x1049ECB0);
     const uint32_t cur = ld32(ui + kUiCurrent);
     const uint32_t d = guest(cur, 12) ? ld32(cur + 8) : ld32(ui + kUiPending);
-    if (d != in_menu || ld32(ui + kUiActiveTab) != kTabItems) return false;
-    return !game_settings_page::page_open() && !story_notebook::page_open() && !story_bag::page_open() &&
-           !overlay::blocks_input();
+    if (d != in_menu) return -1;
+    if (game_settings_page::page_open() || story_notebook::page_open() || story_bag::page_open() || overlay::blocks_input())
+        return -1;
+    return int(ld32(ui + kUiActiveTab));
 }
+bool items_page_open() { return menu_tab() == int(kTabItems); }
 
 // ---- state ----
 std::mutex g_mu;          // the pad reads and the frame boundary
@@ -165,23 +171,73 @@ bool on_foot(const playctx::PlayContext& c) {
            !conducting(c) && c.minigame == 0;
 }
 
+// ---- where the game draws its pieces (Pane::Draw, aspect.cpp: the drawing thread) ----
+// The HUD's d-pad (Shortcut_00's CrossKeyBtn_00, the Wind Waker's picture P_Baton_00 is its child) and the Items
+// screen's Y and R boxes (IconSlideArea_00's W_YDropSlide_00 / W_RDropSlide_00): their place on the TV picture as
+// drawn (layout units, centre origin, y up -> TV units 1280 x 720), so the d-pad's items follow the hearts and the
+// magic bar (the cross's parent N_HeartPos_01 is animated by them) and the menu's own animations.
+struct Seen {
+    float x = 0, y = 0, w = 0, h = 0;  // centre and size, TV units
+    float fade = 0;                    // the ancestors' alpha (0..1), the pane's own left out
+    float own = 0;                     // the pane's own alpha (0..1)
+    uint64_t pass = 0;                 // dpad_items_service's pass it was seen in (0 never)
+};
+std::mutex g_seen_mu;
+Seen g_cross, g_rbox;
+std::atomic<uint64_t> g_pass{1};
+
+bool pane_seen(uint32_t pane, Seen& out) {
+    constexpr uint32_t kParent = 0x0C, kSize = 0x3C, kFlags = 0x44, kAlpha = 0x45, kBase = 0x47, kGlobal = 0x48;
+    if (!(ld8(pane + kFlags) & 1)) return false;
+    float fade = 1.f;
+    uint32_t p = ld32(pane + kParent);
+    for (int depth = 0; p; depth++, p = ld32(p + kParent)) {
+        if (depth == 32 || !guest(p, 0x90) || !(ld8(p + kFlags) & 1)) return false;
+        if (ld8(p + kFlags) & 2) fade *= ld8(p + kAlpha) / 255.f;  // (it hands its alpha down)
+    }
+    const float w = (float)ldf32(pane + kSize), h = (float)ldf32(pane + kSize + 4);
+    const int base = ld8(pane + kBase);
+    if (!(w > 0 && h > 0 && w < 2000 && h < 2000) || base > 8) return false;
+    const float x0 = -w * (base % 3) * .5f, y0 = h * (base / 3) * .5f;
+    float left = 1e9f, right = -1e9f, bottom = 1e9f, top = -1e9f;
+    for (int i = 0; i < 4; i++) {
+        const float x = x0 + (i & 1 ? w : 0), y = y0 - (i & 2 ? h : 0);
+        const float gx = (float)ldf32(pane + kGlobal) * x + (float)ldf32(pane + kGlobal + 4) * y + (float)ldf32(pane + kGlobal + 0xC);
+        const float gy = (float)ldf32(pane + kGlobal + 0x10) * x + (float)ldf32(pane + kGlobal + 0x14) * y + (float)ldf32(pane + kGlobal + 0x1C);
+        if (!std::isfinite(gx) || !std::isfinite(gy)) return false;
+        left = std::min(left, gx), right = std::max(right, gx), bottom = std::min(bottom, gy), top = std::max(top, gy);
+    }
+    out.x = 640 + (left + right) / 2, out.y = 360 - (top + bottom) / 2, out.w = right - left, out.h = top - bottom;
+    out.fade = fade, out.own = ld8(pane + kAlpha) / 255.f;
+    return out.w > 1 && out.h > 1;
+}
+bool fresh(const Seen& s) { return s.pass && s.pass + 3 >= g_pass.load(std::memory_order_relaxed); }
+
 // ---- drawing (the frame boundary) ----
-// TV units (1280 x 720) anchored to the top right: the d-pad's cross below the game's X / Y / R. Up is the
-// game's (the Wind Waker): a dim stub only.
-constexpr float kCx = 1280 - 112, kCy = 250, kArm = 38, kIcon = 40;
+// In play: the d-pad's three items around the game's own d-pad picture, the size of the Wind Waker's picture on up
+// (P_Baton_00: 118 x 0.6 = 70.8 units of the cross's 58), each 44 of those units from the cross's centre (the
+// Wind Waker sits 39 above it). On the Items screen: three boxes like the game's Y / X / R ones (the same picture
+// and its proportions: 260 x 106, the label 78 wide 66 left of the box's centre, the icon 70 wide in the middle),
+// at 0.72 of their size, right-aligned with R's box in the free band above the row, right of the MAP tab.
+constexpr float kCrossUnits = 58, kIconUnits = 70.8f, kIconDist = 44;
+constexpr float kBoxScale = 0.72f, kBoxW = 260, kBoxH = 106, kBoxPitch = 285, kBoxCap = 38, kBoxAlpha = 200,
+                kLabelX = -66, kLabelW = 78, kItemW = 70, kBoxGap = 14;
+constexpr int kBoxOrder[kDirs] = {0, 2, 1};  // left to right: d-pad left, down, right (as the buttons sit)
+
 struct Out {
     std::vector<hud::Command> cmds;
     std::vector<hud::Handle> pics;
     void add(hud::Command c, hud::Handle pic = 0) {
-        c.anchor = hud::Anchor::TopRight;
+        c.anchor = hud::Anchor::Center;  // layout-based places: the picture's centre stays the layout's
         cmds.push_back(std::move(c));
         pics.push_back(pic);
     }
-    void circle(float x, float y, float r, uint32_t rgba, bool outline = false, float thick = 2) {
+    void picture(hud::Handle pic, float x, float y, float w, float h, uint32_t rgba, float u0 = 0, float u1 = 1) {
+        if (!pic) return;
         hud::Command c;
-        c.kind = outline ? hud::Command::CircleOutline : hud::Command::Circle;
-        c.x = x, c.y = y, c.size = r, c.rgba = rgba, c.thickness = thick;
-        add(c);
+        c.kind = hud::Command::Picture;
+        c.x = x, c.y = y, c.w = w, c.h = h, c.rgba = rgba, c.u0 = u0, c.u1 = u1;
+        add(c, pic);
     }
     void rect(float x, float y, float w, float h, uint32_t rgba) {
         hud::Command c;
@@ -189,32 +245,73 @@ struct Out {
         c.x = x, c.y = y, c.w = w, c.h = h, c.rgba = rgba;
         add(c);
     }
-    void text(const char* s, float x, float y, float size, uint32_t rgba) {
-        hud::Command c;
-        c.kind = hud::Command::Text;
-        c.x = x, c.y = y, c.size = size, c.rgba = rgba, c.text = s;
-        add(c);
-    }
 };
-void cross(Cpu* c, Out& o, float cx, float cy, const uint8_t items[kDirs], const bool usable[kDirs]) {
-    const float dx[kDirs] = {-kArm, kArm, 0}, dy[kDirs] = {0, 0, kArm};
-    o.rect(cx - kArm, cy - 9, 2 * kArm, 18, 0x00000070);  // the cross
-    o.rect(cx - 9, cy - kArm, 18, 2 * kArm, 0x00000070);
-    o.circle(cx, cy - kArm, 7, 0xFFFFFF30);                // up: the game's
+uint32_t with_alpha(uint32_t rgb, float a) { return (rgb & 0xFFFFFF00u) | uint32_t(std::clamp(a, 0.f, 1.f) * 255.f + 0.5f); }
+
+// the pictures of our own: the game's box (DropSlideL_00, read from the player's pack) and the d-pad labels
+struct Art {
+    uint64_t generation = ~0ull;
+    hud::Handle box = 0, label[kDirs] = {};
+    uint64_t box_tried = 0;  // the pass of the last try to read the box (retried every 300 passes until read)
+} g_art;
+void art_handles() {
+    auto& store = hud::store();
+    const uint64_t gen = store.state_generation();
+    if (g_art.generation != gen) g_art = Art{}, g_art.generation = gen;
+    if (!g_art.box && (!g_art.box_tried || g_frames >= g_art.box_tried + 300)) {
+        g_art.box_tried = g_frames ? g_frames : 1;
+        game_layouts::Image img;
+        std::string error;
+        if (game_layouts::texture("IconSlideArea_00/DropSlideL_00^t", img, error))
+            g_art.box = store.create_image(kOwner, img.width, img.height, img.width * 4, img.rgba.data(), img.rgba.size());
+        else if (log_on()) LOG("[dpad-items] the game's box picture is not readable (%s): plain boxes", error.c_str());
+    }
+    static const int kArtDir[kDirs] = {dpad_art::kLeft, dpad_art::kRight, dpad_art::kDown};
+    for (int d = 0; d < kDirs; d++)
+        if (!g_art.label[d]) {
+            constexpr int kSize = 96;
+            const auto px = dpad_art::draw(kSize, dpad_art::Look::kLabel, kArtDir[d]);
+            g_art.label[d] = store.create_image(kOwner, kSize, kSize, kSize * 4, px.data(), px.size());
+        }
+}
+
+void hud_items(Cpu* c, Out& o, const Seen& cross, const uint8_t items[kDirs], const bool usable[kDirs]) {
+    const float k = cross.w / kCrossUnits, icon = kIconUnits * k, dist = kIconDist * k;
+    const float dx[kDirs] = {-dist, dist, 0}, dy[kDirs] = {0, 0, dist};
     for (int d = 0; d < kDirs; d++) {
-        const float x = cx + dx[d], y = cy + dy[d];
-        o.circle(x, y, kIcon * 0.55f, 0x101018B0);
-        o.circle(x, y, kIcon * 0.55f, 0xFFFFFF50, true, 2);
         if (items[d] == kNone) continue;
         const hud::Handle pic = item_ring_icons::handle(c, items[d], kOwner);
-        if (!pic) continue;
-        hud::Command p;
-        p.kind = hud::Command::Picture;
-        p.x = x - kIcon * 0.45f, p.y = y - kIcon * 0.45f, p.w = p.h = kIcon * 0.9f;
-        p.rgba = usable[d] ? 0xFFFFFFFF : 0xFFFFFF60;
-        o.add(p, pic);
+        o.picture(pic, cross.x + dx[d] - icon / 2, cross.y + dy[d] - icon / 2, icon, icon,
+                  with_alpha(0xFFFFFF00u, (usable[d] ? 1.f : 0.4f) * cross.fade));
     }
 }
+
+void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs]) {
+    art_handles();
+    const float k = rbox.h / kBoxH, s = kBoxScale * k;  // TV units per box unit: the live strip, then ours
+    const float w = kBoxW * s, h = kBoxH * s, cap = kBoxCap * s, pitch = kBoxPitch * s;
+    const float right = rbox.x + rbox.w / 2, cy = rbox.y - rbox.h / 2 - kBoxGap * k - h / 2;
+    for (int i = 0; i < kDirs; i++) {
+        const int d = kBoxOrder[i];
+        const float cx = right - w / 2 - (kDirs - 1 - i) * pitch, x = cx - w / 2, y = cy - h / 2;
+        const uint32_t box = with_alpha(0xFFFFFF00u, kBoxAlpha / 255.f * rbox.fade);
+        if (g_art.box) {
+            // the game's window: its left end, the left end's last columns stretched, the left end mirrored
+            o.picture(g_art.box, x, y, cap, h, box);
+            o.picture(g_art.box, x + cap, y, w - 2 * cap, h, box, 0.95f, 1.f);
+            o.picture(g_art.box, x + w - cap, y, cap, h, box, 1.f, 0.f);
+        } else {
+            o.rect(x, y, w, h, with_alpha(0x80827C00u, kBoxAlpha / 255.f * rbox.fade));
+        }
+        const float lw = kLabelW * s;
+        o.picture(g_art.label[d], cx + kLabelX * s - lw / 2, cy - lw / 2, lw, lw, with_alpha(0xFFFFFF00u, rbox.fade));
+        if (items[d] == kNone) continue;
+        const float iw = kItemW * s;
+        o.picture(item_ring_icons::handle(c, items[d], kOwner), cx + s - iw / 2, cy - iw / 2, iw, iw,
+                  with_alpha(0xFFFFFF00u, rbox.fade));
+    }
+}
+
 void publish(Out& o) {
     auto& store = hud::store();
     const hud::Handle list = store.begin(kOwner, 0);  // the TV picture
@@ -234,24 +331,22 @@ void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_pag
         any |= items[d] != kNone;
         usable[d] = ctxbtn::item_usable(ctx, items[d]) && !(g_blocked.load() & kDirBits[d]);
     }
-    const bool show_play = any && on_foot(ctx) && !playctx::first_person(ctx);
-    if (!show_play && !items_page) {
+    Seen cross, rbox;
+    {
+        std::lock_guard lk(g_seen_mu);
+        cross = g_cross, rbox = g_rbox;
+    }
+    cross.fade *= cross.own;  // (the HUD fades the cross itself too)
+    const bool show_play = any && on_foot(ctx) && !playctx::first_person(ctx) && fresh(cross) && cross.fade > 0;
+    const bool show_menu = items_page && fresh(rbox);
+    if (!show_play && !show_menu) {
         if (g_drawn) hud::store().drop(kOwner), g_drawn = false;
         return;
     }
     item_ring_icons::keep_only(items, kDirs, kOwner);
     Out o;
-    if (items_page) {
-        // the Items screen: the d-pad's items and how to set them, at the bottom right
-        const float x = 1280 - 150, y = 600;
-        o.rect(x - 110, y - 75, 220, 150, 0x000000A0);
-        o.text(menu_i18n::tr("D-pad"), x - 100, y - 70, 20, 0xFFFFFFFF);
-        for (int d = 0; d < kDirs; d++) usable[d] = true;
-        cross(c, o, x, y - 10, items, usable);
-        o.text(menu_i18n::tr("L + left / right / down"), x - 100, y + 50, 16, 0xFFE680FF);
-    } else {
-        cross(c, o, kCx, kCy, items, usable);
-    }
+    if (show_menu) menu_boxes(c, o, rbox, items);
+    else hud_items(c, o, cross, items, usable);
     publish(o);
 }
 
@@ -397,6 +492,7 @@ void dpad_items_service(Cpu* c) {
     }
     if (g_pending.dir >= 0) apply_pending(c);
     if (g_frames++ % 300 == 0) refresh_blocked();
+    g_pass.fetch_add(1, std::memory_order_relaxed);
     draw(c, ctx, info, log >= 0 && items_page_open());
 }
 
@@ -417,6 +513,34 @@ void dpad_items_quest_log_new(uint32_t log) {
         g_active_key = -1, g_active_dir = -1;
     }
 }
+
+// ---- the game's drawing (aspect.cpp's Pane::Draw hook, every pane: one byte compare for the others) ----
+void dpad_items_pane(uint32_t pane) {
+    if (!g_on.load(std::memory_order_relaxed)) return;
+    const char* n = (const char*)mem::ptr(pane + 0x80);
+    Seen* s = nullptr;
+    if (n[0] == 'C') {
+        if (!std::strncmp(n, "CrossKeyBtn_00", 24)) s = &g_cross;
+    } else if (n[0] == 'W' && n[2] == 'R') {
+        if (!std::strncmp(n, "W_RDropSlide_00", 24)) s = &g_rbox;
+    }
+    if (!s) return;
+    Seen v;
+    if (!pane_seen(pane, v)) return;
+    v.pass = g_pass.load(std::memory_order_relaxed);
+    std::lock_guard lk(g_seen_mu);
+    *s = v;
+}
+
+// the menu's A / B prompts go to the bottom right on the Items and MAP tabs (button_glyphs.cpp calculate_parts),
+// out of the band where the d-pad's boxes are
+bool dpad_items_prompts_down() {
+    if (!g_on.load(std::memory_order_relaxed)) return false;
+    const int tab = menu_tab();
+    return tab == 0 || tab == 1;
+}
+// the HUD's d-pad drawn as the Switch's four buttons (button_glyphs.cpp hook_02874D54: CrossKeyBtn_00's picture)
+bool dpad_items_switch_dpad() { return g_on.load(std::memory_order_relaxed); }
 
 void dpad_items_reset() {
     std::lock_guard lk(g_mu);

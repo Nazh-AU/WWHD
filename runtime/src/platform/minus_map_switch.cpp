@@ -32,6 +32,8 @@
 #include <string>
 
 #include "guest_addr.h"
+#include "../input.h"
+#include "../screen_mode.h"
 #include "../runtime.h"
 
 namespace minus_map {
@@ -402,4 +404,17 @@ extern "C" void hook_02714000(Cpu* c) {
         }
     }
     f_02714000_orig(c);
+}
+
+// (17 Dec 2026, the owner) L no longer turns the menu's tabs (Items <-> MAP): ZL and ZR do that here (input_switch.cpp),
+// and L is the D-pad items' assign button on the Items screen (hold L, press a direction). The menu buttons' update
+// (0268D150) asks 0263C69C whether L's UI event came (event 0xD code 13; hd_input_eventmgr.cpp sendButtonD) and
+// then picks the other tab (0268D2B4..0268D348: mSelected +0x60). Here that answer becomes "no": nothing else of
+// that function uses it, and the sea chart's own L (02682F0C, its zoom out) asks 0263C69C itself and keeps it.
+// Only where ZL / ZR turn the tabs instead (single screen, not the Pro Controller mode, as input_switch.cpp).
+extern "C" void site_0268D29C(Cpu* c) {
+    if (!c->r[3] || !screen_mode::single_screen() || input::pro_controller()) return;
+    c->r[3] = 0;
+    static int logged = 0;
+    if (logged++ < 3) LOG("[menu] L in the menu: no tab change (ZL / ZR turn the tabs)");
 }
