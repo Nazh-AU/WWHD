@@ -26,6 +26,10 @@
 //
 // Saving: the three keys per Quest Log are port settings (settings.ini, mod.dpad-items.log1..3); nothing of
 // the game's save is written but select_item[3], which the game itself rewrites before every slot-3 use.
+// A key is a place in the save (an inventory slot holds one kind of item: the Wind Waker's is 2, the bombs'
+// 0xD, the grappling hook's 3, as setStickData puts them on slot 3; the bags' places hold their contents), so a
+// direction is used and drawn only while the save has something in that place: a key left from another file
+// shows empty and does nothing. An erased or new Quest Log's choices are cleared (initdata_to_card 025BAC50).
 //
 // This header is pure (no game, no host): dpad_items_test checks it.
 #pragma once

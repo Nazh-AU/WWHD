@@ -37,6 +37,7 @@
 
 extern "C" void f_023E8C74_orig(Cpu*);
 extern "C" void f_0268F420_orig(Cpu*);
+extern "C" void f_025BAC50_orig(Cpu*);
 
 namespace mods {
 namespace {
@@ -399,6 +400,24 @@ void dpad_items_service(Cpu* c) {
     draw(c, ctx, info, log >= 0 && items_page_open());
 }
 
+// a Quest Log's initial data was built (dSv_info_c::initdata_to_card 025BAC50: an erased Quest Log, a new
+// file's empty ones; a new game then loads it; story_store.cpp keeps its story area the same way): its d-pad
+// choices go too. Only a set that is not empty is written, so the empty Quest Logs cost no settings write.
+void dpad_items_quest_log_new(uint32_t log) {
+    if (log > 2) return;
+    std::lock_guard lk(g_mu);
+    std::string s;
+    Keys k;
+    if (hostui::get(settings_key(int(log)).c_str(), s) && parse(s, k) && !(k == Keys{})) {
+        hostui::set(settings_key(int(log)).c_str(), format(Keys{}));
+        LOG("[dpad-items] Quest Log %u is new or erased: its d-pad choices (%s) are cleared", log + 1, s.c_str());
+    }
+    if (g_log == int(log)) {
+        g_keys = Keys{};
+        g_active_key = -1, g_active_dir = -1;
+    }
+}
+
 void dpad_items_reset() {
     std::lock_guard lk(g_mu);
     g_menu.reset();
@@ -424,4 +443,10 @@ extern "C" void hook_0268F420(Cpu* c) {
     const uint32_t menu = c->r[3];
     f_0268F420_orig(c);
     if (mods::dpad_items()) mods::selected_value(c, menu);
+}
+// dSv_info_c::initdata_to_card(this, card, dataNum): a Quest Log's initial data (erased, or a new file's empty one)
+extern "C" void hook_025BAC50(Cpu* c) {
+    const uint32_t log = c->r[5];
+    f_025BAC50_orig(c);
+    mods::dpad_items_quest_log_new(log);  // whether the mod is on or off: the choices belong to the old Quest Log
 }

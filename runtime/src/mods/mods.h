@@ -226,6 +226,7 @@ void dpad_items_after_input(Cpu* c, uint32_t link);  // setStickData (quick_use.
 void dpad_items_boomerang_release(Cpu* c);           // site 023EB548 (quick_use.cpp's), before quick use's
 void dpad_items_service(Cpu* c);                     // frame boundary (interp.cpp): assignments, the HUD
 void dpad_items_reset();                             // a state load
+void dpad_items_quest_log_new(uint32_t log);         // initdata_to_card: Quest Log `log` (0..2) erased or new
 // ---- the context buttons on the touch controls (context_touch.cpp; rules in touch_play.h) ----
 // the active controller's pad read, after the item ring: items by tap, auto put-away, the ZL latch (touch play only)
 void context_touch_pad(input::PadState& p, bool repeat);

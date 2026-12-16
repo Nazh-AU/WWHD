@@ -133,3 +133,4 @@
 # D-pad items (mods/dpad_items.cpp, this fork 2026-12-17): button 3 (the game's fourth item button) for our items
 023E8C74  # daPy_lk_c::itemButton: button 3 reads R's held bit; our item answers with the fourth button's (0x80)
 0268F420  # hdMenuMain_c::getSelectedItemValue: the Items screen's answer to L + a direction (the key, then none)
+025BAC50  # dSv_info_c::initdata_to_card: a Quest Log erased or new; its d-pad choices are cleared (settings.ini)
