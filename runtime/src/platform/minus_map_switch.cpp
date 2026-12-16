@@ -347,24 +347,40 @@ std::string map_state() {
 // and the grid's "zoomed" byte +0x13F cleared. The game calls it only before the Wind's Requiem, warps and its own
 // cutscenes (0270F7BC: then ToPlay), never on a plain close. Not 026E83C4: that is the Telescope screen's
 // DemoEndWait state, not the chart's. 02688FF0 follows coord+0x28 -> +0x11C -> +0x14C without checks: checked here.
+// The sea chart back to the full chart when the menu closes (the owner, 17 Dec: a square opened in its window must not be
+// open again at the next opening). The square's window (the balloon at chart+0x150, layout BtnMapBalloon_00) stays
+// shown while a grid cell has +0x93 set: every grid update (026829B4 -> 02682950) makes the first such cell grid+0x118,
+// and the chart's step 0267852C hides the balloon only once +0x118 is 0. The game's only close with buttons is A on a
+// square in the window's mode 3 or without a detailed chart: 0267A034 calls 02680364(cell) at 0267A140 (state 5, +0x93
+// and +0x94 cleared). Its L (action 6 = the coordinator's 02688FF0) clears only the zoom (+0x92, grid +0x13F), so the
+// window stayed with it too (ZeldaSW2 17 Dec). Here: the zoom-out as before, then the game's close of the square, then
+// the balloon's own instant hide 0263A3AC (as 0267857C does), so the next opening finds the full chart.
 void reset_chart_zoom(Cpu* c, uint32_t ui) {
-    static const uint32_t kCoordinatorZoomOut = GC(0x02688FF0);
+    static const uint32_t kCoordinatorZoomOut = GC(0x02688FF0), kCloseSquare = GC(0x02680364), kHideBalloon = GC(0x0263A3AC);
     const uint32_t coord = ld32(ui + 0x218);
     if (!object(coord, 0x70) || ld32(coord + 0x60) != 0) return;  // (the dungeon map: the game's own reset)
     const uint32_t menu_map = ld32(coord + 0x28);
     const uint32_t chart = object(menu_map, 0x120) ? ld32(menu_map + 0x11C) : 0;
-    const uint32_t grid = object(chart, 0x154) ? ld32(chart + 0x14C) : 0;
-    const uint32_t balloon = object(chart, 0x154) ? ld32(chart + 0x150) : 0;
+    const uint32_t grid = object(chart, 0x15C) ? ld32(chart + 0x14C) : 0;
+    const uint32_t balloon = object(chart, 0x15C) ? ld32(chart + 0x150) : 0;
     if (!object(grid, 0x140) || !object(balloon, 0x148)) return;
-    if (!ld8(grid + 0x13F)) return;  // not zoomed
-    if (ld32(balloon + 0x144) == 3) {
-        LOG("[minus] the sea chart is zoomed in but in its map mode 3: left as it is");
+    if (ld32(chart + 0x158) != 0) {  // (the chart's other path: 026793B4 and 0267A034 take the normal one only at 0)
+        LOG("[minus] the menu closed with the sea chart busy (+0x158 %08X): left as it is", ld32(chart + 0x158));
         return;
     }
-    LOG("[minus] chart before the zoom-out: %s", chart_zoom_state(ui).c_str());
-    guest_call(c, kCoordinatorZoomOut, {coord});
-    LOG("[minus] chart after the zoom-out: %s", chart_zoom_state(ui).c_str());
-    LOG("[minus] the menu closed with the sea chart zoomed in: zoomed out (grid %08X, zoomed byte %u)", grid, ld8(grid + 0x13F));
+    const bool zoomed = ld8(grid + 0x13F) && ld32(balloon + 0x144) != 3;
+    const uint32_t square = ld32(grid + 0x118);
+    if (!zoomed && !object(square, 0x98)) return;  // the full chart already
+    LOG("[minus] chart before the reset: %s", chart_zoom_state(ui).c_str());
+    if (zoomed) guest_call(c, kCoordinatorZoomOut, {coord});
+    if (object(square, 0x98)) {
+        guest_call(c, kCloseSquare, {square});
+        guest_call(c, kHideBalloon, {balloon});
+    }
+    LOG("[minus] chart after the reset: %s", chart_zoom_state(ui).c_str());
+    LOG("[minus] the menu closed with the sea chart %s%s: back to the full chart (zoomed byte %u, cell +0x93 %u)",
+        zoomed ? "zoomed in" : "", object(square, 0x98) ? (zoomed ? " and a square open" : "a square open") : "",
+        ld8(grid + 0x13F), object(square, 0x98) ? ld8(square + 0x93) : 0);
 }
 
 void request() { g_request.store(true, std::memory_order_relaxed); }
