@@ -432,7 +432,7 @@ try {
     }
     Ok ('Python: ' + $script:Py)
 
-    $mods = @{ 'PIL' = 'pillow' }  # the homebrew icon
+    $mods = @{ 'PIL' = 'pillow' }  # step 7 (HD textures); it checks again
     if ($Image) { $mods['Crypto'] = 'pycryptodome' }  # opening the disc image
     $missing = @()
     foreach ($m in $mods.Keys) {
@@ -445,7 +445,7 @@ try {
         $rc = Invoke-Native $script:Py (@('-m', 'pip', 'install', '--user', '--disable-pip-version-check') + $missing)
         if ($rc -ne 0) {
             if ($missing -contains 'pycryptodome') { Stop-Setup 'pycryptodome could not be installed (it opens the disc image)' }
-            Warn 'Pillow could not be installed: the game gets the default homebrew icon'
+            Warn 'Pillow could not be installed: step 7 (HD textures) tries again'
         }
     }
     Ok 'Python packages'
@@ -599,7 +599,6 @@ if problems and any(problems):
     if ($HdOnly) { Note 'skipped (-HdOnly)' } else {
         $nro = Join-Path $Build 'switch2-dk\wwhd.nro'
         $env:WWHD_PYTHON = Msys-Path $script:Py
-        $env:WWHD_GAME_DIR = Msys-Path $GameDir  # what the homebrew icon is made from
         if ((Dkp-Bash 'bash tools/switch/build.sh --switch2') -ne 0) { Stop-Setup 'the build failed (see the errors above)' }
         if (-not (Test-Path $nro)) { Stop-Setup "the build made no $nro" }
         Ok $nro

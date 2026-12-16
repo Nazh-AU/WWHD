@@ -65,6 +65,9 @@ void set_bloom(bool on);
 int hd2d();
 void set_hd2d(int scale);
 int hd2d_pack_files(int scale);
+// (v0.5.2) the pack in that folder was made by an older setup (its pack.json's format is older than this build's; a
+// pack without pack.json is not): the Video tab asks for setup to be run again
+bool hd2d_pack_older(int scale);
 std::string hd2d_status();  // the "[hd2d]" status line's text
 // (v0.5.0 trial) HD world textures: the packs' "3d" subfolders (hd2d/2x/3d, hd2d/4x/3d: 3D world textures), a choice
 // apart from the 2D art's: hd2d_3d() 0 off (the default), 2 or 4; set_hd2d_3d(scale) stays off for a pack whose 3d
