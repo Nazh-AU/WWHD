@@ -263,6 +263,36 @@ std::string state_name(uint32_t desc) {
 }
 }  // namespace
 
+// (diagnostics, 17 Dec) the sea chart's zoom and open square: the grid (MAP screen +0x28 -> +0x11C sea chart menu ->
+// +0x14C), its bytes +0x110..+0x13F, its cells at +0x114 / +0x118 / +0x120 / +0x128 (state +0x88, requests
+// +0x90..+0x94), the zoom balloon (+0x150, its mode +0x144 and state)
+std::string chart_zoom_state(uint32_t ui) {
+    const uint32_t coord = ld32(ui + 0x218);
+    if (!object(coord, 0x70)) return "no MAP screen";
+    const uint32_t mm = ld32(coord + 0x28);
+    const uint32_t sm = object(mm, 0x120) ? ld32(mm + 0x11C) : 0;
+    const uint32_t grid = object(sm, 0x154) ? ld32(sm + 0x14C) : 0, bal = object(sm, 0x154) ? ld32(sm + 0x150) : 0;
+    char buf[200];
+    snprintf(buf, sizeof buf, "kind %u, chart menu %08X %s", ld32(coord + 0x60), sm, object(sm, 0x40) ? any_state(sm).c_str() : "-");
+    std::string out = buf;
+    if (!object(grid, 0x140)) return out + ", no grid";
+    snprintf(buf, sizeof buf, "; grid %08X:", grid);
+    out += buf;
+    for (uint32_t off = 0x110; off < 0x140; off += 4) snprintf(buf, sizeof buf, " %08X", ld32(grid + off)), out += buf;
+    for (uint32_t off : {0x114u, 0x118u, 0x120u, 0x128u}) {
+        const uint32_t cell = ld32(grid + off);
+        if (!object(cell, 0x98)) continue;
+        snprintf(buf, sizeof buf, "; cell +0x%X %08X state %u req %08X %08X %s", off, cell, ld32(cell + 0x88), ld32(cell + 0x90),
+                 ld32(cell + 0x94), any_state(cell).c_str());
+        out += buf;
+    }
+    if (object(bal, 0x148)) {
+        snprintf(buf, sizeof buf, "; balloon %08X mode %u %s", bal, ld32(bal + 0x144), any_state(bal).c_str());
+        out += buf;
+    }
+    return out;
+}
+
 std::string map_state() {
     static const uint32_t kIngameUi = GD(0x101F8344);
     const uint32_t ui = ld32(kIngameUi);
@@ -298,6 +328,7 @@ std::string map_state() {
             out += buf;
         }
     }
+    out += "; ZOOM " + chart_zoom_state(ui);
     if (object(dungeon, 0x930)) {
         snprintf(buf, sizeof buf, "; dungeon map %08X %s", dungeon, any_state(dungeon).c_str());
         out += buf;
@@ -330,7 +361,9 @@ void reset_chart_zoom(Cpu* c, uint32_t ui) {
         LOG("[minus] the sea chart is zoomed in but in its map mode 3: left as it is");
         return;
     }
+    LOG("[minus] chart before the zoom-out: %s", chart_zoom_state(ui).c_str());
     guest_call(c, kCoordinatorZoomOut, {coord});
+    LOG("[minus] chart after the zoom-out: %s", chart_zoom_state(ui).c_str());
     LOG("[minus] the menu closed with the sea chart zoomed in: zoomed out (grid %08X, zoomed byte %u)", grid, ld8(grid + 0x13F));
 }
 
@@ -353,7 +386,10 @@ void frame(Cpu* c) {
         static uint32_t last = 0;
         static const uint32_t kToPlay = GD(0x1049EBD4), kPlayState = GD(0x1049EC00);
         const uint32_t d = ok ? descriptor(ui) : 0;
-        if (ok && d == kToPlay && menu(last)) reset_chart_zoom(c, ui);  // (17 Dec 2026) the chart back to its normal zoom
+        if (ok && d == kToPlay && menu(last)) {
+            LOG("[minus] menu closing, chart: %s", chart_zoom_state(ui).c_str());
+            reset_chart_zoom(c, ui);
+        }  // (17 Dec 2026) the chart back to its normal zoom
         if (ok && d == kPlayState && (last == kToPlay || menu(last)) && g_saved == ~0u && g_restore == ~0u) {
             if (ld32(ui + kUiActiveTab) != kTabItems) {
                 LOG("[minus] the menu closed on tab %u: Items made current again (+ opens on Items)", ld32(ui + kUiActiveTab));

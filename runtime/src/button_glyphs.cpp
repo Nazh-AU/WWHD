@@ -667,6 +667,20 @@ void button_glyphs::calculate_parts(Cpu* c, PpcFunc calculate) {
     // Both guides: the menu shows the GamePad's in single-screen play (ui+0x188, vtable 100EE378; read on
     // ZeldaSW2 17 Dec), the TV's (ui+0x18C, 100EE5F8) with the Pro Controller; both layouts are 1280 x 720.
     static std::atomic<bool> moved{false};
+    if (guide_layout.known && mods::dpad_items_log_on()) {  // (diagnostics, 17 Dec round 3) each guide, when it changes
+        const bool down = mods::dpad_items_prompts_down();
+        const uint32_t root = game_look::layout_root(parts);
+        const uint32_t all = game_look::find_pane(root, "N_All_00");
+        char line[200];
+        snprintf(line, sizeof line, "guide %08X vt %08X buttons %02X/%02X ab_only %d down %d root %08X N_All_00 %08X y %.0f",
+                 parts, vtable, ld8(parts + 0xDC), ld8(parts + 0xDD), guide_layout.ab_only, down, root, all,
+                 all ? (float)ldf32(all + 0x20) : 0.f);
+        static std::mutex mu;
+        static std::string last[2];
+        std::lock_guard lk(mu);
+        std::string& l = last[vtable == GD(0x100EE5F8) ? 0 : 1];
+        if (l != line) l = line, LOG("[dpad-items] diag prompts: %s", line);
+    }
     if (guide_layout.ab_only) {
         const bool down = mods::dpad_items_prompts_down();
         const uint32_t all = (down || moved.load(std::memory_order_relaxed))

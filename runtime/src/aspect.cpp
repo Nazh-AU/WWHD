@@ -581,9 +581,11 @@ extern "C" void hook_028766CC(Cpu* c) {
         st8(pane + 0x45, uint8_t(a0 * fade));
         button_glyphs::calculate_pane(c, calculate_aspect_pane);
         st8(pane + 0x45, a0);
+        mods::dpad_items_pane_calc(pane);
         return;
     }
     button_glyphs::calculate_pane(c, calculate_aspect_pane);
+    mods::dpad_items_pane_calc(pane);
 }
 
 // Pane::Draw(this, DrawInfo&): the render thread reports where each layout root is drawn. The

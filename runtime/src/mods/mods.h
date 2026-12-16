@@ -227,7 +227,9 @@ void dpad_items_boomerang_release(Cpu* c);           // site 023EB548 (quick_use
 void dpad_items_service(Cpu* c);                     // frame boundary (interp.cpp): assignments, the HUD
 void dpad_items_reset();                             // a state load
 void dpad_items_quest_log_new(uint32_t log);         // initdata_to_card: Quest Log `log` (0..2) erased or new
-void dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root));  // Pane::Draw (aspect.cpp): the HUD's d-pad, R's box
+void dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root));
+void dpad_items_pane_calc(uint32_t pane);  // (diagnostics) after a pane's matrix calculation
+bool dpad_items_log_on();                  // (diagnostics) WWHD_DPAD_ITEMS_LOG  // Pane::Draw (aspect.cpp): the HUD's d-pad, R's box
 bool dpad_items_prompts_down();                      // the menu's A / B prompts at the bottom right (Items, MAP)
 bool dpad_items_switch_dpad();                       // the HUD's d-pad picture as the Switch's four buttons
 // ---- the context buttons on the touch controls (context_touch.cpp; rules in touch_play.h) ----

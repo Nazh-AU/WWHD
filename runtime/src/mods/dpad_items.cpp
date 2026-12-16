@@ -17,6 +17,7 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <mutex>
 #include <string>
 
@@ -38,6 +39,7 @@
 #include "story_notebook.h"
 #include "story_notebook_page.h"  // menu_screen, fit_to_screen
 #include "../input.h"
+#include "../screen_mode.h"
 #include "../menu_i18n.h"
 #include "../overlay/hostui.h"
 #include "../overlay/overlay.h"
@@ -430,6 +432,14 @@ void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_pag
     cross.fade *= cross.own;  // (the HUD fades the cross itself too)
     const bool show_play = any && on_foot(ctx) && !playctx::first_person(ctx) && fresh(cross) && cross.fade > 0;
     const bool show_menu = items_page && fresh(rbox);
+    if (log_on()) {  // (diagnostics) the decision, when it changes
+        static std::string last;
+        char line[200];
+        snprintf(line, sizeof line, "items page %d, menu screen %u (pro %d, single %d), R box fresh %d (TV %d, GamePad %d), "
+                 "cross fresh %d, show menu %d, play %d", items_page, menu_screen, input::pro_controller(),
+                 screen_mode::single_screen(), fresh(rbox), fresh(g_rbox[0]), fresh(g_rbox[1]), fresh(cross), show_menu, show_play);
+        if (last != line) last = line, LOG("[dpad-items] diag draw: %s", line);
+    }
     if (!show_play && !show_menu) {
         if (g_drawn) hud::store().drop(kOwner), g_drawn = false;
         return;
@@ -654,9 +664,40 @@ void dpad_items_quest_log_new(uint32_t log) {
 // The game draws its layouts for both screens (the TV and the GamePad, aspect.cpp root_on_tv): each copy is kept
 // apart. In single-screen play the TV picture shows (the HUD); the menu is the GamePad's picture
 // (story_notebook_page.h menu_screen), the TV's with the Pro Controller.
+// (diagnostics, 17 Dec round 3: the R box was never found) the panes of interest as each hook sees them, logged
+// when what is seen changes: name, screen, base position, size, the rectangle in TV units, visible
+bool diag_name(const char* n) {
+    return std::strstr(n, "DropSlide") || std::strstr(n, "IconSlide") || std::strstr(n, "CrossKey") ||
+           !std::strncmp(n, "N_All_00", 9);
+}
+void diag_pane(const char* where, uint32_t pane, int screen) {
+    if (!log_on()) return;
+    char n[25] = {};
+    std::memcpy(n, mem::ptr(pane + 0x80), 24);
+    if (!diag_name(n)) return;
+    Seen v;
+    const bool ok = pane_seen(pane, v);
+    char line[256];
+    snprintf(line, sizeof line, "%s %s screen %d pane %08X vt %08X flags %02X base %u size %.0fx%.0f rect %s %.0f,%.0f %.0fx%.0f",
+             where, n, screen, pane, ld32(pane + 8), ld8(pane + 0x44), ld8(pane + 0x47), (float)ldf32(pane + 0x3C),
+             (float)ldf32(pane + 0x40), ok ? "ok" : "no", v.x, v.y, v.w, v.h);
+    static std::mutex mu;
+    static std::map<std::string, std::string> last;
+    std::lock_guard lk(mu);
+    std::string key = std::string(where) + n + std::to_string(screen) + std::to_string(pane);
+    if (last[key] == line) return;
+    last[key] = line;
+    LOG("[dpad-items] diag %s", line);
+}
+
 void dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
     if (!g_on.load(std::memory_order_relaxed)) return;
     const char* n = (const char*)mem::ptr(pane + 0x80);
+    if (log_on()) {
+        uint32_t r = pane;
+        for (int i = 0; i < 32 && guest(ld32(r + 0x0C), 0x90); i++) r = ld32(r + 0x0C);
+        diag_pane("draw", pane, on_tv(r) ? 0 : 1);
+    }
     int kind = -1;
     if (n[0] == 'C') {
         if (!std::strncmp(n, "CrossKeyBtn_00", 24)) kind = 0;
@@ -674,6 +715,13 @@ void dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
     v.pass = g_pass.load(std::memory_order_relaxed);
     std::lock_guard lk(g_seen_mu);
     *s = v;
+}
+
+bool dpad_items_log_on() { return log_on(); }
+// (diagnostics) every pane's matrix calculation (aspect.cpp hook_028766CC), after it: the panes of interest
+void dpad_items_pane_calc(uint32_t pane) {
+    if (!g_on.load(std::memory_order_relaxed) || !log_on()) return;
+    diag_pane("calc", pane, -1);
 }
 
 // the menu's A / B prompts go to the bottom right on the Items and MAP tabs (button_glyphs.cpp calculate_parts),
