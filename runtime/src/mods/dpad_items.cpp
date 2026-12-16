@@ -117,7 +117,9 @@ Menu g_menu;              // the Items screen's L + direction
 int g_armed = -1;         // a direction waiting for the game's answer to the X press
 int g_armed_reads = 0;
 bool g_answered = false;  // the game answered for this arming
-struct Pending { int dir = -1; uint8_t key = kNone; uint32_t menu = 0; } g_pending;
+// idx: the cursor's place when the game answered (0268E99C with getSelectedItemValue's own focus argument; called with
+// the menu alone it answered 0x2E, none: ZeldaSW2 17 Dec, "no flight: cursor index out of range (2E, 2E)")
+struct Pending { int dir = -1; uint8_t key = kNone; uint32_t menu = 0, idx = 0x2E; } g_pending;
 uint32_t g_prev_dirs = 0;
 std::atomic<uint32_t> g_pressed{0};  // newly pressed directions since the last setStickData
 std::atomic<uint32_t> g_held{0};
@@ -193,7 +195,7 @@ Seen g_cross, g_rbox[2];  // the HUD's d-pad on the TV; R's box on the TV (0) an
 std::atomic<uint64_t> g_pass{1};
 
 bool pane_seen(uint32_t pane, Seen& out) {
-    constexpr uint32_t kParent = 0x0C, kSize = 0x3C, kFlags = 0x44, kAlpha = 0x45, kBase = 0x47, kGlobal = 0x48;
+    constexpr uint32_t kParent = 0x0C, kSize = 0x3C, kFlags = 0x44, kAlpha = 0x45, kGlobal = 0x48;
     if (!(ld8(pane + kFlags) & 1)) return false;
     float fade = 1.f;
     uint32_t p = ld32(pane + kParent);
@@ -202,9 +204,12 @@ bool pane_seen(uint32_t pane, Seen& out) {
         if (ld8(p + kFlags) & 2) fade *= ld8(p + kAlpha) / 255.f;  // (it hands its alpha down)
     }
     const float w = (float)ldf32(pane + kSize), h = (float)ldf32(pane + kSize + 4);
-    const int base = ld8(pane + kBase);
-    if (!(w > 0 && h > 0 && w < 2000 && h < 2000) || base > 8) return false;
-    const float x0 = -w * (base % 3) * .5f, y0 = h * (base / 3) * .5f;
+    // The pane's origin is its centre. (Measured on ZeldaSW2 17 Dec, diagnostics build a32e3a9: the byte read as the
+    // base position, +0x47, was 0 on every pane, but taking it as top-left put the d-pad's items half a d-pad down and
+    // right; as the centre, CrossKeyBtn_00 lands at (77, 167), where the screenshot shows the d-pad (116, 251 px at
+    // 1.5 px a unit), and W_RDropSlide_00 at (1123, 171), the R box's centre in the layout file.)
+    if (!(w > 0 && h > 0 && w < 2000 && h < 2000)) return false;
+    const float x0 = -w * .5f, y0 = h * .5f;
     float left = 1e9f, right = -1e9f, bottom = 1e9f, top = -1e9f;
     for (int i = 0; i < 4; i++) {
         const float x = x0 + (i & 1 ? w : 0), y = y0 - (i & 2 ? h : 0);
@@ -218,6 +223,18 @@ bool pane_seen(uint32_t pane, Seen& out) {
     return out.w > 1 && out.h > 1;
 }
 bool fresh(const Seen& s) { return s.pass && s.pass + 3 >= g_pass.load(std::memory_order_relaxed); }
+// The R box the game draws now, for the boxes' places (both copies are in the menu's 1280 x 720 layout units): the copy
+// of the screen the menu is shown on (story_notebook::menu_screen), else the other one. (ZeldaSW2 17 Dec, handheld,
+// single screen: the game draws its menu through the TV-tagged copy, "R box fresh 1 (TV 1, GamePad 0)".)
+// The boxes always go on HUD screen 0, drawn over the game's picture in the window: the Switch renderer (deko) never
+// draws screen 1's lists (only gfx/vulkan/present.cpp calls guesthud::gamepad_frame; overlay.cpp calls
+// guesthud::frame, which draws screen 0), so boxes published on screen 1 were never seen.
+void shown_rbox(Seen& out) {
+    const uint32_t s = story_notebook::menu_screen(input::pro_controller());
+    std::lock_guard lk(g_seen_mu);
+    out = g_rbox[s == 0 ? 0 : 1];
+    if (!fresh(out)) out = g_rbox[s == 0 ? 1 : 0];
+}
 
 // ---- drawing (the frame boundary) ----
 // In play: the d-pad's three items beside the game's own d-pad picture, each beside its own button (left of left,
@@ -262,7 +279,7 @@ uint32_t with_alpha(uint32_t rgb, float a) { return (rgb & 0xFFFFFF00u) | uint32
 // the pictures of our own: the game's box (DropSlideL_00, read from the player's pack) and the d-pad labels
 struct Art {
     uint64_t generation = ~0ull;
-    hud::Handle box = 0, glow = 0, label[kDirs] = {};
+    hud::Handle box = 0, box_right = 0, glow = 0, glow_right = 0, label[kDirs] = {};
     uint64_t box_tried = 0;  // the pass of the last try to read the box (retried every 300 passes until read)
 } g_art;
 game_look::Look g_look(kOwner, "dpad-items");  // the counts in the game's menu font
@@ -274,12 +291,20 @@ void art_handles() {
         g_art.box_tried = g_frames ? g_frames : 1;
         game_layouts::Image img;
         std::string error;
-        if (game_layouts::texture("IconSlideArea_00/DropSlideL_00^t", img, error))
-            g_art.box = store.create_image(kOwner, img.width, img.height, img.width * 4, img.rgba.data(), img.rgba.size());
+        // The window's left end and, for its right end, the same picture mirrored: the HUD store takes u0 <= u1 only (a
+        // mirrored draw, u 1 -> 0, made it drop the whole list: no box was ever shown, ZeldaSW2 17 Dec)
+        auto both = [&](hud::Handle& left, hud::Handle& right) {
+            left = store.create_image(kOwner, img.width, img.height, img.width * 4, img.rgba.data(), img.rgba.size());
+            std::vector<uint8_t> m(img.rgba.size());
+            for (uint32_t y = 0; y < img.height; y++)
+                for (uint32_t x = 0; x < img.width; x++)
+                    std::memcpy(&m[(y * img.width + x) * 4], &img.rgba[(y * img.width + (img.width - 1 - x)) * 4], 4);
+            right = store.create_image(kOwner, img.width, img.height, img.width * 4, m.data(), m.size());
+        };
+        if (game_layouts::texture("IconSlideArea_00/DropSlideL_00^t", img, error)) both(g_art.box, g_art.box_right);
         else if (log_on()) LOG("[dpad-items] the game's box picture is not readable (%s): plain boxes", error.c_str());
         // the box's glow when an item is put on it (the game's Switch window, W_*DropSlideSwich_00)
-        if (game_layouts::texture("IconSlideArea_00/DropSlideSwichL_00^t", img, error))
-            g_art.glow = store.create_image(kOwner, img.width, img.height, img.width * 4, img.rgba.data(), img.rgba.size());
+        if (game_layouts::texture("IconSlideArea_00/DropSlideSwichL_00^t", img, error)) both(g_art.glow, g_art.glow_right);
     }
     static const int kArtDir[kDirs] = {dpad_art::kLeft, dpad_art::kRight, dpad_art::kDown};
     for (int d = 0; d < kDirs; d++)
@@ -357,7 +382,7 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
             o.picture(g_art.box, x, y, cap, h, box);
             constexpr float kLast = 1.f - 0.5f / kBoxCap;  // the centre of the left end's last column (no filtering in)
             o.picture(g_art.box, x + cap, y, w - 2 * cap, h, box, kLast, kLast);
-            o.picture(g_art.box, x + w - cap, y, cap, h, box, 1.f, 0.f);
+            o.picture(g_art.box_right, x + w - cap, y, cap, h, box);
         } else {
             o.rect(x, y, w, h, with_alpha(0x80827C00u, kBoxAlpha / 255.f * rbox.fade));
         }
@@ -369,7 +394,7 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
             constexpr float kLast = 1.f - 0.5f / kBoxCap;
             o.picture(g_art.glow, gx, gy, gcap, gh, gl);
             o.picture(g_art.glow, gx + gcap, gy, gw - 2 * gcap, gh, gl, kLast, kLast);
-            o.picture(g_art.glow, gx + gw - gcap, gy, gcap, gh, gl, 1.f, 0.f);
+            o.picture(g_art.glow_right, gx + gw - gcap, gy, gcap, gh, gl);
         }
         const float lw = kLabelW * s;
         o.picture(g_art.label[d], cx + kLabelX * s - lw / 2, cy - lw / 2, lw, lw, with_alpha(0xFFFFFF00u, rbox.fade));
@@ -423,11 +448,12 @@ void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_pag
         any |= items[d] != kNone;
         usable[d] = ctxbtn::item_usable(ctx, items[d]) && !(g_blocked.load() & kDirBits[d]);
     }
-    const uint32_t menu_screen = story_notebook::menu_screen(input::pro_controller());
     Seen cross, rbox;
+    const uint32_t menu_screen = story_notebook::menu_screen(input::pro_controller());
+    shown_rbox(rbox);
     {
         std::lock_guard lk(g_seen_mu);
-        cross = g_cross, rbox = g_rbox[menu_screen == 0 ? 0 : 1];
+        cross = g_cross;
     }
     cross.fade *= cross.own;  // (the HUD fades the cross itself too)
     const bool show_play = any && on_foot(ctx) && !playctx::first_person(ctx) && fresh(cross) && cross.fade > 0;
@@ -457,18 +483,22 @@ void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_pag
         menu_boxes(c, o, rbox, items, info);
     }
     else hud_items(c, o, cross, items, usable);
-    publish(o, show_menu ? menu_screen : 0);
+    publish(o, 0);
 }
 
 // ---- the menu's answer to our X press (game thread, inside the game's call) ----
 // The game asks from per-frame code too (its callers 02714FDC, 0268F4F8, 02693EC0 are in hot_functions.txt), so
 // while armed every call answers none (nothing is lifted onto X whichever caller acts on the press) and the first
 // answer is the one kept: the key under the cursor either way.
-void selected_value(Cpu* c, uint32_t menu) {
+void selected_value(Cpu* c, uint32_t menu, uint32_t focus) {
     std::lock_guard lk(g_mu);
     if (g_armed < 0) return;
     if (!g_answered) {
-        g_pending = {g_armed, uint8_t(c->r[3] & 0xFF), menu};
+        Cpu call = *c;
+        // 0268E99C(menu, focus): the place whose cell is `focus` (0268E910 compares each cell's answer with r4 at
+        // 0268E968), getSelectedItemValue's own second argument (0268F434), else 0x2E
+        const uint32_t idx = guest(menu, kChildren + 8) ? guest_call(&call, GC(0x0268E99C), {menu, focus}) : 0x2E;
+        g_pending = {g_armed, uint8_t(c->r[3] & 0xFF), menu, idx};
         g_answered = true;
     }
     c->r[3] = kNone;  // the game lifts nothing: X keeps its item
@@ -479,24 +509,26 @@ void selected_value(Cpu* c, uint32_t menu) {
 // SE_MENU_ITEM_SET, shows the floating icon with its count and moves it to `target` in 8 steps, then the cell's
 // Decide pop), with our box's place as the target (layout units: centre origin, y up). False when the cursor is
 // not on an item (nothing flies; the box shows the item at once).
-bool start_flight(Cpu* c, uint32_t menu, int dir) {
-    static const uint32_t kCursorIndex = GC(0x0268E99C), kIndexOk = GC(0x0268F210), kFly = GC(0x02632BBC);
-    const uint32_t screen = story_notebook::menu_screen(input::pro_controller());
+bool start_flight(Cpu* c, uint32_t menu, int dir, uint32_t answered_idx) {
+    static const uint32_t kIndexOk = GC(0x0268F210), kFly = GC(0x02632BBC);
+    auto no = [](const char* why, uint32_t a = 0, uint32_t b = 0) {
+        if (log_on()) LOG("[dpad-items] no flight: %s (%X, %X)", why, a, b);
+        return false;
+    };
     Seen rbox;
-    {
-        std::lock_guard lk(g_seen_mu);
-        rbox = g_rbox[screen == 0 ? 0 : 1];
-    }
-    if (!fresh(rbox) || !guest(menu, kChildren + 8)) return false;
+    shown_rbox(rbox);
+    if (!fresh(rbox)) return no("the R box was not seen lately", uint32_t(rbox.pass), uint32_t(g_pass.load(std::memory_order_relaxed)));
+    if (!guest(menu, kChildren + 8)) return no("no menu", menu);
     Cpu call = *c;
-    const uint32_t idx = guest_call(&call, kCursorIndex, {menu});
-    if (idx >= 0x2E || idx >= ld32(menu + kChildren)) return false;
+    const uint32_t idx = answered_idx;
+    if (log_on()) LOG("[dpad-items] the cursor's place at the game's answer: %X", idx);
+    if (idx >= 0x2E || idx >= ld32(menu + kChildren)) return no("cursor index out of range", idx, ld32(menu + kChildren));
     call = *c;
-    if (!guest_call(&call, kIndexOk, {menu, idx})) return false;
+    if (!guest_call(&call, kIndexOk, {menu, idx})) return no("the menu calls the cursor's place not an item", idx);
     const uint32_t data = ld32(menu + kChildren + 4), cell = guest(data, 4 * (idx + 1)) ? ld32(data + 4 * idx) : 0;
-    if (!guest(cell, 0x100) || !ld8(cell + 0xFC)) return false;
+    if (!guest(cell, 0x100) || !ld8(cell + 0xFC)) return no("no item cell", cell, guest(cell, 0x100) ? ld8(cell + 0xFC) : 0);
     static const uint32_t target = mem::host_alloc(8, 16);
-    if (!target) return false;
+    if (!target) return no("no memory for the target");
     const BoxPlace b = box_place(rbox, dir);
     const float tx = b.cx + kItemX * b.s - 640, ty = 360 - b.cy;
     uint32_t bits;
@@ -529,7 +561,7 @@ void apply_pending(Cpu* c) {
         }
     }
     store_keys();
-    if (p.key == kNone || !start_flight(c, p.menu, p.dir)) g_land[p.dir] = 0;
+    if (p.key == kNone || !start_flight(c, p.menu, p.dir, p.idx)) g_land[p.dir] = 0;
     LOG("[dpad-items] Quest Log %d: %s gets key %02X (item %02X)%s; keys now %s", g_log + 1, dir_name(p.dir), p.key,
         item_now(info, p.key), w.button >= 0 ? " (swapped with X / Y / R)" : "", format(g_keys).c_str());
 }
@@ -726,11 +758,10 @@ void dpad_items_pane_calc(uint32_t pane) {
 
 // the menu's A / B prompts go to the bottom right on the Items and MAP tabs (button_glyphs.cpp calculate_parts),
 // out of the band where the d-pad's boxes are
-bool dpad_items_prompts_down() {
-    if (!g_on.load(std::memory_order_relaxed)) return false;
-    const int tab = menu_tab();
-    return tab == 0 || tab == 1;
-}
+// Only on the Items tab, where the boxes take the prompts' place. On MAP the boxes are not drawn, and the moved cluster
+// lay on the compass (B Back over its E, the A circle past the paper's right edge: ZeldaSW2 17 Dec, e_map1.png), so
+// MAP keeps the game's own place.
+bool dpad_items_prompts_down() { return g_on.load(std::memory_order_relaxed) && items_page_open(); }
 // the HUD's d-pad drawn as the Switch's four buttons (button_glyphs.cpp hook_02874D54: CrossKeyBtn_00's picture)
 bool dpad_items_switch_dpad() { return g_on.load(std::memory_order_relaxed); }
 
@@ -756,9 +787,9 @@ extern "C" void hook_023E8C74(Cpu* c) {
 }
 // hdMenuMain_c::getSelectedItemValue(this, receiver): the key X / Y / R would take
 extern "C" void hook_0268F420(Cpu* c) {
-    const uint32_t menu = c->r[3];
+    const uint32_t menu = c->r[3], focus = c->r[4];
     f_0268F420_orig(c);
-    if (mods::dpad_items()) mods::selected_value(c, menu);
+    if (mods::dpad_items()) mods::selected_value(c, menu, focus);
 }
 // dSv_info_c::initdata_to_card(this, card, dataNum): a Quest Log's initial data (erased, or a new file's empty one)
 extern "C" void hook_025BAC50(Cpu* c) {

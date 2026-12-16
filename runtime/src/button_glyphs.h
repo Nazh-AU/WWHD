@@ -138,6 +138,9 @@ void calculate_pane(Cpu* c, PpcFunc calculate);
 void draw_pane(Cpu* c, PpcFunc draw);
 // Scope the displayed command-guide button set while calculating its layout.
 void calculate_parts(Cpu* c, PpcFunc calculate);
+// (this fork, D-pad items) how far right and down the pane's matrix calculation moves it (layout units): the menu's
+// prompt cluster (a guide's N_All_00) on the Items tab; false for every other pane (aspect.cpp hook_028766CC)
+bool guide_shift(uint32_t pane, float& right, float& down);
 
 // a save state was loaded: forget which text boxes were rebuilt for by label (savestate.cpp)
 void ss_reset();

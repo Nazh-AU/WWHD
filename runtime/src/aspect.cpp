@@ -26,6 +26,7 @@
 #include "savestate.h"
 #include "gfx/stereo.h"
 #include "button_glyphs.h"
+#include "shared_patch.h"
 #include "aspect_panes.h"
 #include "aspect_picto.h"
 #include "mods/cemu_pack.h"
@@ -572,6 +573,19 @@ static void calculate_aspect_pane(Cpu* c) {
 }
 
 extern "C" void hook_028766CC(Cpu* c) {
+    // (this fork, D-pad items) the menu's prompt cluster moved down and right on the Items tab, for the calculation only
+    if (float right = 0, down = 0; button_glyphs::guide_shift(c->r[3], right, down)) {
+        const uint32_t pane = c->r[3];
+        std::vector<shared_patch::Held> held;
+        st8(pane + 0x44, ld8(pane + 0x44) | 0x10);  // (made again every frame while moved)
+        shared_patch::hold_offset(held, pane + 0x1C, right);
+        shared_patch::hold_offset(held, pane + 0x20, -down);
+        button_glyphs::calculate_pane(c, calculate_aspect_pane);
+        shared_patch::release(held);
+        st8(pane + 0x44, ld8(pane + 0x44) | 0x10);
+        mods::dpad_items_pane_calc(pane);
+        return;
+    }
     // HUD fades (mods/hud_fade.h): the hearts, rupees and magic bar fade by their own alpha (+0x45), which
     // the calculation passes on to the children that inherit alpha; set only for the call
     const uint32_t pane = c->r[3];

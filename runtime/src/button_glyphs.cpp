@@ -637,6 +637,12 @@ Point button_centre(uint32_t group, uint32_t picture) {
     return p;
 }
 
+std::atomic<uint32_t> g_guide_all[2] = {};  // (D-pad items) the guides' N_All_00 to move down now (0: none)
+// layout units (y up). Moved down 520 the cluster lay on the Items page's last grid item (ZeldaSW2 17 Dec, e_items3.png:
+// prompts x 1675-1805, y 830-960 of 1920 x 1080; that item x 1600-1735, y 800-970); 400 down and 50 right puts it right
+// of the grid under the page arrow (x 1750-1880, y 650-780 there: only the background)
+constexpr float kGuideDown = 400, kGuideRight = 50;
+
 struct GuideLayout {
     bool known = false;
     bool menu_pair = false;
@@ -661,42 +667,21 @@ void button_glyphs::calculate_parts(Cpu* c, PpcFunc calculate) {
         for (int i = 0; i < 4; ++i)
             if (buttons == (1u << i)) guide_layout.single_face = i;
     }
-    // (this fork, 17 Dec 2026) D-pad items: the menu's A / B pair (Info / OK, Back) at the bottom right on the Items
-    // and MAP tabs, out of the top-right band where the d-pad's boxes are. The whole cluster (N_All_00) is moved
-    // for its matrices only, like the rearrangement below; its matrix is recalculated when the move starts or ends.
-    // Both guides: the menu shows the GamePad's in single-screen play (ui+0x188, vtable 100EE378; read on
-    // ZeldaSW2 17 Dec), the TV's (ui+0x18C, 100EE5F8) with the Pro Controller; both layouts are 1280 x 720.
-    static std::atomic<bool> moved{false};
-    if (guide_layout.known && mods::dpad_items_log_on()) {  // (diagnostics, 17 Dec round 3) each guide, when it changes
+    // (this fork, 17 Dec 2026) D-pad items: the menu's prompts (A / B, and X on MAP's sea chart) at the bottom right on
+    // the Items tab, out of the top-right band where the d-pad's boxes are. Each guide's cluster (N_All_00)
+    // is moved by the matrix calculation itself (guide_shift, aspect.cpp hook_028766CC): the guide's own calculation
+    // here only animates it, its matrices are made later (seen on ZeldaSW2 17 Dec: a move held only for this call
+    // never showed). The guide shown in the menu is the TV's (ui+0x18C, vtable 100EE5F8: its buttons 03 there) in
+    // single-screen play; the GamePad's moves too (shown in the two-screen mode).
+    if (guide_layout.known) {
         const bool down = mods::dpad_items_prompts_down();
-        const uint32_t root = game_look::layout_root(parts);
-        const uint32_t all = game_look::find_pane(root, "N_All_00");
-        char line[200];
-        snprintf(line, sizeof line, "guide %08X vt %08X buttons %02X/%02X ab_only %d down %d root %08X N_All_00 %08X y %.0f",
-                 parts, vtable, ld8(parts + 0xDC), ld8(parts + 0xDD), guide_layout.ab_only, down, root, all,
-                 all ? (float)ldf32(all + 0x20) : 0.f);
-        static std::mutex mu;
-        static std::string last[2];
-        std::lock_guard lk(mu);
-        std::string& l = last[vtable == GD(0x100EE5F8) ? 0 : 1];
-        if (l != line) l = line, LOG("[dpad-items] diag prompts: %s", line);
-    }
-    if (guide_layout.ab_only) {
-        const bool down = mods::dpad_items_prompts_down();
-        const uint32_t all = (down || moved.load(std::memory_order_relaxed))
-                                 ? game_look::find_pane(game_look::layout_root(parts), "N_All_00") : 0;
-        if (all) {
-            st8(all + 0x44, ld8(all + 0x44) | 0x10);  // its matrix again (with the move, or without it once more)
-            moved.store(down, std::memory_order_relaxed);
-        }
-        if (all && down) {
-            constexpr float kDown = 520;  // layout units (y up): A from about y 50 to 570 of the 720, labels clear of the border
-            std::vector<shared_patch::Held> held;
-            shared_patch::hold_offset(held, all + 0x20, -kDown);
-            calculate(c);
-            shared_patch::release(held);
-            guide_layout = previous;
-            return;
+        const uint32_t all = game_look::find_pane(game_look::layout_root(parts), "N_All_00");
+        const int i = vtable == GD(0x100EE5F8) ? 0 : 1;
+        const uint32_t want = down ? all : 0;
+        const uint32_t was = g_guide_all[i].exchange(want, std::memory_order_relaxed);
+        if (was != want) {  // its matrix again, with the move or without it once more
+            if (was) st8(was + 0x44, ld8(was + 0x44) | 0x10);
+            if (want) st8(want + 0x44, ld8(want + 0x44) | 0x10);
         }
     }
     calculate(c);
@@ -705,6 +690,13 @@ void button_glyphs::calculate_parts(Cpu* c, PpcFunc calculate) {
 
 extern "C" void hook_026F8CD0(Cpu* c) {
     button_glyphs::calculate_parts(c, f_026F8CD0_orig);
+}
+
+bool button_glyphs::guide_shift(uint32_t pane, float& right, float& down) {
+    if (!pane || (pane != g_guide_all[0].load(std::memory_order_relaxed) && pane != g_guide_all[1].load(std::memory_order_relaxed)))
+        return false;
+    right = kGuideRight, down = kGuideDown;
+    return true;
 }
 
 void button_glyphs::calculate_pane(Cpu* c, PpcFunc calculate) {
