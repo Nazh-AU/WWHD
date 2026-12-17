@@ -22,6 +22,7 @@ NON_ADDRESS = {
     ("hle/system_stubs.cpp", 0x02000000): "executable memory lower bound",
     ("mods/mod_archive.cpp", 0x02014B50): "ZIP central directory signature",
     ("platform/core_switch.cpp", 0x02100000): "size of the import/host function window at 0xC0000000 (the Switch's guest map)",
+    ("mods/dpad_items.cpp", 0x02000000): "(this fork) Link's Iron Boots flag bit, not an address",
     ("platform/thread_sampler_switch.cpp", 0x02000000): "(this fork) executable memory lower bound: a guest return address",
     ("mods/lyt_build.cpp", 0x02020000): "the layout files' format version (BFLYT / BFLAN)",
     ("mods/item_ring.cpp", 0x10101CC0): "RGBA colour of the item ring's entry discs",

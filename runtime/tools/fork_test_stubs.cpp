@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 struct Cpu;
 struct WWHDGuestModuleV1;
@@ -19,3 +20,15 @@ namespace guestbuiltin {
 __attribute__((weak)) bool hooks_checked(const WWHDGuestModuleV1&, std::string&) { return true; }
 }
 extern "C" __attribute__((weak)) void f_02618094_orig(Cpu*) {}
+// D-pad items and the menu's prompts as aspect.cpp asks them (mods/dpad_items.cpp, button_glyphs.cpp): the mod off
+namespace shared_patch { struct Held; }
+namespace button_glyphs { __attribute__((weak)) bool guide_shift(uint32_t, float&, float&) { return false; } }
+namespace mods {
+__attribute__((weak)) bool dpad_items_arrow_part(uint32_t, float&, float&, float&, float&, float&) { return false; }
+__attribute__((weak)) uint32_t dpad_items_glow_first(uint32_t) { return 0; }
+__attribute__((weak)) bool dpad_items_hide_pane(uint32_t) { return false; }
+__attribute__((weak)) bool dpad_items_hud_scale(uint32_t, float&) { return false; }
+__attribute__((weak)) bool dpad_items_hud_shift(uint32_t, float&, float&) { return false; }
+__attribute__((weak)) bool dpad_items_pane(uint32_t, bool (*)(uint32_t)) { return false; }
+__attribute__((weak)) void dpad_items_recolour(uint32_t, std::vector<shared_patch::Held>&) {}
+}
