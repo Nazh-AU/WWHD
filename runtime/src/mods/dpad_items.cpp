@@ -49,6 +49,13 @@ extern "C" void f_023E8C74_orig(Cpu*);
 extern "C" void f_0268F420_orig(Cpu*);
 extern "C" void f_025BAC50_orig(Cpu*);
 extern "C" void f_02632754_orig(Cpu*);
+extern "C" void f_025B6DA0_orig(Cpu*);
+extern "C" void f_025B6AB0_orig(Cpu*);
+extern "C" void f_025B7278_orig(Cpu*);
+extern "C" void f_025B6F14_orig(Cpu*);
+extern "C" void f_025B6638_orig(Cpu*);
+extern "C" void f_025B6994_orig(Cpu*);
+extern "C" void f_025B58C0_orig(Cpu*);
 
 namespace mods {
 namespace {
@@ -650,7 +657,7 @@ void dpad_items_pad(input::PadState& p, bool repeat) {
 }
 
 // ---- after the game's own pad read in setStickData (game thread, each of Link's steps) ----
-void dpad_items_after_input(Cpu*, uint32_t link) {
+void dpad_items_after_input(Cpu* c, uint32_t link) {
     const uint32_t pressed = g_pressed.exchange(0, std::memory_order_relaxed);
     if (!g_on.load(std::memory_order_relaxed) || !is_link(link)) return;
     const uint32_t info = save_info();
@@ -675,6 +682,19 @@ void dpad_items_after_input(Cpu*, uint32_t link) {
         st8(info + kSaveSelect + 3, g_keys.k[d]);
         st8(kGameInfo + kPlaySelect + 3, items[d]);
         st8(link + kItemTrigger, ld8(link + kItemTrigger) | kFourthTrigger);
+        // the fourth button's "does the one in front take it" made again for the new item: setAtnList (023DCED4-023DCEEC,
+        // from 0240D340) made it from slot 3 before this step's setStickData, so with the old item (a bottle or bait
+        // meant for someone was used instead of shown on the first press after another direction)
+        {
+            static const uint32_t kActionBtn4 = GC(0x024EE408), kActorOf = GC(0x024EBA14);
+            Cpu call = *c;
+            const uint32_t entry = guest_call(&call, kActionBtn4, {ld32(link + 0x6894)});
+            st32(link + 0x68A8, entry);
+            if (entry) {
+                call = *c;
+                st32(link + 0x65C8, guest_call(&call, kActorOf, {entry}));
+            }
+        }
         g_active_key = g_keys.k[d];
         g_active_dir = d;
         if (log_on())
@@ -847,7 +867,10 @@ void note_blue(uint32_t root, bool blue) {
         }
         if (!r && free < 0) free = i;
     }
-    if (blue && free >= 0) g_blue_roots[free].store(root, std::memory_order_relaxed);
+    if (blue && free >= 0) {
+        g_blue_roots[free].store(root, std::memory_order_relaxed);
+        if (log_on()) LOG("[dpad-items] grid cell root %08X: a d-pad item (blue highlight)", root);
+    }
 }
 bool dpad_items_blue_root(uint32_t root) {
     if (!root || !g_on.load(std::memory_order_relaxed)) return false;
@@ -874,13 +897,9 @@ void dpad_items_pane_calc(uint32_t pane) {
 
 // the menu's A / B prompts go to the bottom right on the Items and MAP tabs (button_glyphs.cpp calculate_parts),
 // out of the band where the d-pad's boxes are
-// On the Items and MAP tabs, in the same place (the owner, round 4: low at the right, just above the paper's bottom line;
-// in round 4's higher place it lay on MAP's compass, e_map1.png)
-bool dpad_items_prompts_down() {
-    if (!g_on.load(std::memory_order_relaxed)) return false;
-    const int tab = menu_tab();
-    return tab == 0 || tab == 1;
-}
+// On the Items tab (the owner, round 4: low at the right, just above the paper's bottom line). MAP keeps the game's own place:
+// there is no room low at the right there (button_glyphs.cpp kGuideDown).
+bool dpad_items_prompts_down() { return g_on.load(std::memory_order_relaxed) && items_page_open(); }
 // the HUD's d-pad drawn as the Switch's four buttons (button_glyphs.cpp hook_02874D54: CrossKeyBtn_00's picture)
 bool dpad_items_switch_dpad() { return g_on.load(std::memory_order_relaxed); }
 
@@ -930,6 +949,91 @@ extern "C" void site_0240D038(Cpu* c) {
 // 0240D09C stw r9, 0x3BC(r31): the Magic Armor (0x2A, flag 1) taken off
 extern "C" void site_0240D09C(Cpu* c) {
     if (mods::on_dpad(ld32(mods::kGameInfo + mods::kPlayer), 0x2A)) c->r[9] |= 1u;
+}
+
+// ---- Game code that takes X / Y / R for the only item buttons (the owner, 17 Dec: round 5 items 1 to 3) ----
+// Some of the game's item code stops at a button past R (`btn > 2`) or maps the fourth button to R. Where the code
+// reads and writes only that button's own slots (the save's select key, save info + 0x29 + btn, and the play's select
+// item, gameInfo + 0x5BBB + btn), it is run for the fourth button as for R: slot 3 swapped into R's place for the call
+// and back after it, so whatever the game did to "R" lands on the fourth button and R's own item is untouched.
+namespace mods {
+void swap_r_and_fourth() {
+    const uint32_t info = save_info();
+    if (!info) return;
+    auto swap = [](uint32_t a, uint32_t b) {
+        const uint8_t x = ld8(a);
+        st8(a, ld8(b)), st8(b, x);
+    };
+    swap(info + kSaveSelect + 2, info + kSaveSelect + 3);
+    swap(kGameInfo + kPlaySelect + 2, kGameInfo + kPlaySelect + 3);
+}
+}  // namespace mods
+// dSv_player_bag_item_c::setBaitItemEmpty(this, btn) 025B6DA0: the bait thrown (procFoodThrow, 08.cpp:251, with
+// mReadyItemBtn) counted down, the slot emptied at 0; `if (btn > 2) return` (025B6DB8) left bait from the d-pad never
+// used up. Its body (and setBaitItemChange 025B6AB0, which it calls) touches only that button's slots, the bag's count
+// (save + 0xC4 + slot), the inventory and play + 0x5BC7 / 0x5BC8 (read in the translated code): run as for R.
+namespace {
+// (btn, ...) with `if (btn > 2) return`: for btn 3, run as for R
+void button_as_r(Cpu* c, void (*orig)(Cpu*), const char* what) {
+    if (c->r[4] != 3 || !mods::dpad_items()) return orig(c);
+    mods::swap_r_and_fourth();
+    c->r[4] = 2;
+    orig(c);
+    mods::swap_r_and_fourth();
+    if (mods::dpad_items_log_on()) LOG("[dpad-items] %s for the d-pad's button: run as for R", what);
+}
+// (item) with the shown item's button from the talk event (talkItemButton, d_save_local.h:45-50: mTalkButton 1..3 to
+// X / Y / R, the fourth button's 4 to none: nothing taken). For 4: run as for 3 (R), slot 3 in R's place.
+constexpr uint32_t kTalkButton = 0x52B0;  // gameInfo: play.mEvtCtrl.mTalkButton (1 X, 2 Y, 3 R, 4 the fourth)
+void talk_as_r(Cpu* c, void (*orig)(Cpu*), const char* what) {
+    static const uint32_t kInfo = GD(0x1046F0B0);
+    if (ld8(kInfo + kTalkButton) != 4 || !mods::dpad_items()) return orig(c);
+    st8(kInfo + kTalkButton, 3);
+    mods::swap_r_and_fourth();
+    orig(c);
+    mods::swap_r_and_fourth();
+    st8(kInfo + kTalkButton, 4);
+    if (mods::dpad_items_log_on()) LOG("[dpad-items] %s shown from the d-pad: run as for R", what);
+}
+}  // namespace
+extern "C" void hook_025B6DA0(Cpu* c) { button_as_r(c, f_025B6DA0_orig, "bait thrown (setBaitItemEmpty)"); }
+// setBaitItemChange(btn, item) 025B6AB0 and setReserveItemChange(btn, item) 025B7278 (the delivery bag: the merchants'
+// trades through setReserveItemEmpty(btn) 025B7568, procNotUse 0241F924): the same `btn > 2` (025B6AD8, 025B72A0)
+extern "C" void hook_025B6AB0(Cpu* c) { button_as_r(c, f_025B6AB0_orig, "bait changed (setBaitItemChange)"); }
+extern "C" void hook_025B7278(Cpu* c) { button_as_r(c, f_025B7278_orig, "delivery bag changed (setReserveItemChange)"); }
+// the given item taken away: setReserveItemChange(item) 025B6F14 (letters and trade items to the postbox, Beedle, the
+// auction, the merchants...), setBaitItemChange(item) 025B6638 and setBaitItemEmpty() 025B6994 (bait, the Hyoi Pear
+// to the seagull), setEquipBottleItemIn(item) 025B58C0 (a bottle given: through setEquipBottleItemEmpty() 025B5C4C)
+extern "C" void hook_025B6F14(Cpu* c) { talk_as_r(c, f_025B6F14_orig, "a delivery bag item"); }
+extern "C" void hook_025B6638(Cpu* c) { talk_as_r(c, f_025B6638_orig, "bait (change)"); }
+extern "C" void hook_025B6994(Cpu* c) { talk_as_r(c, f_025B6994_orig, "bait (used)"); }
+extern "C" void hook_025B58C0(Cpu* c) { talk_as_r(c, f_025B58C0_orig, "a bottle"); }
+// The player code's own "talk button to item button" that sends the fourth button's 4 to R (2), at the call that takes
+// the button in r4: the bait thrown in a talk (procFoodThrow 0243F638, 08.cpp:243-249), the bottle emptied for someone
+// (dProcBottleOpenFairy 0242573C, 06.cpp:547-551; procBottleOpen 0243E3D8, 07.cpp:4996-5002: R's bottle was emptied)
+// and the Hyoi Pear set out (procFoodSet_init 023EEBF8, 03.cpp:486-491). There: the fourth button's own (3).
+static void talk_button_site(Cpu* c, const char* what) {
+    static const uint32_t kInfo = GD(0x1046F0B0);
+    if (!mods::dpad_items() || ld8(kInfo + 0x52B0) != 4 || c->r[4] != 2) return;
+    c->r[4] = 3;
+    if (mods::dpad_items_log_on()) LOG("[dpad-items] %s for the d-pad's button: its own slot, not R's", what);
+}
+extern "C" void site_0243F638(Cpu* c) { talk_button_site(c, "bait thrown in a talk"); }
+extern "C" void site_0242573C(Cpu* c) { talk_button_site(c, "a bottle opened for someone"); }
+extern "C" void site_0243E3D8(Cpu* c) { talk_button_site(c, "a bottle emptied for someone"); }
+extern "C" void site_023EEBF8(Cpu* c) { talk_button_site(c, "the Hyoi Pear set out"); }
+// dEvent_manager_c::photoCheck 02540024 (d_event.cpp:615-628, the HUD each frame): only the show types 6..8 (X, Y, R:
+// l_itemButton {0,1,2} at 1004D874) with the Picto Box become a photo event, so the Picto Box shown from the d-pad (type
+// 9) never opened the picture choice. Type 9 taken as 8 for the range check (02540060, r0), its button 3 (02540078,
+// r31: the table gave R's 2).
+// (the second site reads the note of the first: only r31 is written to c for it, so r30 there is not relied on)
+static bool g_photo_fourth = false;  // (the game thread)
+extern "C" void site_02540060(Cpu* c) {
+    g_photo_fourth = mods::dpad_items() && (c->r[0] & 0xFFFF) == 9;
+    if (g_photo_fourth) c->r[0] = 8;
+}
+extern "C" void site_02540078(Cpu* c) {
+    if (g_photo_fourth) c->r[31] = 3, g_photo_fourth = false;
 }
 
 // the Items grid's "on a button" check (see g_blue_roots): yes for our keys too, the cell noted for the blue
