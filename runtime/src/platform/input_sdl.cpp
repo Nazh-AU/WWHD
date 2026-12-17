@@ -732,7 +732,7 @@ static std::string utf8(const std::u16string& text){
   else{out.push_back((char)(0xF0|(c>>18)));out.push_back((char)(0x80|((c>>12)&63)));out.push_back((char)(0x80|((c>>6)&63)));out.push_back((char)(0x80|(c&63)));}
  }return out;
 }
-// The game's other windows (the GamePad window, where "Use the GamePad to input" invites a click) take
+// The game's other windows (the GamePad window, whose name prompt asks for input there and invites a click) take
 // the typing too: text input only on the TV window lost every key typed after clicking the GamePad.
 static std::vector<std::pair<SDL_Window*,std::string>> g_other_titles;
 static void other_windows_text_input(bool on){

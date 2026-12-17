@@ -10,11 +10,12 @@
 // another region, language, fan translation or text mod (and the letters of story_mail, which replaces this
 // function's result for mod letters) does not match and stays as it is. No game file is changed.
 //
-// A rule replaces whole lines (split at newline units outside control codes): `count` lines from line `first` of
-// the original become `text`; the other lines stay the game's own. The new text is written with the game's control
-// codes as {group.type:parameter bytes in hex}, e.g. {3.23:} the + button icon, {0.3:0001} / {0.3:ffff} colour on /
-// off, {1.6:000a} a pause. Lines were kept within the original's longest line and the page breaks (4 lines a page
-// in the dialogue box) where they were.
+// A rule is a list of find-and-replace patches on the player's own text (the repository holds no copy of the game's
+// text, only the changes): at UTF-16 unit `pos` of the original, `del` units are removed and `text` put in;
+// everything else stays the game's own. The patches come in order and do not overlap. The new words are written with
+// the game's control codes as {group.type:parameter bytes in hex}, e.g. {3.23:} the + button icon, {0.3:0001} /
+// {0.3:ffff} colour on / off, {1.6:000a} a pause, and \n a line break. Lines were kept within the original's longest
+// line and the page breaks (4 lines a page in the dialogue box) where they were.
 //
 // Languages: the USA game's English, French and Spanish. German, Italian (European game) and Brazilian Portuguese
 // (fan pack) have no rules yet: their texts stay unchanged until their originals can be fingerprinted.
@@ -33,8 +34,8 @@ extern "C" void f_0273A2E8_orig(Cpu*);
 
 namespace {
 struct Edit {
-    uint8_t first, count;
-    const char* text;  // UTF-8 with {g.t:hex} control codes, lines separated by \n
+    uint16_t pos, del;  // where in the original (UTF-16 units) and how many units go
+    const char* text;   // what comes in: UTF-8 with {g.t:hex} control codes, \n a line break
 };
 struct Rule {
     const char* where;  // message file and label (for the log)
@@ -97,43 +98,17 @@ bool encode(const char* s, std::u16string& out) {
     return true;
 }
 
-// the original text's lines (unit ranges), split at newlines outside control codes
-std::vector<std::pair<uint32_t, uint32_t>> lines_of(const std::u16string& t) {
-    std::vector<std::pair<uint32_t, uint32_t>> lines;
-    uint32_t start = 0;
-    for (uint32_t i = 0; i < t.size();) {
-        if (t[i] == 0x0E && i + 3 < t.size()) { i += 4 + t[i + 3] / 2; continue; }
-        if (t[i] == u'\n') { lines.push_back({start, i}); start = i + 1; }
-        i++;
-    }
-    lines.push_back({start, uint32_t(t.size())});
-    return lines;
-}
-
-// the port's version of rule r's original `orig` (units), written into guest memory; 0 if an edit does not fit
+// the port's version of rule r's original `orig` (units), written into guest memory; 0 if a patch does not fit
 uint32_t build(size_t r, const std::u16string& orig) {
-    const auto lines = lines_of(orig);
-    std::vector<std::u16string> out;
-    for (const auto& [a, b] : lines) out.push_back(orig.substr(a, b - a));
-    int shift = 0;
-    for (const Edit& e : kRules[r].edits) {
-        const int first = e.first + shift;
-        if (first < 0 || size_t(first) + e.count > out.size()) return 0;
-        std::vector<std::u16string> repl;  // an empty text removes the lines
-        if (*e.text) {
-            std::u16string u;
-            if (!encode(e.text, u)) return 0;
-            for (const auto& [a, b] : lines_of(u)) repl.push_back(u.substr(a, b - a));
-        }
-        out.erase(out.begin() + first, out.begin() + first + e.count);
-        out.insert(out.begin() + first, repl.begin(), repl.end());
-        shift += int(repl.size()) - int(e.count);
-    }
     std::u16string text;
-    for (size_t i = 0; i < out.size(); i++) {
-        if (i) text.push_back(u'\n');
-        text += out[i];
+    size_t at = 0;
+    for (const Edit& e : kRules[r].edits) {
+        if (e.pos < at || size_t(e.pos) + e.del > orig.size()) return 0;
+        text.append(orig, at, e.pos - at);
+        if (!encode(e.text, text)) return 0;
+        at = size_t(e.pos) + e.del;
     }
+    text.append(orig, at, std::u16string::npos);
     const uint32_t buf = mem::host_alloc(uint32_t(2 * (text.size() + 1)), 16);
     for (size_t i = 0; i < text.size(); i++) st16(buf + uint32_t(2 * i), text[i]);
     st16(buf + uint32_t(2 * text.size()), 0);

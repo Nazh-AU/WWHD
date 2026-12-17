@@ -1658,7 +1658,7 @@ console's touch screen is the GamePad's (items, map, bottles). Runtime: `runtime
   the saver (`026D6DD4`) and the Controller callback (`026D87D0`) see the game's order.
 - **The Wind Waker's touch-conducting guide** (`BatonSignList_00` > `N_SlideInput_00`) is not drawn in Off-TV
   Play, where it would sit in the middle of the picture (the `Pane::Draw` hook in `aspect.cpp`).
-- **The TV picture** ("Currently playing on Wii U GamePad", 1920x1080 docked) is not drawn while the window shows
+- **The TV picture** (the game's notice that play is on the GamePad, 1920x1080 docked) is not drawn while the window shows
   the GamePad picture: 1.8 ms of GPU a frame docked (`draw.cpp` skip_tv, Switch tab > Debug "Skip the TV picture").
 - All of the above applies only to the **single screen** choice (the default), decided at start. The **Wii U
   GamePad** and **Pro Controller** choices (Debug section) keep the game's own behaviour: the picker, TV play,
