@@ -45,17 +45,9 @@ void update_texture(ImTextureData* tex) {
     uint32_t slot = uint32_t(tex->GetTexID());
     if (tex->Status == ImTextureStatus_WantCreate || slot < kFirstSlot || slot >= kSlots || !g_tex[slot].used) {
         destroy_texture(slot);
-        // (this fork, 17 Dec 2026) the free slots taken in turn, not the lowest first: a texture made in the slot another
-        // left this frame or the last did not show at first (D-pad items round 8: the Float and Switch windows took
-        // slots 2 and 3 as the play HUD's icons left them as the menu opened, and the first drag's Float did not show;
-        // ZeldaSW2 17 Dec r8k_session.log 623-624, 978-979; a box in a slot never used always did)
-        static uint32_t next = kFirstSlot;
         slot = 0;
-        for (uint32_t n = 0; n < kSlots - kFirstSlot && !slot; n++) {
-            const uint32_t i = kFirstSlot + (next - kFirstSlot + n) % (kSlots - kFirstSlot);
+        for (uint32_t i = kFirstSlot; i < kSlots && !slot; i++)
             if (!g_tex[i].used) slot = i;
-        }
-        if (slot) next = slot + 1 < kSlots ? slot + 1 : kFirstSlot;
         if (!slot) {
             LOG("[overlay] deko3d: no free texture slot for a %dx%d texture", tex->Width, tex->Height);
             tex->SetStatus(ImTextureStatus_OK);
