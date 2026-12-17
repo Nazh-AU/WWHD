@@ -7,7 +7,8 @@
 //           buttons beside them: grey discs with a light ring and a dark grey mark (on the console the picture
 //           shows about 1.83 times its values: fill 76 -> 139, rim 47 -> 86; the A button is fill 130,134,140,
 //           ring up to 186,184,182, letter 89: ZeldaSW2 17 Dec, e_play2.png). The mark at 49 showed 110 (f_play_A.png,
-//           round 5: fill 134,136,141, ring 162): at 0 now, the darkest the picture gives (about 91, calculated).
+//           round 5: fill 134,136,141, ring 162) and at 0 black (g_play.png): the picture's values show as linear
+//           light, so 26 for the letter's 89 (calculated: sRGB 0.349 -> linear 0.100).
 //   kLabel: the Items screen's d-pad boxes, with the weight of the game's Y / X discs: four solid light grey
 //           buttons (128,132,138, a darker lower edge and rim); the one the box stands for carries a dark grey
 //           arrow (the discs' letter grey, 84), the other three no mark.
@@ -85,7 +86,7 @@ inline std::vector<uint8_t> draw(int size, Look look, int marked = kNoDir) {
                         }
                         over(d, c[0], c[1], c[2], fade);
                         if (mark && in_triangle(x, y, kCx[b], kCy[b], kOx[b], kOy[b], hud ? 0.075f : 0.085f)) {
-                            const float m = (dark ? 0.f : hud ? 136.f : 84.f) / 255.f;
+                            const float m = (dark ? 26.f : hud ? 136.f : 84.f) / 255.f;
                             over(d, m, m, m, 1.f);
                         }
                     }

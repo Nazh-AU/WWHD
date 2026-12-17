@@ -1349,24 +1349,29 @@ bool draw_blue_highlight(Cpu* c, uint32_t picture) {
         blue = mods::dpad_items_blue_root(p);
     }
     if (!blue) return false;
+    // Where the yellow is (ZeldaSW2 17 Dec, read with the debug server): not in the object at picture + 0xF4 (its
+    // texture at +0x28) but in the block before it with the material's colours and name: black 00000000, white FFE100FF
+    // at 0x3C before it, the name "P_ItemNow_00" 0x14 after the white. Looked for up to 0x80 back and taken only with
+    // that name after it.
     const uint32_t material = ld32(picture + 0xF4);
-    if ((material & 3) || material < mem::kMem2Start || material > mem::kMem2End - 0x80) return false;
+    if ((material & 3) || material < mem::kMem2Start + 0x80 || material > mem::kMem2End - 0x80) return false;
     // ITEMS tab blue: (0, 198, 250) on the screen (e_items4.png, 17 Dec); material colours are linear light
     // (game_layouts.h apply_material), so (0, 144, 243) here (calculated: sRGB 198 -> linear 0.565, 250 -> 0.955)
     constexpr uint32_t kYellow = 0xFFE100FFu, kBlue = 0x0090F3FFu;
     static std::atomic<int> logged{0};
-    for (uint32_t off = 0; off < 0x80; off += 4)
-        if (ld32(material + off) == kYellow) {
-            if (!logged.exchange(1) && mods::dpad_items_log_on())
-                LOG("[dpad-items] the grid's highlight colour at material +0x%X: blue for d-pad items", off);
-            std::vector<Held> held;
-            shared_patch::hold_value(held, material + off, 4, kBlue);
-            f_02874D54_orig(c);
-            shared_patch::release(held);
-            return true;
-        }
+    for (uint32_t back = 0; back <= 0x80; back += 4) {
+        const uint32_t at = material - back;
+        if (ld32(at) != kYellow || std::memcmp(mem::ptr(at + 0x14), "P_ItemNow_00", 13) != 0) continue;
+        if (!logged.exchange(1) && mods::dpad_items_log_on())
+            LOG("[dpad-items] the grid's highlight colour 0x%X before its material: blue for d-pad items", back);
+        std::vector<Held> held;
+        shared_patch::hold_value(held, at, 4, kBlue);
+        f_02874D54_orig(c);
+        shared_patch::release(held);
+        return true;
+    }
     if (!logged.exchange(2) && mods::dpad_items_log_on())
-        LOG("[dpad-items] the grid's highlight colour (FFE100FF) not found in its material: left yellow");
+        LOG("[dpad-items] the grid's highlight colour (FFE100FF) not found by its material: left yellow");
     return false;
 }
 
