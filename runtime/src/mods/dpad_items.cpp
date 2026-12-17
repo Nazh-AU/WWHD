@@ -606,6 +606,14 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
         const bool held = g_drag_step + 1 >= now || (fresh(rfloat) && rfloat.own > 0);
         const bool hovered = held && on_box(b, g_drag_x, g_drag_y);
         const bool glowing = (flying || hovered) && g_art.glow.pic;
+        if (log_on()) {  // (diagnostics, round 8: the first drag's Float shown late)
+            static int last[kDirs] = {-1, -1, -1};
+            const int st = flying | hovered << 1 | glowing << 2 | anticipate << 3 | (g_art.float_w.pic != 0) << 4;
+            if (last[d] != st)
+                last[d] = st, LOG("[dpad-items] diag box %d: flying %d (land %llu, now %llu), hovered %d (%.0f, %.0f), glowing %d, "
+                                  "anticipate %d, float pic %d", d, flying, (unsigned long long)g_land[d], (unsigned long long)now,
+                                  hovered, g_drag_x, g_drag_y, glowing, anticipate, g_art.float_w.pic != 0);
+        }
         if (anticipate && !glowing && g_art.float_w.pic) {
             // the Float window over the box: 276 x 122 round 260 x 106, scale (1, 0.94), added in blue as the Switch's
             const float fw = 276 * s, fh = 122 * 0.94f * s;
