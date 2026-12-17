@@ -736,7 +736,10 @@ bool button_glyphs::guide_shift(uint32_t pane, float& right, float& down) {
     } else {
         seen[i] = ty, still[i] = 0;
     }
-    if (!std::isnan(rest[i])) down += 2 * (ty - rest[i]);
+    // Round 10 (the owner: "when I pick up an item the A/B prompts drop off the bottom ... Keep them visible in place during
+    // a drag"): the slide is cancelled instead of mirrored; the guide keeps A and B during a drag (buttons 03 in the
+    // round 8 and 9 logs), so they stay where they rest
+    if (!std::isnan(rest[i])) down += ty - rest[i];
     return true;
 }
 

@@ -333,9 +333,12 @@ std::atomic<uint32_t> g_strip_pane[2] = {};
 Seen g_rfloat;            // (Round 8) R's Float window (W_RDropSlideFloat_00): shown and pulsing while an item is held
 Seen g_yfloat, g_xfloat;  // (Round 9) Y's and X's (W_YDropSlideFloat_00, W_XDropSlideFloat_00)
 // (Round 9) the bow's arrow box in the play HUD: Main_00's part L_Arrow_00 (168 x 67; CrawlingDirection_00's parts of
-// that name are 80 x 54) and its shown arrow P_Arrow_00 (68 x 67) as drawn, for the L line to sit beside it
+// that name are 80 x 54) as drawn, for the L line to sit beside its arrow. Round 10 (the owner: the L plate and "Switch
+// Arrow" "shouldn't move while the arrows roll through"): the part itself, not its arrow P_Arrow_00, which the game's
+// ArrowChange slides 40 units left as it fades while P_Arrow_01 comes in from 50 right (Arrow_00_ArrowChange.bflan);
+// the part does not move, and its arrow at rest is centred on it (Arrow_00.bflyt: P_Arrow_00 at (0, 0), 68 x 67)
 std::atomic<uint32_t> g_arrow_part{0};
-Seen g_arrow_icon;
+Seen g_arrow_box;
 Seen g_item_mask;         // (Round 8) the shade over the Items page while an item's Info is open (MenuItem_00 P_ItemMask_00)
 Seen g_bag_mask;          //           and while a bag is open (P_BagItemMask_00); logged, see menu_boxes
 std::atomic<uint32_t> g_drag_cell{0};  // the grid cell being dragged (moveDragSelection's this)
@@ -809,9 +812,10 @@ void l_line(Cpu* c, Out& o) {
     Seen icon;
     {
         std::lock_guard lk(g_seen_mu);
-        icon = g_arrow_icon;
+        icon = g_arrow_box;
     }
     const bool have_icon = fresh(icon) && icon.w > 0;
+    if (have_icon) icon.w *= 68.f / 168.f;  // the arrow at rest in the part: 68 of its 168 units wide, as tall (TV units)
     const float icon_left = have_icon ? icon.x - icon.w / 2 : plate.x - plate.w / 2 - 6 - 51;
     const float icon_top = have_icon ? icon.y - icon.h / 2 : plate.y - 25;
     const float right = icon_left - 6 + g_l_dx.load(), top = icon_top + g_l_dy.load();
@@ -1206,14 +1210,7 @@ bool dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
     if (n[0] == 'W' && n[2] == 'Y' && !std::strncmp(n, "W_YDropSlideFloat_00", 24)) return record(g_yfloat, false), false;
     if (n[0] == 'L' && n[2] == 'A' && !std::strncmp(n, "L_Arrow_00", 24) && ldf32(pane + 0x3C) == 168.f) {
         g_arrow_part.store(pane, std::memory_order_relaxed);
-        return false;
-    }
-    if (n[0] == 'P' && n[2] == 'A' && !std::strncmp(n, "P_Arrow_00", 24)) {
-        // under the part (through the part's own root pane)
-        const uint32_t part = g_arrow_part.load(std::memory_order_relaxed);
-        uint32_t up = ld32(pane + 0x0C);
-        for (int i = 0; i < 3 && up && up != part; i++) up = guest(ld32(up + 0x0C), 0x90) ? ld32(up + 0x0C) : 0;
-        if (part && up == part) record(g_arrow_icon, false);
+        record(g_arrow_box, false);
         return false;
     }
     if (n[0] == 'W' && n[2] == 'X' && !std::strncmp(n, "W_XDropSlideFloat_00", 24)) return record(g_xfloat, false), false;

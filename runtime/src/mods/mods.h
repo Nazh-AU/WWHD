@@ -264,6 +264,7 @@ void aim_controls_after_input(Cpu* c, uint32_t link);  // setStickData (quick_us
 void aim_controls_boomerang_release(Cpu* c);           // site 023EB548 (quick_use.cpp's), last
 uint32_t g_b_back_link();                              // hook_023EACD4: Link, when B asked for the put-away this step
 void aim_b_back_done(bool put_away);
+void aim_hud_after_arrow(uint32_t link);               // hook_023EB208: on the boat, ZR's word "Fire" (round 10)
 void aim_hud_after_check(uint32_t link);               // hook_023EACD4, still aiming: only "B Back" on the HUD
 // ---- the context buttons on the touch controls (context_touch.cpp; rules in touch_play.h) ----
 // the active controller's pad read, after the item ring: items by tap, auto put-away, the ZL latch (touch play only)

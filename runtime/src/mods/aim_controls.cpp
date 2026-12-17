@@ -40,6 +40,7 @@
 #include "runtime.h"
 
 extern "C" void f_023EACD4_orig(Cpu*);
+extern "C" void f_023EB208_orig(Cpu*);
 
 namespace mods {
 namespace {
@@ -150,6 +151,16 @@ void aim_hud_after_check(uint32_t link) {
     const uint8_t r = ld8(kGameInfo + kRStatus);
     if (r == 0 || r == kSwitchArrow) st8(kGameInfo + kRStatus, zr_word(ld32(link + kCurProc)));
 }
+// Round 10 (the owner: on the boat "a duplicate Switch Arrow: the game's larger one is still there"): the bow's arrow step
+// (023EB208; its stores 023EB350 and 023EB4BC put 0x22 "Switch Arrow" in R's status) runs on the boat too (called from
+// 024334C0), but the put-away check above (aim_hud_after_check) is not called there. After the step on the boat: ZR's
+// word is "Fire" as on foot; the L line carries "Switch Arrow"
+void aim_hud_after_arrow(uint32_t link) {
+    if (!g_on.load(std::memory_order_relaxed) || !is_link(link)) return;
+    const uint32_t proc = ld32(link + kCurProc);
+    if (!aim_on_boat(proc) || !bow(proc)) return;
+    if (ld8(kGameInfo + kRStatus) == kSwitchArrow) st8(kGameInfo + kRStatus, kFire);
+}
 bool aim_l_prompt() { return g_bow_aim.load(std::memory_order_relaxed); }
 
 uint32_t g_b_back_link() { return g_b_back; }
@@ -185,4 +196,11 @@ extern "C" void hook_023EACD4(Cpu* c) {
     st8(kInfo + 0x5BB7, was_do);
     st8(link + 0x690D, (ld8(link + 0x690D) & ~0x01) | (was_trig & 0x01));
     mods::aim_b_back_done(c->r[3] != 0);
+}
+
+// the bow's arrow step (023EB208, Link in r3): on the boat, ZR's "Switch Arrow" made "Fire" after it (round 10)
+extern "C" void hook_023EB208(Cpu* c) {
+    const uint32_t link = c->r[3];
+    f_023EB208_orig(c);
+    mods::aim_hud_after_arrow(link);
 }
