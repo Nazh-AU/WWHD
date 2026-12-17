@@ -9,6 +9,7 @@
 
 #include "imgui.h"
 #include "runtime.h"
+#include "overlay/guest_hud.h"
 
 namespace gfxdk {
 namespace {
@@ -164,7 +165,21 @@ void overlay_draw(ImDrawData* d, int ww, int wh) {
     int vtxBase = 0, idxBase = 0;
     for (const ImDrawList* l : d->CmdLists) {
         for (const ImDrawCmd& c : l->CmdBuffer) {
-            if (c.UserCallback) continue;
+            if (c.UserCallback) {
+                // (this fork, 17 Dec 2026) the HUD's blend marker (overlay/guest_hud.cpp): additive pictures add their
+                // light (the D-pad items glow), as the Vulkan backend does; before, they were drawn as alpha
+                if (c.UserCallback == overlay::guesthud::blend_callback) {
+                    DkBlendState add;
+                    dkBlendStateDefaults(&add);
+                    if (c.UserCallbackData)
+                        dkBlendStateSetFactors(&add, DkBlendFactor_SrcAlpha, DkBlendFactor_One, DkBlendFactor_Zero, DkBlendFactor_One);
+                    else
+                        dkBlendStateSetFactors(&add, DkBlendFactor_SrcAlpha, DkBlendFactor_InvSrcAlpha, DkBlendFactor_One,
+                                               DkBlendFactor_InvSrcAlpha);
+                    dkCmdBufBindBlendStates(R.cmd, 0, &add, 1);
+                }
+                continue;
+            }
             float x0 = (c.ClipRect.x - d->DisplayPos.x) * sx, y0 = (c.ClipRect.y - d->DisplayPos.y) * sy;
             float x1 = (c.ClipRect.z - d->DisplayPos.x) * sx, y1 = (c.ClipRect.w - d->DisplayPos.y) * sy;
             x0 = std::max(x0, 0.0f);

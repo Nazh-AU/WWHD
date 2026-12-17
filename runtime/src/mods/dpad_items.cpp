@@ -349,7 +349,7 @@ uint32_t with_alpha(uint32_t rgb, float a) { return (rgb & 0xFFFFFF00u) | uint32
 // the pictures of our own: the game's box (DropSlideL_00, read from the player's pack) and the d-pad labels
 struct Art {
     uint64_t generation = ~0ull;
-    hud::Handle box = 0, box_right = 0, glow = 0, glow_right = 0, label[kDirs] = {};
+    hud::Handle box = 0, box_right = 0, glow = 0, glow_right = 0, label[kDirs] = {}, l_plate = 0, unused = 0;
     uint64_t box_tried = 0;  // the pass of the last try to read the box (retried every 300 passes until read)
 } g_art;
 game_look::Look g_look(kOwner, "dpad-items");  // the counts in the game's menu font
@@ -384,6 +384,9 @@ void art_handles() {
         else if (log_on()) LOG("[dpad-items] the game's box picture is not readable (%s): plain boxes", error.c_str());
         // the box's glow when an item is put on it (the game's Switch window, W_*DropSlideSwich_00)
         if (game_layouts::texture(with_material("IconSlideArea_00/DropSlideSwichL_00^t"), img, error)) both(g_art.glow, g_art.glow_right);
+        // the bow's L plate: the HUD's R plate (CommandGuide_00 P_R_00, R^f) mirrored, as the Switch's L is R's mirror
+        if (game_layouts::texture(with_material("CommandGuide_00/R^f"), img, error)) both(g_art.unused, g_art.l_plate);
+        else if (log_on()) LOG("[dpad-items] the HUD's R plate is not readable (%s): the bow's L line has no plate", error.c_str());
     }
     static const int kArtDir[kDirs] = {dpad_art::kLeft, dpad_art::kRight, dpad_art::kDown};
     for (int d = 0; d < kDirs; d++)
@@ -504,7 +507,8 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
         // block (drawn over the box, not added); the X / Y / R boxes glow yellow (dpad_items_recolour).
         if (glowing) {
             const float gw = 292 * s, gh = 137 * s, gcap = kGlowCap * s, gx = cx - gw / 2, gy = cy - gh / 2;
-            const uint32_t gl = with_alpha(kGlowBlue, 0.9f * rbox.fade);
+            // (the stock window adds about half its colour: 0.55 of the blue adds (0, 109, 137), the stock's (0, 107, 132))
+            const uint32_t gl = with_alpha(kGlowBlue, 0.55f * rbox.fade);
             constexpr float kLast = 1.f - 0.5f / kBoxCap;
             o.picture(g_art.glow, gx, gy, gcap, gh, gl, 0, 1, hud::Blend::Additive);
             o.picture(g_art.glow, gx + gcap, gy, gw - 2 * gcap, gh, gl, kLast, kLast, hud::Blend::Additive);
@@ -613,19 +617,39 @@ void l_line(Cpu* c, Out& o) {
     }
     const std::string& w = l_word();
     if (w.empty() || !fresh(plate) || plate.fade * plate.own <= 0) return;
+    art_handles();
+    namespace font = story_notebook::font;
+    // sizes from the ZR plate: the L plate as high (R^f is 68 x 38), its letter 0.8 of it, the word 0.62 of it (the
+    // HUD's "Fire" under ZR: about 0.6 of the plate's height, ZeldaSW2 17 Dec k19.png)
+    const float ph = plate.h, pw = ph * 68.f / 38.f, ls = ph * 0.8f, ws = ph * 0.62f, gap = ph * 0.2f;
+    const std::string letter = "L", text = font::kBold + font::kBlueEdge + w;
+    g_look.ui = &story_notebook::game_ui();
+    g_look.load_glyphs(c, {letter, text});
+    const float lw = g_look.measure(letter, ls), tw = g_look.measure(font::plain_text(text), ws);
+    // centred under the bow's arrow box (the arrow it shoots, which L changes): measured on ZeldaSW2 17 Dec (k19.png,
+    // 1080 lines, 1.5 px a unit) the box's centre 178 units left of the ZR plate's and its bottom 47 units under the
+    // plate's centre; the line 22 units under that
+    const float cx = plate.x - 178 + g_l_dx.load(), cy = plate.y + 69 + g_l_dy.load();
+    const float left = cx - (pw + gap + tw) / 2;
+    const float fade = plate.fade * plate.own;
+    if (g_art.l_plate) o.picture(g_art.l_plate, left, cy - ph / 2, pw, ph, with_alpha(0xFFFFFF00u, fade));
     hud::Command t;
     t.kind = hud::Command::Text;
-    t.text = story_notebook::font::kBold + "\xEE\x82\x83 " + w;  // U+E083: the L icon
-    t.size = (fresh(word) ? word.h : plate.h * 0.6f);
-    g_look.ui = &story_notebook::game_ui();
-    g_look.load_glyphs(c, {t.text});
-    const float tw = g_look.measure(story_notebook::font::plain_text(t.text), t.size);
-    const float right = fresh(word) ? word.x + word.w / 2 : plate.x + plate.w / 2;
-    const float row = plate.y + plate.h * 1.05f;
-    t.x = right - tw + g_l_dx.load(), t.y = row - t.size / 2 + g_l_dy.load();
-    t.rgba = with_alpha(0xFFFFFF00u, plate.fade);
     t.anchor = hud::Anchor::Center;
+    t.text = letter, t.size = ls, t.x = left + pw / 2 + ph * 0.08f - lw / 2, t.y = cy - ls / 2;
+    t.rgba = with_alpha(0x1E1E1E00u, fade);
     o.texts.push_back(t);
+    t.text = text, t.size = ws, t.x = left + pw + gap, t.y = cy - ws / 2;
+    t.rgba = with_alpha(0xFFFFFF00u, fade);
+    o.texts.push_back(t);
+    if (log_on()) {
+        static float last = -1;
+        if (last != plate.x + plate.y) {
+            last = plate.x + plate.y;
+            LOG("[dpad-items] the bow's L line: ZR plate (%.0f, %.0f) %.0f x %.0f, word (%.0f, %.0f) %.0f x %.0f; line at (%.0f, %.0f)",
+                plate.x, plate.y, plate.w, plate.h, word.x, word.y, word.w, word.h, cx, cy);
+        }
+    }
 }
 
 void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_page) {
