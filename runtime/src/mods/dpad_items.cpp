@@ -599,8 +599,16 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
         if (anticipate && !glowing && g_art.float_w.pic) {
             // the Float window over the box: 276 x 122 round 260 x 106, scale (1, 0.94), added in blue as the Switch's
             const float fw = 276 * s, fh = 122 * 0.94f * s;
+            const size_t before = o.cmds.size();
             o.window(g_art.float_w, cx - fw / 2, cy - fh / 2, fw, fh, g_art.float_w.cap * s,
                      with_alpha(kGlowBlue, 0.55f * rfloat.own * rbox.fade), hud::Blend::Additive);
+            static uint64_t logged = 0;
+            if (log_on() && i == 0 && now > logged + 60 && o.cmds.size() == before + 3) {
+                logged = now;
+                const hud::Command& m = o.cmds[before + 1];
+                LOG("[dpad-items] diag float: %.1f,%.1f %.1fx%.1f u %.3f-%.3f rgba %08X blend %d pic %u", m.x, m.y, m.w, m.h, m.u0,
+                    m.u1, m.rgba, int(m.blend), unsigned(o.pics[before + 1]));
+            }
         }
         // the Switch window over the box (its own size: 292 x 137 round 260 x 106, its ends 38 units), added in blue
         // as the game adds its cyan (kGlowBlue), under the label and the item. Round 7 (the owner): ours was a solid
@@ -689,7 +697,11 @@ void publish(Out& o, uint32_t screen) {
         else store.append(kOwner, list, o.cmds[i]);
     }
     if (!texts.empty()) g_look.append(list, texts, text_images);
-    store.commit(kOwner, list);
+    if (!store.commit(kOwner, list)) {
+        static std::string last;
+        const std::string e = store.error(kOwner);
+        if (e != last) last = e, LOG("[dpad-items] the HUD store dropped our list (%zu pictures): %s", o.cmds.size(), e.c_str());
+    }
     g_drawn = true;
 }
 // ---- (Round 7) the bow's L: "Switch Arrow" under the ZR plate ----
