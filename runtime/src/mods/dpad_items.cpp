@@ -1508,17 +1508,31 @@ std::atomic<float> g_arrow_dx{0}, g_arrow_dy{0};  // (debug server "aima DX DY")
 // shows and hides it; ZeldaSW2 17 Dec r10a log: "arrow box shown" once at the start, never again), and it fades in a
 // little before Link's aim state (boat: 89 -> 8D): the fire arrow's flames, placed as it comes in, stayed at the
 // game's spot beside "Switch Arrow" (boat_aims.png), and on the way out the box went back there as it faded
-bool arrow_moved(uint32_t pane) {
-    return pane && g_on.load(std::memory_order_relaxed) && pane == g_arrow_part.load(std::memory_order_relaxed) && aim_controls();
-}
-bool dpad_items_hud_scale(uint32_t pane, float& scale) {
-    if (!arrow_moved(pane)) return false;
-    scale = kArrowScale;
-    return true;
+// The move written into the part itself (translation +0x1C/+0x20, y up; scale +0x34/+0x38), not held for the
+// calculation only: the fire arrow's flames as an aim starts are placed by the game from the part's own place, not
+// from its drawn matrix (round 10, ZeldaSW2 17 Dec fr_boat.png: with the box moved all along they still came at the
+// game's spot). The layout's own values are kept per part and put back when Aim with ZR is off. Main_00 animates
+// neither (its animations: CounterPos, MagicPos, Visible, HeartPos, HeartBig, SwimTimePos).
+bool dpad_items_hud_scale(uint32_t pane, float&) {
+    if (!pane || pane != g_arrow_part.load(std::memory_order_relaxed)) return false;
+    static uint32_t base_pane = 0;
+    static float bx = 0, by = 0, bsx = 1, bsy = 1;
+    if (pane != base_pane) {
+        base_pane = pane;
+        bx = float(ldf32(pane + 0x1C)), by = float(ldf32(pane + 0x20)), bsx = float(ldf32(pane + 0x34)), bsy = float(ldf32(pane + 0x38));
+        if (log_on()) LOG("[dpad-items] the bow's arrow box: layout place (%.1f, %.1f), scale %.2f", bx, by, bsx);
+    }
+    const bool on = g_on.load(std::memory_order_relaxed) && aim_controls();
+    const float x = on ? bx + kArrowRight + g_arrow_dx.load() : bx, y = on ? by + kArrowUp - g_arrow_dy.load() : by;
+    const float sx = on ? bsx * kArrowScale : bsx, sy = on ? bsy * kArrowScale : bsy;
+    if (float(ldf32(pane + 0x1C)) != x || float(ldf32(pane + 0x20)) != y || float(ldf32(pane + 0x34)) != sx) {
+        stf32(pane + 0x1C, x), stf32(pane + 0x20, y), stf32(pane + 0x34, sx), stf32(pane + 0x38, sy);
+        st8(pane + 0x44, ld8(pane + 0x44) | 0x10);
+    }
+    return false;
 }
 bool dpad_items_hud_shift(uint32_t pane, float& right, float& down) {
     if (dpad_items_strip_shift(pane, right, down)) return true;
-    if (arrow_moved(pane)) return right = kArrowRight + g_arrow_dx.load(), down = -kArrowUp + g_arrow_dy.load(), true;
     if (!pane || g_hud_layout.load(std::memory_order_relaxed) != 1 || !g_on.load(std::memory_order_relaxed)) return false;
     if (pane == g_cross_pane.load(std::memory_order_relaxed)) return right = 0, down = kLower, true;
     if (pane == g_baton_pane.load(std::memory_order_relaxed)) return right = 0, down = -kLower, true;
