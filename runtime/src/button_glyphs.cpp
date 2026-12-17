@@ -661,6 +661,16 @@ thread_local GuideLayout guide_layout;
 
 }  // namespace
 
+// The guide's place at rest, learned per guide (0 TV, 1 GamePad) for the tab it is on: see guide_shift. Forgotten when
+// the tab changes or the menu closes (calculate_parts), as the rest itself changes with the guide's buttons.
+namespace {
+float g_guide_rest[2] = {NAN, NAN}, g_guide_seen[2] = {NAN, NAN};
+int g_guide_still[2] = {};
+int g_guide_tab[2] = {-1, -1};
+constexpr float kGuideSlidOut = 466;  // every Out animation's end (CommandGuide_00_Out2 / Out5 / Out6 / OutPictograph)
+void forget_guide_rest(int i) { g_guide_rest[i] = g_guide_seen[i] = NAN, g_guide_still[i] = 0; }
+}  // namespace
+
 void button_glyphs::calculate_parts(Cpu* c, PpcFunc calculate) {
     const auto previous = guide_layout;
     const uint32_t parts = c->r[3];
@@ -685,6 +695,12 @@ void button_glyphs::calculate_parts(Cpu* c, PpcFunc calculate) {
         const bool down = mods::dpad_items_prompts_down();
         const uint32_t all = game_look::find_pane(game_look::layout_root(parts), "N_All_00");
         const int i = vtable == GD(0x100EE5F8) ? 0 : 1;
+        // (round 11) the learned rest forgotten when the tab changes or the menu closes (guide_shift)
+        if (const int tab = down ? mods::dpad_items_menu_tab() : -1; tab != g_guide_tab[i]) {
+            if (mods::dpad_items_log_on()) LOG("[dpad-items] the guide %d's rest forgotten (tab %d -> %d)", i, g_guide_tab[i], tab);
+            g_guide_tab[i] = tab;
+            forget_guide_rest(i);
+        }
         const uint32_t want = down ? all : 0;
         // the sea chart's X shown (bit 2; bits 0..3 A, B, X, Y as face_group): only then the lift. Round 8 (the owner): during
         // a drag the guide shows other buttons than A and B (not X), and "anything but A and B" lifted the prompts 63 units
@@ -724,12 +740,18 @@ bool button_glyphs::guide_shift(uint32_t pane, float& right, float& down) {
     // top y 569 at rest, 517 / 465 / 441 into a drag, 493 / 545 / 569 after. At the game's top right the slide leaves the
     // screen at the top; at the bottom it crossed the page. The slide is mirrored there: the same distance down, off the
     // screen's bottom. Its rest is the lowest translation it holds for 10 calculations (the layout's own).
-    static float rest[2] = {NAN, NAN}, seen[2] = {NAN, NAN};
-    static int still[2] = {};
+    // Round 11 (the owner: after a drag, ZR to MAP moved the prompts down, and they stayed down after the menu closed): the
+    // rest is not one place. Each In animation of the guide ends at its own (CommandGuide_00_In2 338 for A / B, In5 276
+    // with MAP's X, In6 238, InPictograph 220; each Out ends at 466). The lowest place held, kept for the whole game,
+    // became 276 on MAP, and back on Items the guide's 338 read as 62 units slid out: the prompts 62 units down for good.
+    // Now the rest is the last place held for 10 calculations other than the slid-out 466, forgotten at a tab change
+    // and when the menu closes (calculate_parts); until it is known nothing is cancelled (the game's own slide).
+    float* const rest = g_guide_rest;
+    float* const seen = g_guide_seen;
+    int* const still = g_guide_still;
     const float ty = float(ldf32(pane + 0x20));
     if (ty == seen[i]) {
-        // (the lowest place it holds: a long drag holds it slid out, 128 up)
-        if (++still[i] >= 10 && (std::isnan(rest[i]) || ty < rest[i])) {
+        if (++still[i] == 10 && ty != kGuideSlidOut && rest[i] != ty) {
             rest[i] = ty;
             if (mods::dpad_items_log_on()) LOG("[dpad-items] the guide %d's rest: translation y %.1f", i, ty);
         }

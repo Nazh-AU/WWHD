@@ -1637,6 +1637,7 @@ void dpad_items_pane_calc(uint32_t pane) {
 // On the Items tab (the owner, round 4: low at the right, just above the paper's bottom line) and on MAP the same (round 6,
 // The owner: he looked, and it keeps clear of the compass).
 bool dpad_items_prompts_down() { return g_on.load(std::memory_order_relaxed) && menu_tab() >= 0; }
+int dpad_items_menu_tab() { return g_on.load(std::memory_order_relaxed) ? menu_tab() : -1; }
 // the HUD's d-pad drawn as the Switch's four buttons (button_glyphs.cpp hook_02874D54: CrossKeyBtn_00's picture)
 bool dpad_items_switch_dpad() { return g_on.load(std::memory_order_relaxed); }
 
