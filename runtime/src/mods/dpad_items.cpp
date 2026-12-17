@@ -879,7 +879,9 @@ void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_pag
             paper = g_map_paper;
         }
         const float page = rbox.fade, cover = fresh(paper) ? std::clamp(paper.fade * paper.own, 0.f, 1.f) : 0.f;
-        rbox.fade *= (1 - cover) * (1 - cover);  // (the paper, and the map's sheet on it)
+        // Four covers, measured on ZeldaSW2 18 Dec in a slowed roll (how strongly Y's picture shows, on the scale of ours
+        // at known alphas): 0.53 at 0.89 / 0.11 and 0.12 at 0.65 / 0.35; 0.89^5 is 0.56, 0.65^5 is 0.12
+        rbox.fade *= (1 - cover) * (1 - cover) * (1 - cover) * (1 - cover);
         if (log_on()) LOG("[dpad-items] page roll: the strip's fade %.2f, the Map page's %.2f: the boxes at %.2f", page, cover, rbox.fade);
     }
     const bool show_l = !items_page && aim_l_prompt();
