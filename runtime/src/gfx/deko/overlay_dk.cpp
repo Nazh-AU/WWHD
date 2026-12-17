@@ -9,6 +9,7 @@
 
 #include "imgui.h"
 #include "runtime.h"
+#include "mods/guest_hud.h"
 #include "overlay/guest_hud.h"
 
 namespace gfxdk {
