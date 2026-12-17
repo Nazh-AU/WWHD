@@ -10,11 +10,12 @@
 // another region, language, fan translation or text mod (and the letters of story_mail, which replaces this
 // function's result for mod letters) does not match and stays as it is. No game file is changed.
 //
-// A rule replaces whole lines (split at newline units outside control codes): `count` lines from line `first` of
-// the original become `text`; the other lines stay the game's own. The new text is written with the game's control
-// codes as {group.type:parameter bytes in hex}, e.g. {3.23:} the + button icon, {0.3:0001} / {0.3:ffff} colour on /
-// off, {1.6:000a} a pause. Lines were kept within the original's longest line and the page breaks (4 lines a page
-// in the dialogue box) where they were.
+// A rule is a list of find-and-replace patches on the player's own text (Round 8, the owner: the repository holds no copy
+// of the game's text, only the changes): at UTF-16 unit `pos` of the original, `del` units are removed and `text`
+// put in; everything else stays the game's own. The patches come in order and do not overlap. The new words are
+// written with the game's control codes as {group.type:parameter bytes in hex}, e.g. {3.23:} the + button icon,
+// {0.3:0001} / {0.3:ffff} colour on / off, {1.6:000a} a pause, and \n a line break. Lines were kept within the
+// original's longest line and the page breaks (4 lines a page in the dialogue box) where they were.
 //
 // Languages: the USA game's English, French and Spanish. German, Italian (European game) and Brazilian Portuguese
 // (fan pack) have no rules yet: their texts stay unchanged until their originals can be fingerprinted.
@@ -28,12 +29,16 @@
 // language), on the text as it is after the rules.
 #include "mods.h"
 #include "dpad_wording.h"
+#include "font_widths.h"
+#include "game_layouts.h"
 #include "runtime.h"
 
 #include <map>
 #include <mutex>
+#include <thread>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
@@ -43,8 +48,8 @@ extern "C" void f_0273A2E8_orig(Cpu*);
 
 namespace {
 struct Edit {
-    uint8_t first, count;
-    const char* text;  // UTF-8 with {g.t:hex} control codes, lines separated by \n
+    uint16_t pos, del;  // where in the original (UTF-16 units) and how many units go
+    const char* text;   // what comes in: UTF-8 with {g.t:hex} control codes, \n a line break
 };
 struct Rule {
     const char* where;  // message file and label (for the log)
@@ -113,49 +118,23 @@ bool encode(const char* s, std::u16string& out) {
     return true;
 }
 
-// the original text's lines (unit ranges), split at newlines outside control codes
-std::vector<std::pair<uint32_t, uint32_t>> lines_of(const std::u16string& t) {
-    std::vector<std::pair<uint32_t, uint32_t>> lines;
-    uint32_t start = 0;
-    for (uint32_t i = 0; i < t.size();) {
-        if (t[i] == 0x0E && i + 3 < t.size()) { i += 4 + t[i + 3] / 2; continue; }
-        if (t[i] == u'\n') { lines.push_back({start, i}); start = i + 1; }
-        i++;
-    }
-    lines.push_back({start, uint32_t(t.size())});
-    return lines;
-}
-
 uint32_t to_guest(const std::u16string& text) {
     const uint32_t buf = mem::host_alloc(uint32_t(2 * (text.size() + 1)), 16);
     for (size_t i = 0; i < text.size(); i++) st16(buf + uint32_t(2 * i), text[i]);
     st16(buf + uint32_t(2 * text.size()), 0);
     return buf;
 }
-// the port's version of rule r's original `orig` (units), written into guest memory; 0 if an edit does not fit
+// the port's version of rule r's original `orig` (units), written into guest memory; 0 if a patch does not fit
 uint32_t build(const Rule* rules, size_t r, const std::u16string& orig) {
-    const auto lines = lines_of(orig);
-    std::vector<std::u16string> out;
-    for (const auto& [a, b] : lines) out.push_back(orig.substr(a, b - a));
-    int shift = 0;
-    for (const Edit& e : rules[r].edits) {
-        const int first = e.first + shift;
-        if (first < 0 || size_t(first) + e.count > out.size()) return 0;
-        std::vector<std::u16string> repl;  // an empty text removes the lines
-        if (*e.text) {
-            std::u16string u;
-            if (!encode(e.text, u)) return 0;
-            for (const auto& [a, b] : lines_of(u)) repl.push_back(u.substr(a, b - a));
-        }
-        out.erase(out.begin() + first, out.begin() + first + e.count);
-        out.insert(out.begin() + first, repl.begin(), repl.end());
-        shift += int(repl.size()) - int(e.count);
-    }
     std::u16string text;
-    for (size_t i = 0; i < out.size(); i++) {
-        if (i) text.push_back(u'\n');
-        text += out[i];
+    size_t at = 0;
+    for (const Edit& e : rules[r].edits) {
+        if (e.pos < at || size_t(e.pos) + e.del > orig.size()) return 0;
+        text.append(orig, at, e.pos - at);
+        if (!encode(e.text, text)) return 0;
+        at = size_t(e.pos) + e.del;
     }
+    text.append(orig, at, std::u16string::npos);
     return to_guest(text);
 }
 
@@ -204,7 +183,38 @@ struct Skip { uint32_t units, fnv; };
 const Skip kDpadSkip[] = {
 #include "dpad_wording_skip.inc"
 };
-// D-pad items: the text with its item-button lists naming the d-pad (0: no list in it); built once per text
+// The message font's widths (CKingMsg.bffnt from the player's game, read once on a thread from the first lookup): the
+// d-pad's lists are laid out with them (dpad_wording.h). Null while it is read, or if it can't be (then the estimate).
+std::atomic<int> g_font_state{0};  // 0 not read, 1 reading, 2 read, 3 not readable
+mods::font_widths::Widths g_font;  // (written before the state turns 2)
+const mods::font_widths::Widths* message_font() {
+    int expected = 0;
+    if (g_font_state.compare_exchange_strong(expected, 1))
+        std::thread([] {
+            game_layouts::Bytes bytes;
+            std::string error;
+            mods::font_widths::Widths w;
+            bool read = false;
+            for (int tries = 0; tries < 300; tries++) {  // (the game opens its 2D pack at start: waits up to 5 minutes)
+                error.clear();
+                read = game_layouts::file("CKingMsg_bffnt", "CKingMsg.bffnt", bytes, error);
+                if (read || error != "the game's 2D pack is not open yet") break;
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+            }
+            if (read && mods::font_widths::parse(bytes.data(), bytes.size(), w)) {
+                LOG("[wording] the message font's widths: %zu characters (CKingMsg.bffnt)", w.advance.size());
+                g_font = std::move(w);
+                g_font_state.store(2, std::memory_order_release);
+            } else {
+                LOG("[wording] the message font can't be read (%s): the d-pad's lists are laid out by an estimate",
+                    error.empty() ? "no widths in it" : error.c_str());
+                g_font_state.store(3, std::memory_order_release);
+            }
+        }).detach();
+    return g_font_state.load(std::memory_order_acquire) == 2 ? &g_font : nullptr;
+}
+// D-pad items: the text with its item-button lists naming the d-pad (0: no list in it, or it would not keep its
+// lines); built once per text (not kept while the font is still being read)
 uint32_t dpad_lists(uint32_t text) {
     uint32_t n = 0;
     bool icons = false;
@@ -217,10 +227,16 @@ uint32_t dpad_lists(uint32_t text) {
     std::lock_guard lk(mu);
     const uint64_t key = uint64_t(h) << 32 | n;
     if (const auto it = done.find(key); it != done.end()) return it->second;
-    int lists = 0;
-    const std::u16string out = mods::dpad_wording::add_dpad(read_text(text, n), &lists);
+    const mods::font_widths::Widths* font = message_font();
+    static std::map<uint64_t, uint32_t> provisional;  // (by the estimate while the font is read: built once too)
+    const bool final = font || g_font_state.load(std::memory_order_acquire) == 3;
+    if (!final)
+        if (const auto it = provisional.find(key); it != provisional.end()) return it->second;
+    int lists = 0, kept = 0;
+    const std::u16string out = mods::dpad_wording::add_dpad(read_text(text, n), &lists, &kept, font);
     const uint32_t buf = lists ? to_guest(out) : 0;
-    done[key] = buf;
+    (final ? done : provisional)[key] = buf;
+    if (kept) LOG("[wording] a text's list left without the d-pad: it would not keep its lines (%u units, fnv %08X)", n, h);
     if (lists && trace()) LOG("[wording] d-pad named in %d list(s) of a text (%u units, fnv %08X)", lists, n, h);
     return buf;
 }
@@ -236,6 +252,7 @@ extern "C" void hook_0273A2E8(Cpu* c) {
     const uint32_t text = c->r[3];
     const bool aim = mods::aim_controls(), port = mods::port_wording(), dpad = mods::dpad_items();
     if (!text || !(aim || port || dpad)) return;
+    if (dpad) message_font();  // (starts reading the font's widths early)
     if (aim || port) {
         uint32_t n = 0;
         const uint32_t h = measure(text, n);

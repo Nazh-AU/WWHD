@@ -12,6 +12,8 @@
 //   "Y, X, or R" -> "Y, X, R, or [d-pad]", "Y, X ou R" -> "Y, X, R ou [d-pad]", "Y,\nX, or R" -> "Y,\nX, R, or [d-pad]".
 // A list already followed by the d-pad icon is left alone. This header is pure (dpad_wording_test checks it).
 #pragma once
+#include "font_widths.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <string>
@@ -67,13 +69,16 @@ inline std::u16string icon(char16_t type) { return std::u16string{kCode, kIconGr
 
 // ---- keeping the lines in their box ----
 // A changed list is about three characters longer. The paragraph it is in (its run of lines that are not empty) is
-// filled again, word by word, within the text's widest line before the change (the game's author fitted that one to
-// the box), so a line never ends wider than that. When the words need one more line than the paragraph had, it gets
-// one (Round 7, the owner: the Skull Hammer's Info ended "shock wav" / "e." when its last line could not fit; the game's
-// Info box grows by a line, and a line break between words reads better than the game's break inside a word).
-// Width is an estimate of the game's proportional font (its own glyph widths are not used): thousandths of an em per
-// character, from a common sans-serif's proportions, a button icon as a wide glyph (on the console the icons are
-// about 1.6 times a letter's width).
+// filled again, word by word, and never takes more lines than it had: the game's Info box shows 4 lines and does not
+// scroll (Round 8, the owner: the Skull Hammer's Info lost its end when its paragraph grew to a fifth line; no Info text
+// of the game has more than 4 lines in any language, message.msbt 00600-00720), and a dialogue keeps its pages.
+// First within the text's widest line before the change (the width the game's author fitted); if the words need more
+// lines than that, within the box (kBoxUnits) when the font's own widths are known; if they still need more, the text
+// stays the game's (counted in `kept`).
+// Widths: the game's message font's advances when given (font_widths.h, read from the player's CKingMsg.bffnt), else an
+// estimate (thousandths of an em from a common sans-serif's proportions) that is only compared with the text's own
+// widest line, never with the box.
+using font_widths::Widths;
 inline int char_width(char16_t u) {
     switch (u) {
     case u' ': return 280;
@@ -89,16 +94,39 @@ inline int char_width(char16_t u) {
     if (u >= u'0' && u <= u'9') return 560;
     return 540;
 }
-constexpr int kIconWidth = 1250;  // measured on ZeldaSW2 (17 Dec, round 7): an icon is about 2.3 letters wide
-inline int width(const std::u16string& t, size_t a, size_t b) {
+constexpr int kIconWidth = 1250;  // (estimate) measured on ZeldaSW2 (17 Dec, round 7): an icon is about 2.3 letters wide
+// The Info box's width in the message font's units (measured on ZeldaSW2 17 Dec, round 7, k11.png: a line of 657 units
+// draws 785 px; round 6's Skull Hammer line of 914 units broke after 880 units, so the box takes 880 and less than 902;
+// records/history/dpad_items_2026-12-17.md, round 7 item 7). The dialogue box is not narrower: the game's own dialogue
+// lines reach 868 (the round 7 sweep of the USA texts).
+constexpr int kBoxUnits = 880;
+// an icon's advance in font units: measured about 51 on average (k11, as above); per icon an estimate from the button
+// pictures' proportions (the round shapes narrower, the shoulder and trigger plates and the d-pad wider). To check: a
+// screenshot of a line holding each icon, its pixel span against the 1.195 px a unit of k11.
+inline int icon_units(char16_t type) {
+    switch (type) {
+    case 0: case 1: case 5: case 6: return 45;
+    case 3: case 4: case 24: case 25: case 26: return 57;
+    case 34: return 60;
+    default: return 51;
+    }
+}
+inline int unit_width(const Widths* f, char16_t u) { return f ? f->of(u) : char_width(u); }
+// a control code's width: an icon as above; a value (group 2: a number, a name) as two digits; others nothing
+inline int code_width(const Widths* f, const std::u16string& t, size_t i) {
+    if (t[i + 1] == kIconGroup) return f ? icon_units(t[i + 2]) : kIconWidth;
+    if (t[i + 1] == 2) return 2 * unit_width(f, u'0');
+    return 0;
+}
+inline int width(const std::u16string& t, size_t a, size_t b, const Widths* f = nullptr) {
     int w = 0;
     for (size_t i = a; i < b;) {
         if (const size_t n = code_len(t, i)) {
-            if (t[i + 1] == kIconGroup) w += kIconWidth;
+            w += code_width(f, t, i);
             i += n;
             continue;
         }
-        w += char_width(t[i]), i++;
+        w += unit_width(f, t[i]), i++;
     }
     return w;
 }
@@ -113,7 +141,7 @@ inline std::vector<Line> split_lines(const std::u16string& t) {
     }
     return out;
 }
-inline int line_width(const Line& l) { return width(l, 0, l.size()); }
+inline int line_width(const Line& l, const Widths* f = nullptr) { return width(l, 0, l.size(), f); }
 inline bool blank(const Line& l) {
     for (char16_t u : l)
         if (u != u' ') return false;
@@ -138,13 +166,15 @@ inline std::vector<Line> words_of(const std::vector<Line>& lines, size_t a, size
     }
     return words;
 }
-// the paragraph's lines [a, b) filled again within `budget`; returns the lines it now takes
-inline std::vector<Line> fill(const std::vector<Line>& words, int budget) {
+// the words filled into lines of at most `budget` (a word wider than that alone on its line)
+inline std::vector<Line> fill(const std::vector<Line>& words, int budget, const Widths* f = nullptr) {
     std::vector<Line> out;
-    const int space = char_width(u' ');
+    const int space = unit_width(f, u' ');
+    int at = 0;
     for (const Line& w : words) {
-        if (!out.empty() && line_width(out.back()) + space + line_width(w) <= budget) out.back() += u" " + w;
-        else out.push_back(w);
+        const int ww = line_width(w, f);
+        if (!out.empty() && at + space + ww <= budget) out.back() += u" " + w, at += space + ww;
+        else out.push_back(w), at = ww;
     }
     return out;
 }
@@ -168,18 +198,20 @@ inline bool has_dpad(const Line& l) {
     return false;
 }
 
-// The text with every item-button list naming the d-pad as well; `changed` how many lists were, `grown` how many
-// paragraphs took one more line than before.
+// The text with every item-button list naming the d-pad as well, laid out in the lines it had; `changed` how many lists
+// were, `kept` 1 when lists were found but a paragraph could not keep its lines (the text is then returned as it was).
+// `font`: the message font's widths (null: the estimate).
 inline std::u16string add_dpad_lists(const std::u16string& t, int* changed);
-inline std::u16string add_dpad(const std::u16string& t, int* changed = nullptr, int* grown = nullptr) {
+inline std::u16string add_dpad(const std::u16string& t, int* changed = nullptr, int* kept = nullptr,
+                               const Widths* font = nullptr) {
     int n = 0;
     std::u16string out = add_dpad_lists(t, &n);
     if (changed) *changed = n;
-    if (grown) *grown = 0;
+    if (kept) *kept = 0;
     if (!n) return out;
     const std::vector<Line> before = split_lines(t);
     int budget = 0;
-    for (const Line& l : before) budget = std::max(budget, line_width(l));
+    for (const Line& l : before) budget = std::max(budget, line_width(l, font));
     std::vector<Line> lines = split_lines(out);
     for (size_t a = 0; a < lines.size();) {
         if (blank(lines[a])) { a++; continue; }
@@ -187,31 +219,31 @@ inline std::u16string add_dpad(const std::u16string& t, int* changed = nullptr, 
         bool changed_here = false, too_long = false;
         while (b < lines.size() && !blank(lines[b])) {
             changed_here |= has_dpad(lines[b]);
-            too_long |= line_width(lines[b]) > budget;
+            too_long |= line_width(lines[b], font) > budget;
             b++;
         }
         if (changed_here && too_long) {
-            // as few lines as fit, at least as many as before (a dialogue page keeps its lines), balanced: the
-            // narrowest width that still fits them, so the lines end about even as the game's authors wrote them
             const std::vector<Line> words = words_of(lines, a, b);
-            std::vector<Line> filled = fill(words, budget);
-            const size_t want = std::max(filled.size(), b - a);
-            if (filled.size() > b - a && grown) ++*grown;
-            int lo = 0, hi = budget;  // fill(words, hi) fits in `want` lines
+            const size_t had = b - a;  // (the lists add no line breaks: the paragraph's lines before the change)
+            auto fits = [&](int w) { return fill(words, w, font).size() <= had; };
+            int limit = budget;
+            if (!fits(limit) && font) limit = std::max(budget, kBoxUnits);
+            if (!fits(limit)) {
+                if (changed) *changed = 0;
+                if (kept) *kept = 1;
+                return t;
+            }
+            // balanced: the narrowest width that still fits them in as many lines, so the lines end about even as the
+            // game's authors wrote them
+            int lo = 0, hi = limit;  // fits(hi)
             while (lo + 1 < hi) {
                 const int mid = (lo + hi) / 2;
-                (fill(words, mid).size() <= want ? hi : lo) = mid;
+                (fits(mid) ? hi : lo) = mid;
             }
-            filled = fill(words, hi);
-            const size_t extra = filled.size() > b - a ? filled.size() - (b - a) : 0;
+            std::vector<Line> filled = fill(words, hi, font);
             lines.erase(lines.begin() + long(a), lines.begin() + long(b));
             lines.insert(lines.begin() + long(a), filled.begin(), filled.end());
             b = a + filled.size();
-            // a grown paragraph followed by two or more empty lines (a dialogue's page padding) gives one of them up, so
-            // the text keeps its line count and the next pages start where they did; a single empty line between two
-            // paragraphs stays
-            for (size_t k = 0; k < extra && b + 1 < lines.size() && blank(lines[b]) && blank(lines[b + 1]); k++)
-                lines.erase(lines.begin() + long(b));
         }
         a = b;
     }

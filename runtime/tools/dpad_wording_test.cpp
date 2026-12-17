@@ -5,6 +5,7 @@
 #include "mods/dpad_wording.h"
 
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -68,16 +69,37 @@ static std::string words_only(const std::u16string& t) {  // the text's words an
     for (const Line& w : words_of(split_lines(t), 0, split_lines(t).size())) out += dec(w) + " ";
     return out;
 }
-// the wrap's rules on a text: no line of a changed paragraph wider than the widest before; the words kept (with the
-// list's additions) in order; `grow` paragraphs grown by a line
-static void wrap_ok(const char* in, int grow) {
-    int n = 0, g = -1;
-    const std::u16string before = enc(in), after = add_dpad(before, &n, &g);
+// the wrap's rules on a text: never more lines than before; with `font` no line of a changed paragraph wider than
+// the box or the widest before (whichever is more), without it than the widest before; the words kept (with the list's
+// additions) in order; `kept`: the text could not keep its lines and is returned as it was
+static void wrap_ok(const char* in, int kept, const Widths* font = nullptr) {
+    int n = 0, k = -1;
+    const std::u16string before = enc(in), after = add_dpad(before, &n, &k, font);
     int budget = 0;
-    for (const Line& l : split_lines(before)) budget = std::max(budget, line_width(l));
-    bool ok = n > 0 && g == grow && words_only(after) == words_only(add_dpad_lists(before, nullptr));
-    for (const Line& l : split_lines(after)) ok &= !has_dpad(l) || line_width(l) <= budget;
-    std::printf("%s %s\n   -> %s (grown %d)\n", ok ? "ok  " : "FAIL", in, dec(after).c_str(), g);
+    for (const Line& l : split_lines(before)) budget = std::max(budget, line_width(l, font));
+    if (font) budget = std::max(budget, kBoxUnits);
+    bool ok = k == kept && split_lines(after).size() <= split_lines(before).size();
+    if (kept) ok &= n == 0 && after == before;
+    else ok &= n > 0 && words_only(after) == words_only(add_dpad_lists(before, nullptr));
+    for (const Line& l : split_lines(after)) ok &= !has_dpad(l) || line_width(l, font) <= budget;
+    std::printf("%s %s\n   -> %s (kept %d)\n", ok ? "ok  " : "FAIL", in, dec(after).c_str(), k);
+    if (!ok) fails++;
+}
+// a made-up font for the checks: big-endian FFNT, glyphs 0 'A' (advance 20) and 1 'B' (advance 30), CMAP method 0
+static void font_ok() {
+    std::vector<uint8_t> f(0x14 + 0x20 + 0x16 + 0x18, 0);
+    auto be16 = [&](size_t at, uint32_t v) { f[at] = uint8_t(v >> 8), f[at + 1] = uint8_t(v); };
+    auto be32 = [&](size_t at, uint32_t v) { be16(at, v >> 16), be16(at + 2, v & 0xFFFF); };
+    const size_t finf = 0x14, cwdh = finf + 0x20, cmap = cwdh + 0x16;
+    std::memcpy(&f[0], "FFNT", 4), f[4] = 0xFE, f[5] = 0xFF, be16(6, 0x14);
+    std::memcpy(&f[finf], "FINF", 4), be32(finf + 4, 0x20), be32(finf + 0x18, uint32_t(cwdh + 8)), be32(finf + 0x1C, uint32_t(cmap + 8));
+    std::memcpy(&f[cwdh], "CWDH", 4), be32(cwdh + 4, 0x16), be16(cwdh + 8, 0), be16(cwdh + 10, 1), be32(cwdh + 12, 0);
+    f[cwdh + 16] = 0, f[cwdh + 17] = 18, f[cwdh + 18] = 20, f[cwdh + 19] = 1, f[cwdh + 20] = 28, f[cwdh + 21] = 30;
+    std::memcpy(&f[cmap], "CMAP", 4), be32(cmap + 4, 0x18), be16(cmap + 8, 'A'), be16(cmap + 10, 'B'), be16(cmap + 12, 0);
+    be32(cmap + 16, 0), be16(cmap + 20, 0);
+    Widths w;
+    const bool ok = mods::font_widths::parse(f.data(), f.size(), w) && w.of(u'A') == 20 && w.of(u'B') == 30 && w.advance.size() == 2;
+    std::printf("%s font_widths::parse on a made-up font\n", ok ? "ok  " : "FAIL");
     if (!ok) fails++;
 }
 static bool g_wrap = false;  // the whole pass (lists and re-wrap), else the lists alone
@@ -100,12 +122,12 @@ int main(int argc, char** argv) {
             std::string id;
             if (const size_t tab = line.find('\t'); tab != std::string::npos) id = line.substr(0, tab), line = line.substr(tab + 1);
             int n = 0, g = 0;
-            const std::u16string in = enc(line), out = add_dpad(in, &n, &g);
+            const std::u16string in = enc(line), out = add_dpad(in, &n, &g);  // (g: kept as the game's)
             if (!n) { std::printf("=\n"); continue; }
             int budget = 0, widest = 0;
             for (const Line& l : split_lines(in)) budget = std::max(budget, line_width(l));
             for (const Line& l : split_lines(out)) widest = std::max(widest, line_width(l));
-            std::printf("%s%s%s budget %d widest %d lines %zu->%zu: %s\n", id.c_str(), id.empty() ? "" : " ", g ? "GROWN" : "same",
+            std::printf("%s%s%s budget %d widest %d lines %zu->%zu: %s\n", id.c_str(), id.empty() ? "" : " ", g ? "KEPT" : "same",
                         budget, widest, split_lines(in).size(), split_lines(out).size(), dec(out).c_str());
         }
         return 0;
@@ -133,9 +155,18 @@ int main(int argc, char** argv) {
     g_wrap = true;
     wrap_ok("Set it to {3.6:}, {3.5:}, or {3.4:}, and use it by\\npressing it.\\n\\nNext page here.", 0);
     wrap_ok("Short line\\nthen {3.6:}, {3.5:}, or {3.4:} now.", 0);
-    // Round 7 (the owner): the Skull Hammer's Info, every line full: one more line, broken between words
-    wrap_ok("Set this mightiest of mallets to and use it\\nwith {3.6:}, {3.5:}, or {0.3:0000}{3.4:}{0.3:ffff}. It can smash objects and\\n"
-            "break through barriers. Strike the ground\\nwith it to stun enemies with a shock wave.", 1);
+    // Round 8 (the owner): an Info text of four full lines (made up here, shaped like the Skull Hammer's: a list on the
+    // second line). By the estimate alone (no font) it keeps the game's text rather than take a fifth line; with a
+    // font (here every letter 20 units, a space 12, near the game's message font: its lower-case letters are 10 to 32,
+    // most 20 to 23) the words fit in its four lines within the box
+    const char* hammer = "Hold this heavy tool of old and swing it\\nwith {3.6:}, {3.5:}, or {0.3:0000}{3.4:}{0.3:ffff}. It breaks crates "
+                         "and\\nflattens wooden pegs. Bring it down hard\\nto knock nearby foes off their feet at once.";
+    wrap_ok(hammer, 1);
+    Widths even;
+    for (char16_t u = 0x21; u < 0x250; u++) even.advance[u] = 20;
+    even.advance[u' '] = 12, even.fallback = 20;
+    wrap_ok(hammer, 0, &even);
+    font_ok();
     if (fails) return std::printf("dpad_wording_test: %d failed\n", fails), 1;
     std::printf("dpad_wording_test: all passed\n");
     return 0;
