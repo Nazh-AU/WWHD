@@ -513,7 +513,7 @@
 {"All Triforce shards", "Todos los fragmentos de la Trifuerza", "Todos os fragmentos da Triforce",
  "Tutti i frammenti della Triforza",
  "Alle Triforce-Fragmente",
- "Tous les fragments de la Triforce"},
+ "Les 8 fragments de Triforce"},
 {"Map, compass, boss key", "Mapa, brújula, llave del jefe", "Mapa, bússola, chave do chefe",
  "Mappa, bussola, chiave del boss",
  "Karte, Kompass, Master-Schlüssel",
