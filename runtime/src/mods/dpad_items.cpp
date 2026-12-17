@@ -545,8 +545,11 @@ std::atomic<bool> g_stock_smooth{true};  // (debug server: dpadsmooth 0 shows th
 float g_drag_x = 0, g_drag_y = 0;
 uint64_t g_drag_step = 0;
 // an item that can go on the d-pad: a grid cell with a key the d-pad takes (not the bags themselves)
+// (its +0xFC flag is left out: the game clears it as the lift ends and the drag goes on, finishFloatSelection 0263198C,
+// and the first drag's Float went out after 28 steps with the game's still pulsing: ZeldaSW2 17 Dec r8j_session.log
+// 1551-1720; the drag shows while R's Float window does)
 bool dpad_cell(uint32_t cell) {
-    if (!guest(cell, 0x100) || !ld8(cell + 0xFC)) return false;
+    if (!guest(cell, 0x100)) return false;
     const uint8_t key = uint8_t(ld32(cell + 0xF4));
     return key != kNone && key != 0x04 && key != 0x0B && key != 0x12 && key_offset(key) >= 0;
 }
