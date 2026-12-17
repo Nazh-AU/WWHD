@@ -103,12 +103,12 @@ void overlay_renderer_init() {
 }
 
 // into the bound render target (the swapchain image), ww x wh pixels, top-left origin like ImGui
-void overlay_draw(ImDrawData* d, int ww, int wh, const DkImage& target, const DkImageView& depth) {
+void overlay_draw(ImDrawData* d, int ww, int wh, const DkImage& target, const DkImageView& depth, OverlayLayer layer) {
     if (!d || d->DisplaySize.x <= 0 || d->DisplaySize.y <= 0) return;
     const DkShader* vs = shader(kImguiVs);
     const DkShader* fs = shader(kImguiFs);
     if (!vs || !fs) return;
-    if (d->Textures)
+    if (d->Textures && layer != OverlayLayer::AllButMods)  // (that layer comes second: done with the first)
         for (ImTextureData* tex : *d->Textures)
             if (tex->Status != ImTextureStatus_OK) update_texture(tex);
     if (d->TotalVtxCount <= 0) return;
@@ -181,8 +181,14 @@ void overlay_draw(ImDrawData* d, int ww, int wh, const DkImage& target, const Dk
         dkCmdBufBindRenderTargets(R.cmd, colors, 1, &depth);
     };
     int vtxBase = 0, idxBase = 0;
+    bool mods = false;  // between the mods' layer markers
     for (const ImDrawList* l : d->CmdLists) {
         for (const ImDrawCmd& c : l->CmdBuffer) {
+            if (c.UserCallback == overlay::guesthud::layer_callback) {
+                mods = c.UserCallbackData != nullptr;
+                continue;
+            }
+            if (layer != OverlayLayer::All && mods != (layer == OverlayLayer::Mods)) continue;
             if (c.UserCallback) {
                 // (this fork, 17 Dec 2026) the HUD's blend marker (overlay/guest_hud.cpp): additive pictures add their
                 // light (the D-pad items glow), as the Vulkan backend does; before, they were drawn as alpha

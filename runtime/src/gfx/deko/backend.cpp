@@ -17,6 +17,7 @@ extern "C" char* fake_heap_end;  // libnx: the end of the heap malloc grows into
 #include "render_prof.h"
 #include "dk_shaders.h"
 #include "dk_surfaces.h"
+#include "overlay/guest_hud.h"
 #include "dk_sync.h"
 #include "hd2d.h"  // (hd-textures) its status line
 #include "frame_pacing.h"  // (this fork, #23) vblank statistics and pacing modes
@@ -384,6 +385,11 @@ void load_shaders() {
 }
 
 ImageAlloc g_swapMem[kSwapImages], g_depthMem;
+// (this fork, 18 Dec 2026) the picture with the mods' drawings in it, before the picture adjustments: made at the first
+// present that needs it (graded_present), again after a new window size
+DkImage g_gradedImage;
+ImageAlloc g_gradedMem;
+bool g_gradedMade = false;
 
 void init_image(DkImage& image, ImageAlloc& mem, DkImageFormat format, uint32_t flags, const char* what) {
     DkImageLayoutMaker m;
@@ -447,6 +453,7 @@ void resize_window(uint32_t w, uint32_t h, uint64_t frame) {
     g_swapchain = nullptr;
     for (uint32_t i = 0; i < kSwapImages; i++) image_free_later(g_swapMem[i]);
     image_free_later(g_depthMem);
+    if (g_gradedMade) image_free_later(g_gradedMem), g_gradedMade = false;
     g_winW = w;
     g_winH = h;
     init_swapchain();
@@ -721,7 +728,8 @@ bool unorm_picture(const Surface& s) {
     }
 }
 // `corner`: the picture in the window's bottom right corner, a third of its width (the GamePad picture-in-picture)
-bool draw_picture(const PresentSource& src, bool capture, bool corner = false) {
+// `plain`: without the adjustments and Night mode, which graded_present applies afterwards
+bool draw_picture(const PresentSource& src, bool capture, bool corner = false, bool plain = false) {
     if (!g_presentOk || !src.surface || !src.width || !src.height) return false;
     commit_descriptors();  // present_source wrote the picture's view into kPresentImageId
     const float a = float(src.width) / float(src.height);
@@ -749,6 +757,7 @@ bool draw_picture(const PresentSource& src, bool capture, bool corner = false) {
     const int night = !capture && g_nightOn.load(std::memory_order_relaxed) ? g_nightStrength.load(std::memory_order_relaxed) : 0;
     PresentUbo p{{g.exposure, g.contrast, g.saturation, g.gamma}, {encode ? 1 : 0, src.srgb ? 1 : 0, 0, night},
                  {g.vibrance, 0, 0, 0}};
+    if (plain) p.grade[0] = p.grade[1] = p.grade[2] = p.grade[3] = 1, p.grade2[0] = 0, p.encode[3] = 0;
     memcpy(u.cpu, &p, sizeof p);
     static int encoded = -1;
     if (!pad && int(encode) * 2 + int(src.srgb) != encoded) {
@@ -773,6 +782,50 @@ bool draw_picture(const PresentSource& src, bool capture, bool corner = false) {
         LOG("[dk] capture frame %llu: presented %s (image %ux%u, descriptor %u) at %d,%d %dx%d", (unsigned long long)R.frame + 1,
             trace_name(src.surface).c_str(), src.pw, src.ph, src.imageId, x, y, w, h);
     return true;
+}
+
+// (this fork, 18 Dec 2026, the owner: "the d-pad boxes are a different colour from Y / X / R") The picture adjustments and
+// Night mode were applied to the game's picture only, and the mods' drawings (the d-pad items' boxes, Quick songs, the
+// stamina wheels) went over it in their plain colours. With any of them on, the game's picture goes plain into an image
+// of the window's size, the mods' drawings over it, and this pass takes the result to the window with the adjustments.
+// The port's own menu stays as it is, drawn after it. Nothing adjusted: no extra pass.
+bool adjusted(bool capture) {
+    const gfxsw::PictureGrade g = picture_grade();
+    return g.exposure != 1 || g.contrast != 1 || g.saturation != 1 || g.gamma != 1 || g.vibrance > 0 ||
+           (!capture && g_nightOn.load(std::memory_order_relaxed));
+}
+bool graded_image_ready() {
+    if (g_gradedMade) return true;
+    init_image(g_gradedImage, g_gradedMem, DkImageFormat_RGBA8_Unorm, DkImageFlags_UsageRender | DkImageFlags_HwCompression,
+               "picture before the adjustments (RGBA8)");
+    DkImageView view;
+    dkImageViewDefaults(&view, &g_gradedImage);
+    image_descriptor_write(kGradedImageId, view);
+    return g_gradedMade = true;
+}
+void graded_present(bool capture) {
+    StreamAlloc u = stream_alloc(256, DK_UNIFORM_BUF_ALIGNMENT);
+    if (!u) return;
+    const gfxsw::PictureGrade g = picture_grade();
+    const bool encode = R.tvSrgb.load(std::memory_order_relaxed);
+    const int night = !capture && g_nightOn.load(std::memory_order_relaxed) ? g_nightStrength.load(std::memory_order_relaxed) : 0;
+    // the image holds display values; the exposure goes on before the sRGB encoding, as in draw_picture (grade2.y)
+    const PresentUbo p{{g.exposure, g.contrast, g.saturation, g.gamma}, {encode ? 1 : 0, 0, 0, night},
+                       {g.vibrance, encode ? 1.0f : 0.0f, 0, 0}};
+    memcpy(u.cpu, &p, sizeof p);
+    commit_descriptors();
+    dkCmdBufBarrier(R.cmd, DkBarrier_Fragments, DkInvalidateFlags_Image);
+    bind_pass_state(false, false);
+    set_view(0, 0, g_winW, g_winH);
+    const DkShader* sh[] = {&g_presentShaders[0], &g_presentShaders[1]};
+    dkCmdBufBindShaders(R.cmd, DkStageFlag_GraphicsMask, sh, 2);
+    const DkBufExtents ubo = {u.gpu, 256};
+    dkCmdBufBindUniformBuffers(R.cmd, DkStage_Fragment, 0, &ubo, 1);
+    const DkResHandle tex = dkMakeTextureHandle(kGradedImageId, kPresentNearestSamplerId);
+    dkCmdBufBindTextures(R.cmd, DkStage_Fragment, 0, &tex, 1);
+    dkCmdBufBindVtxAttribState(R.cmd, nullptr, 0);
+    dkCmdBufBindVtxBufferState(R.cmd, nullptr, 0);
+    dkCmdBufDraw(R.cmd, DkPrimitive_Triangles, 3, 1, 0, 0);
 }
 
 // The clocks the console runs at (CPU, GPU, memory), as the OpenGL renderer reports them: clkrst
@@ -2185,7 +2238,11 @@ void present() {
     DkImageView color, depth;
     dkImageViewDefaults(&color, &g_swapImages[slot]);
     dkImageViewDefaults(&depth, &g_depth);
-    const DkImageView* colors[] = {&color};
+    // (this fork) the mods' drawings adjusted with the game's picture (graded_present)
+    const bool graded = g_presentOk && overlay::guesthud::active() && adjusted(capture) && graded_image_ready();
+    DkImageView plain;
+    if (graded) dkImageViewDefaults(&plain, &g_gradedImage);
+    const DkImageView* colors[] = {graded ? &plain : &color};
     dkCmdBufBindRenderTargets(R.cmd, colors, 1, &depth);
     set_view(0, 0, g_winW, g_winH);
     dkCmdBufClearColorFloat(R.cmd, 0, DkColorMask_RGBA, 0.0f, 0.0f, 0.0f, 1.0f);  // the bars, or no picture yet
@@ -2201,16 +2258,16 @@ void present() {
     }
     if (!pad.surface) g_padRect[2] = 0;
     Surface* shownPicture = nullptr;  // (this fork, #67) what the window shows: hashed by a lockstep run
-    if (pad.surface && draw_picture(pad, capture)) {
+    if (pad.surface && draw_picture(pad, capture, false, graded)) {
         shownPicture = pad.surface;
-    } else if (draw_picture(src, capture)) {
+    } else if (draw_picture(src, capture, false, graded)) {
         shownPicture = src.surface;
         if (shown != 1) LOG("[dk] frame %llu: presenting the game's TV picture", (unsigned long long)frame);
         shown = 1;
         // the GamePad picture in the corner, over the TV's (its touch area: g_padRect, set by draw_picture)
         static int pipShown = -1;
         const PresentSource corner = g_gamepadPip.load(std::memory_order_relaxed) ? gamepad_source() : PresentSource{};
-        const bool pip = corner.surface && draw_picture(corner, capture, true);
+        const bool pip = corner.surface && draw_picture(corner, capture, true, graded);
         if (int(pip) != pipShown) {
             pipShown = pip;
             LOG("[dk] frame %llu: GamePad picture in the corner %s", (unsigned long long)frame, pip ? "shown" : "not shown");
@@ -2228,10 +2285,17 @@ void present() {
     S.scanSrc = nullptr;
     if (S.tvSource) S.tvSource->hudFull = false;
     if (S.drcSource) S.drcSource->hudFull = false;
+    ImDrawData* const ui = overlay::frame(float(g_winW), float(g_winH), overlay_renderer_init);
+    if (graded) {
+        if (ui) overlay_draw(ui, int(g_winW), int(g_winH), g_gradedImage, depth, OverlayLayer::Mods);
+        const DkImageView* window[] = {&color};
+        dkCmdBufBindRenderTargets(R.cmd, window, 1, &depth);
+        graded_present(capture);
+    }
     draw_fps();
     // the settings overlay (Minus held, overlay/overlay.h), over the picture and the FPS counter
     // (the window's real size: the UI grows with it, overlay.cpp)
-    if (ImDrawData* ui = overlay::frame(float(g_winW), float(g_winH), overlay_renderer_init)) overlay_draw(ui, int(g_winW), int(g_winH), g_swapImages[slot], depth);
+    if (ui) overlay_draw(ui, int(g_winW), int(g_winH), g_swapImages[slot], depth, graded ? OverlayLayer::AllButMods : OverlayLayer::All);
     gpuPasses.frame_end();
     frame_pacing::on_present(R.cmd, frame);  // (this fork, #23) the GPU writes the frame number when done
     frame_end();

@@ -200,7 +200,9 @@ void begin_commands();
 // ---- the settings overlay's renderer (overlay_dk.cpp), inside the present pass
 void overlay_renderer_init();
 // target: the image bound as the render target, with depth its depth view (bound again for the linear-light pictures)
-void overlay_draw(ImDrawData* d, int ww, int wh, const DkImage& target, const DkImageView& depth);
+// layer: all of it, only the mods' drawings over the game's picture (overlay/guest_hud.cpp), or all but them
+enum class OverlayLayer { All, Mods, AllButMods };
+void overlay_draw(ImDrawData* d, int ww, int wh, const DkImage& target, const DkImageView& depth, OverlayLayer layer = OverlayLayer::All);
 
 // ---- the renderer's own shaders (embedded DKSH, backend.cpp)
 // kDepthOnlyFs: an empty pixel shader for the game's depth-only draws (draw.cpp, WWHD_DK_DEPTH_ONLY)

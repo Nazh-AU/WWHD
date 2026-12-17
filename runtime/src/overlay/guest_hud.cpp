@@ -64,6 +64,7 @@ void draw(const std::vector<std::shared_ptr<const List>>& lists,ImDrawList* outp
 }
 }
 void blend_callback(const ImDrawList*,const ImDrawCmd*) {}
+void layer_callback(const ImDrawList*,const ImDrawCmd*) {}
 bool image_texture(uint64_t id) {
     if(id==uint64_t(ImTextureID_Invalid))return false;
     if(file_select_quit::image_texture(id))return true;
@@ -118,8 +119,12 @@ void frame() {
     // Presentation regions are physical pixels; ImGui vertices use logical points.
     float sx=io.DisplayFramebufferScale.x>0?io.DisplayFramebufferScale.x:1;
     float sy=io.DisplayFramebufferScale.y>0?io.DisplayFramebufferScale.y:1;
-    if(tv_visible)draw(tv,ImGui::GetBackgroundDrawList(ImGui::GetMainViewport()),tv_width>0?tv_width/sx:io.DisplaySize.x,
-        tv_height>0?tv_height/sy:io.DisplaySize.y,tv_x/sx,tv_y/sy);
+    if(tv_visible) {
+        auto* output=ImGui::GetBackgroundDrawList(ImGui::GetMainViewport());
+        output->AddCallback(layer_callback,reinterpret_cast<void*>(uintptr_t(1)));
+        draw(tv,output,tv_width>0?tv_width/sx:io.DisplaySize.x,tv_height>0?tv_height/sy:io.DisplaySize.y,tv_x/sx,tv_y/sy);
+        output->AddCallback(layer_callback,nullptr);
+    }
     if(!gamepad)gamepad=std::make_unique<ImDrawList>(ImGui::GetDrawListSharedData());
     gamepad->_ResetForNewFrame();
     gamepad->PushTexture(ImGui::GetIO().Fonts->TexRef);

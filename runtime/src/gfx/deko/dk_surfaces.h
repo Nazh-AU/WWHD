@@ -67,9 +67,10 @@ void convert_row(Convert c, const uint8_t* src, uint8_t* dst, uint32_t count);
 // and nearest, clamped). The rest belong to this lane, which allocates and recycles them; nobody else writes
 // descriptors there.
 // Images 65-127: the overlay's textures again as sRGB views (its linear-light pictures).
-constexpr uint32_t kReservedImageIds = 128, kReservedSamplerIds = 16;
+// Image 128: the picture with the mods' drawings, before the picture adjustments (backend.cpp, the graded present).
+constexpr uint32_t kReservedImageIds = 129, kReservedSamplerIds = 16;
 constexpr uint32_t kPresentImageId = 0, kPresentLinearSamplerId = 1, kPresentNearestSamplerId = 2;
-constexpr uint32_t kGamepadImageId = 64;
+constexpr uint32_t kGamepadImageId = 64, kGradedImageId = 128;
 // a free image descriptor slot; fatal() naming the count when the 8192 slots are used up
 uint32_t image_descriptor_alloc();
 // records the descriptor of view into slot id (dkCmdBufPushData); visible after commit_descriptors()
