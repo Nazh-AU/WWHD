@@ -331,6 +331,7 @@ std::atomic<float> g_strip_down{17};
 // and the Switch windows are its siblings (IconSlideArea_00.bflyt), so they stayed 17 units up. The root moves all.
 std::atomic<uint32_t> g_strip_pane[2] = {};
 Seen g_rfloat;            // (Round 8) R's Float window (W_RDropSlideFloat_00): shown and pulsing while an item is held
+Seen g_yfloat, g_xfloat;  // (Round 9) Y's and X's (W_YDropSlideFloat_00, W_XDropSlideFloat_00)
 Seen g_item_mask;         // (Round 8) the shade over the Items page while an item's Info is open (MenuItem_00 P_ItemMask_00)
 Seen g_bag_mask;          //           and while a bag is open (P_BagItemMask_00); logged, see menu_boxes
 std::atomic<uint32_t> g_drag_cell{0};  // the grid cell being dragged (moveDragSelection's this)
@@ -564,10 +565,17 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
     art_handles();
     const uint64_t now = step();
     const size_t first_cmd = o.cmds.size(), first_text = o.texts.size();
-    Seen rfloat, item_mask, bag_mask;
+    Seen rfloat, yfloat, xfloat, item_mask, bag_mask;
     {
         std::lock_guard lk(g_seen_mu);
-        rfloat = g_rfloat, item_mask = g_item_mask, bag_mask = g_bag_mask;
+        rfloat = g_rfloat, yfloat = g_yfloat, xfloat = g_xfloat, item_mask = g_item_mask, bag_mask = g_bag_mask;
+    }
+    if (log_on() && g_drag_step + 1 >= now) {  // (diagnostics, round 9: the game's three Float windows during a drag)
+        static std::string last;
+        char line[160];
+        auto a = [](const Seen& v) { return fresh(v) ? int(v.own * v.fade * 255 + 0.5f) / 10 * 10 : -1; };
+        snprintf(line, sizeof line, "Y %d X %d R %d; finger (%.0f, %.0f)", a(yfloat), a(xfloat), a(rfloat), g_drag_x, g_drag_y);
+        if (last != line) last = line, LOG("[dpad-items] diag floats: %s", line);
     }
     // Round 8 (the owner: "while I'm holding an item, Y / X / R show an animated glow anticipating the drop, then go solid
     // when I'm over them. The d-pad boxes should do exactly the same, in blue"): the game's Float window on its boxes
@@ -1169,6 +1177,8 @@ bool dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
         record(g_rfloat, false);
         return false;
     }
+    if (n[0] == 'W' && n[2] == 'Y' && !std::strncmp(n, "W_YDropSlideFloat_00", 24)) return record(g_yfloat, false), false;
+    if (n[0] == 'W' && n[2] == 'X' && !std::strncmp(n, "W_XDropSlideFloat_00", 24)) return record(g_xfloat, false), false;
     if (n[0] == 'C') {
         if (!std::strncmp(n, "CrossKeyBtn_00", 24)) kind = 0;
     } else if (n[0] == 'P' && n[2] == 'B') {

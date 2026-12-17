@@ -177,8 +177,8 @@ uint32_t apply_rules(const Rule* rules, size_t count, uint32_t* built, bool* bad
     }
     return 0;
 }
-// texts the d-pad pass leaves alone (length, fingerprint): the bags' "press Y, X, or R to see what's inside" (the
-// d-pad alone moves the cursor there) and a story line, in the USA game's three languages
+// texts the d-pad pass leaves alone (length, fingerprint): a story line, in the USA game's three languages (the bags'
+// "press Y, X, or R to see what's inside" were here until round 9)
 struct Skip { uint32_t units, fnv; };
 const Skip kDpadSkip[] = {
 #include "dpad_wording_skip.inc"
