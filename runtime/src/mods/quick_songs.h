@@ -48,7 +48,11 @@ inline constexpr uint8_t kGameRows[kSongs][7] = {
     {6, 1, 1, 3, 2, 4, 2},           // Wind God's Aria: up, up, down, right, left, right (6/4)
     {3, 2, 4, 3, 0xFF, 0xFF, 0xFF},  // Song of Passing: right, left, down (3/4)
 };
-// English names (the game's own, message.msbt 00457..00462); the menu translates them (menu_i18n_mods.inc)
+// The names in the list are the game's own, read at run time from the player's message.msbt in the language the game
+// shows (quick_songs.cpp; nothing of the game's text ships): each melody's label there (the labels' order is not the
+// melodies': 00459 is the Song of Passing). The English names below are for the log, and for the list only if the
+// player's file cannot be read.
+inline constexpr const char* kNameLabels[kSongs] = {"00457", "00458", "00460", "00461", "00462", "00459"};
 inline constexpr const char* kNames[kSongs] = {"Wind's Requiem",  "Ballad of Gales", "Command Melody",
                                                "Earth God's Lyric", "Wind God's Aria", "Song of Passing"};
 

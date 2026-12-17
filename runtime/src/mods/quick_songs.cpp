@@ -21,11 +21,14 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "game_layouts.h"
 #include "guest_addr.h"
 #include "guest_hud.h"
 #include "mods.h"
+#include "msbt_text.h"
 #include "runtime.h"
 #include "../input.h"
 #include "../menu_i18n.h"
@@ -129,7 +132,45 @@ bool g_drawn = false;
 const auto g_t0 = std::chrono::steady_clock::now();
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - g_t0).count(); }
 
-const char* name_of(int entry) { return menu_i18n::tr(entry == kByHand ? "Conduct by hand" : kNames[entry]); }
+// The songs' names in the game's language, from the player's message.msbt (kNameLabels), read once on a thread from
+// the first frame with the mod on (the game's 2D pack opens at start: it waits for it). Until then, or if the file
+// cannot be read, the English names.
+std::atomic<int> g_names_state{0};  // 0 not read, 1 reading, 2 read, 3 not readable
+std::string g_game_names[kSongs];   // (written before the state turns 2)
+void read_names() {
+    int expected = 0;
+    if (!g_names_state.compare_exchange_strong(expected, 1)) return;
+    std::thread([] {
+        game_layouts::Bytes bytes;
+        std::string error;
+        bool read = false;
+        for (int tries = 0; tries < 300; tries++) {  // up to 5 minutes
+            error.clear();
+            read = game_layouts::file("message_msbt", "message.msbt", bytes, error);
+            if (read || error != "the game's 2D pack is not open yet") break;
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+        const auto texts = read ? msbt::texts(bytes) : std::map<std::string, std::string>{};
+        int found = 0;
+        for (int i = 0; i < kSongs; i++) {
+            const auto it = texts.find(kNameLabels[i]);
+            if (it != texts.end() && !it->second.empty() && it->second.size() < 64) g_game_names[i] = it->second, found++;
+        }
+        if (found == kSongs) {
+            g_names_state.store(2, std::memory_order_release);
+            LOG("[quick-songs] the songs' names from the game's message.msbt (the first: %s)", g_game_names[0].c_str());
+        } else {
+            g_names_state.store(3, std::memory_order_release);
+            LOG("[quick-songs] the songs' names can't be read from the game (%s): English names",
+                read ? "labels missing" : error.c_str());
+        }
+    }).detach();
+}
+const char* name_of(int entry) {
+    if (entry == kByHand) return menu_i18n::tr("Conduct by hand");
+    if (g_names_state.load(std::memory_order_acquire) == 2) return g_game_names[entry].c_str();
+    return kNames[entry];
+}
 
 void close_for_this_raise(const char* why) {
     g_open = false;
@@ -306,6 +347,7 @@ void quick_songs_pad(input::PadState& p, bool repeat) {
 
 // ---- the frame boundary (game thread, interp.cpp) ----
 void quick_songs_service() {
+    if (g_on.load(std::memory_order_relaxed)) read_names();
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_open || g_feeder.active()) {
         draw_locked();
