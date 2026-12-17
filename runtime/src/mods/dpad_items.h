@@ -84,9 +84,10 @@ inline bool parse(const std::string& t, Keys& s) {
     return true;
 }
 
-// Put `key` on direction `dir`. `xyr`: the save's X / Y / R keys. An item lives on one button: the same key on
-// another direction takes this direction's old key; on X, Y or R, that button takes it (returned so the caller
-// writes the save and the play copy). kNone clears the direction.
+// Put `key` on direction `dir`. `xyr`: the save's X / Y / R keys. An item lives on one button: the button it came
+// from is left empty (Round 7, the owner: "leave the button it came from BLANK, instead of filling it with the other
+// button's item", for all seven buttons): another direction with the same key loses it; on X, Y or R, that button is
+// emptied (returned so the caller writes the save and the play copy). kNone clears the direction.
 struct Swap {
     int button = -1;          // X / Y / R (0..2) that takes `key_for_button`, -1 none
     uint8_t key_for_button = kNone;
@@ -101,11 +102,11 @@ inline Swap assign(Keys& s, int dir, uint8_t key, const uint8_t xyr[3]) {
     }
     if (key == old) return out;
     for (int d = 0; d < kDirs; d++)
-        if (d != dir && s.k[d] == key) s.k[d] = old;
+        if (d != dir && s.k[d] == key) s.k[d] = kNone;
     for (int b = 0; b < 3; b++)
         if (xyr[b] == key) {
             out.button = b;
-            out.key_for_button = old;
+            out.key_for_button = kNone;
             break;
         }
     s.k[dir] = key;

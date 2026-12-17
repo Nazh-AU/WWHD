@@ -610,6 +610,7 @@ extern "C" void hook_02877100(Cpu* c) {
     uint32_t pane = c->r[3];
     if (screen_mode::hidden_pane(pane)) return;  // (with its children)
     if (mods::dpad_items_hide_pane(pane)) return;  // (this fork) the floating icon while ours flies (dpad_items.cpp)
+    if (button_glyphs::hide_guide_x(pane)) return;  // (this fork) the sea chart guide's greyed X (D-pad items, round 7)
     if(guestmods::maphud::hide_pane(pane))return;
     static const uint64_t trace_frame = getenv("WWHD_ASPECT_TRACE_FRAME") ? strtoull(getenv("WWHD_ASPECT_TRACE_FRAME"), nullptr, 10) : 0;
     if (trace_frame && game_frame() == trace_frame) {
@@ -645,7 +646,12 @@ extern "C" void hook_02877100(Cpu* c) {
             if (root != pane && root_on_tv(root)) return;
         }
     }
-    mods::dpad_items_pane(pane, [](uint32_t root) { return root_on_tv(root); });  // (this fork) D-pad items: where the HUD's d-pad and the Items screen's R box are
+    if (mods::dpad_items_pane(pane, [](uint32_t root) { return root_on_tv(root); })) return;  // (this fork) D-pad items: where the HUD's d-pad and the Items screen's R box are; true: not drawn
+    // (this fork, D-pad items round 7) the X / Y / R boxes' glow windows drawn yellow: their vertex colours held for this
+    // draw only (released when the hook returns, after the draw below)
+    std::vector<shared_patch::Held> recoloured;
+    mods::dpad_items_recolour(pane, recoloured);
+    struct Release { std::vector<shared_patch::Held>& held; ~Release() { shared_patch::release(held); } } release{recoloured};
     if (original()) {
         // (issue #58) a layout's root: the game begins its HUD / 2D layer in the target bound now, where deko3d's
         // edge smoothing runs (OP_LAYOUT_ROOT below says the same at other aspects). Only for a renderer that wants

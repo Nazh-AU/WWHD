@@ -51,16 +51,16 @@ void test_assign() {
     Keys s;
     Swap w = assign(s, 0, 7, xyr);
     assert(s.k[0] == 7 && w.button < 0);
-    // the same key on another direction: that one takes this one's old key
+    // the same key on another direction: that one is left empty (Round 7)
     w = assign(s, 1, 9, xyr);
     w = assign(s, 1, 7, xyr);
-    assert(s.k[1] == 7 && s.k[0] == 9 && w.button < 0);
-    // a key on Y: Y takes the direction's old key (here: 7 leaves down, which had none)
+    assert(s.k[1] == 7 && s.k[0] == kNone && w.button < 0);
+    // a key on Y: Y is left empty
     w = assign(s, 2, 2, xyr);
     assert(s.k[2] == 2 && w.button == 1 && w.key_for_button == kNone);
-    // and with an old key: R takes it
+    // and with an old key on the direction: R is left empty all the same (the old key goes off the d-pad)
     w = assign(s, 2, 3, xyr);
-    assert(s.k[2] == 3 && w.button == 2 && w.key_for_button == 2);
+    assert(s.k[2] == 3 && w.button == 2 && w.key_for_button == kNone);
     // the same key again: nothing
     w = assign(s, 2, 3, xyr);
     assert(s.k[2] == 3 && w.button < 0);

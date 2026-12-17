@@ -63,6 +63,23 @@ static std::string dec(const std::u16string& t) {
 }
 
 static int fails = 0;
+static std::string words_only(const std::u16string& t) {  // the text's words and icons, one space between
+    std::string out;
+    for (const Line& w : words_of(split_lines(t), 0, split_lines(t).size())) out += dec(w) + " ";
+    return out;
+}
+// the wrap's rules on a text: no line of a changed paragraph wider than the widest before; the words kept (with the
+// list's additions) in order; `grow` paragraphs grown by a line
+static void wrap_ok(const char* in, int grow) {
+    int n = 0, g = -1;
+    const std::u16string before = enc(in), after = add_dpad(before, &n, &g);
+    int budget = 0;
+    for (const Line& l : split_lines(before)) budget = std::max(budget, line_width(l));
+    bool ok = n > 0 && g == grow && words_only(after) == words_only(add_dpad_lists(before, nullptr));
+    for (const Line& l : split_lines(after)) ok &= !has_dpad(l) || line_width(l) <= budget;
+    std::printf("%s %s\n   -> %s (grown %d)\n", ok ? "ok  " : "FAIL", in, dec(after).c_str(), g);
+    if (!ok) fails++;
+}
 static bool g_wrap = false;  // the whole pass (lists and re-wrap), else the lists alone
 static void check(const char* in, const char* want, int lists) {
     int n = -1;
@@ -79,9 +96,17 @@ int main(int argc, char** argv) {
         std::string line;
         while (std::getline(f, line)) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
-            int n = 0;
-            const std::u16string out = add_dpad(enc(line), &n);
-            std::printf("%s\n", n ? dec(out).c_str() : "=");
+            // "id<TAB>text" or the text alone; changed texts print with the lines' widths against the budget
+            std::string id;
+            if (const size_t tab = line.find('\t'); tab != std::string::npos) id = line.substr(0, tab), line = line.substr(tab + 1);
+            int n = 0, g = 0;
+            const std::u16string in = enc(line), out = add_dpad(in, &n, &g);
+            if (!n) { std::printf("=\n"); continue; }
+            int budget = 0, widest = 0;
+            for (const Line& l : split_lines(in)) budget = std::max(budget, line_width(l));
+            for (const Line& l : split_lines(out)) widest = std::max(widest, line_width(l));
+            std::printf("%s%s%s budget %d widest %d lines %zu->%zu: %s\n", id.c_str(), id.empty() ? "" : " ", g ? "GROWN" : "same",
+                        budget, widest, split_lines(in).size(), split_lines(out).size(), dec(out).c_str());
         }
         return 0;
     }
@@ -103,15 +128,14 @@ int main(int argc, char** argv) {
     check("{3.6:}, {3.5:}, {3.4:}, or {3.34:}", "{3.6:}, {3.5:}, {3.4:}, or {3.34:}", 0);
     check("A: {3.6:}, {3.5:}, or {3.4:}. B: {3.6:}, {3.5:} or {3.4:}.",
           "A: {3.6:}, {3.5:}, {3.4:}, or {3.34:}. B: {3.6:}, {3.5:}, {3.4:} or {3.34:}.", 2);
-    // a paragraph wrapped again in its own lines; an empty line (a page's end) stays where it is
+    // a paragraph filled again (wrap_ok: no line wider than the text's widest before, the words kept in order); an
+    // empty line (a page's end) stays where it is
     g_wrap = true;
-    check("Set it to {3.6:}, {3.5:}, or {3.4:}, and use it by\\npressing it.\\n\\nNext page here.",
-          "Set it to {3.6:}, {3.5:}, {3.4:}, or {3.34:}, and use\\nit by pressing it.\\n\\nNext page here.", 1);
-    // the last line too long: words go up where there is room, only until it fits
-    check("Short line\\nthen {3.6:}, {3.5:}, or {3.4:} now.", "Short line then\\n{3.6:}, {3.5:}, {3.4:}, or {3.34:} now.", 1);
-    // no room in the paragraph's lines: it stays long (a line is never added)
-    check("Short line here and\\nthen {3.6:}, {3.5:}, or {3.4:} now.",
-          "Short line here and\\nthen {3.6:}, {3.5:}, {3.4:}, or {3.34:} now.", 1);
+    wrap_ok("Set it to {3.6:}, {3.5:}, or {3.4:}, and use it by\\npressing it.\\n\\nNext page here.", 0);
+    wrap_ok("Short line\\nthen {3.6:}, {3.5:}, or {3.4:} now.", 0);
+    // Round 7 (the owner): the Skull Hammer's Info, every line full: one more line, broken between words
+    wrap_ok("Set this mightiest of mallets to and use it\\nwith {3.6:}, {3.5:}, or {0.3:0000}{3.4:}{0.3:ffff}. It can smash objects and\\n"
+            "break through barriers. Strike the ground\\nwith it to stun enemies with a shock wave.", 1);
     if (fails) return std::printf("dpad_wording_test: %d failed\n", fails), 1;
     std::printf("dpad_wording_test: all passed\n");
     return 0;

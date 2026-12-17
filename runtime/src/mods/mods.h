@@ -8,12 +8,14 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "move_speed.h"  // MoveMode (the run/swim speed mod's public vocabulary)
 #include "fast_forward.h"
 
 struct Cpu;
 namespace input { struct PadState; }
+namespace shared_patch { struct Held; }
 
 namespace mods {
 
@@ -227,7 +229,10 @@ void dpad_items_boomerang_release(Cpu* c);           // site 023EB548 (quick_use
 void dpad_items_service(Cpu* c);                     // frame boundary (interp.cpp): assignments, the HUD
 void dpad_items_reset();                             // a state load
 void dpad_items_quest_log_new(uint32_t log);         // initdata_to_card: Quest Log `log` (0..2) erased or new
-void dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root));
+// Pane::Draw (aspect.cpp): where the HUD's d-pad and R's box are; true: the pane is not drawn
+bool dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root));
+// Pane::Draw (aspect.cpp): the X / Y / R glow windows' colours held yellow for this draw (released by the caller)
+void dpad_items_recolour(uint32_t pane, std::vector<shared_patch::Held>& held);
 void dpad_items_pane_calc(uint32_t pane);  // (diagnostics) after a pane's matrix calculation
 bool dpad_items_log_on();                  // (diagnostics) WWHD_DPAD_ITEMS_LOG  // Pane::Draw (aspect.cpp): the HUD's d-pad, R's box
 bool dpad_items_prompts_down();                      // the menu's A / B prompts low at the right (Items tab)
@@ -238,6 +243,9 @@ void set_dpad_items_hud_layout(int layout);  // (debug server "dpadhud 0|1") A o
 void set_dpad_items_slow(int ms);            // (debug server "dpadslow MS") a pause at each pass, to film animations
 void set_dpad_items_smooth(bool on);         // (debug server "dpadsmooth 0|1") the X / Y / R flights drawn as ours
 bool dpad_items_hide_pane(uint32_t pane);    // (aspect.cpp Pane::Draw) the game's floating icon during our flight
+void set_dpad_items_strip_down(float units);  // (debug server "dpadstrip U") the X / Y / R strip's move down (layout units)
+void set_dpad_items_l_line(float dx, float dy);  // (debug server "aiml DX DY") the bow's L line moved (TV units)
+bool aim_l_prompt();  // (aim_controls.cpp) the bow is aimed now: its L line ("Switch Arrow") shows
 bool dpad_items_blue_root(uint32_t root);    // (hook_02874D54) a grid cell whose highlight is for a d-pad item
 uint32_t item_root(uint32_t obj);            // an hdMenuItem_c's root pane
 bool key_on_dpad(uint8_t key);

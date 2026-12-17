@@ -35,10 +35,12 @@
 #include "guest_hud.h"
 #include "item_ring_icons.h"
 #include "mods.h"
+#include "msbt_text.h"
 #include "packages.h"
 #include "play_context.h"
 #include "runtime.h"
 #include "story_bag.h"
+#include "../shared_patch.h"
 #include "story_notebook.h"
 #include "story_notebook_page.h"  // menu_screen, fit_to_screen
 #include "../input.h"
@@ -62,6 +64,7 @@ extern "C" void f_02714B0C_orig(Cpu*);
 extern "C" void f_0263198C_orig(Cpu*);
 extern "C" void f_026315AC_orig(Cpu*);
 extern "C" void f_02632BBC_orig(Cpu*);
+extern "C" void f_02615ED0_orig(Cpu*);
 
 namespace mods {
 namespace {
@@ -242,6 +245,7 @@ struct Seen {
     uint64_t pass = 0;                 // dpad_items_service's pass it was seen in (0 never)
 };
 std::mutex g_seen_mu;
+Seen g_zr_plate, g_zr_word;  // (Round 7) the HUD's ZR plate (CommandGuide_00 P_ZR_00) and its word (T_CommandZR_00), TV
 Seen g_cross, g_rbox[2];  // the HUD's d-pad on the TV; R's box on the TV (0) and the GamePad (1)
 std::atomic<uint64_t> g_pass{1};
 std::atomic<uint32_t> g_cross_pane{0}, g_baton_pane{0};  // the TV HUD's d-pad and its Wind Waker (Pane::Draw)
@@ -306,7 +310,14 @@ void shown_rbox(Seen& out) {
 // the Wind Waker held where it was, the items 57 out (kLower): even gaps all round.
 constexpr float kCrossUnits = 58, kIconUnits = 56, kIconDist = 57, kIconDistIn = 43, kLower = 14;
 constexpr float kBoxScale = 0.70f, kBoxW = 260, kBoxH = 106, kBoxPitch = 285, kBoxCap = 38, kBoxAlpha = 200,
-                kLabelX = -62, kLabelW = 84, kItemX = 45, kItemW = 70, kBoxGap = 8;
+                kLabelX = -62, kLabelW = 84, kItemX = 45, kItemW = 70, kBoxGap = 3;
+// Round 7 (the owner): the Y / X / R strip and its boxes moved down, a small margin above the grid's shadow boxes, so the
+// d-pad's boxes sit inside the inner parchment, just under the light blue band at the paper's top. Measured on
+// ZeldaSW2 17 Dec (j2.png, 1080 lines, 1.5 px a unit): the band y 54-78, the d-pad boxes from y 57, the strip's boxes
+// y 182-328, the grid's shadow boxes from y 367. The strip 17 units (25.5 px) lower leaves 13 px above the grid; the
+// gap above it 3 units instead of 8 (7.5 px less): the d-pad boxes from about y 90.
+std::atomic<float> g_strip_down{17};
+std::atomic<uint32_t> g_strip_pane[2] = {};  // the strip's N_DropSlide_00 (TV, GamePad)
 constexpr int kBoxOrder[kDirs] = {0, 2, 1};  // left to right: d-pad left, down, right (as the buttons sit)
 
 struct Out {
@@ -318,11 +329,12 @@ struct Out {
         cmds.push_back(std::move(c));
         pics.push_back(pic);
     }
-    void picture(hud::Handle pic, float x, float y, float w, float h, uint32_t rgba, float u0 = 0, float u1 = 1) {
+    void picture(hud::Handle pic, float x, float y, float w, float h, uint32_t rgba, float u0 = 0, float u1 = 1,
+                 hud::Blend blend = hud::Blend::Alpha) {
         if (!pic) return;
         hud::Command c;
         c.kind = hud::Command::Picture;
-        c.x = x, c.y = y, c.w = w, c.h = h, c.rgba = rgba, c.u0 = u0, c.u1 = u1;
+        c.x = x, c.y = y, c.w = w, c.h = h, c.rgba = rgba, c.u0 = u0, c.u1 = u1, c.blend = blend;
         add(c, pic);
     }
     void rect(float x, float y, float w, float h, uint32_t rgba) {
@@ -451,9 +463,16 @@ std::atomic<uint64_t> g_hide_float_until{0};  // the game's floating icon not dr
 struct StockFlight { float x0 = 0, y0 = 0, x1 = 0, y1 = 0; uint64_t start = 0; uint8_t item = kNone; };
 StockFlight g_stock_fly;
 std::atomic<bool> g_stock_smooth{true};  // (debug server: dpadsmooth 0 shows the game's own for comparison)
-// a touch drag over the screen (moveDragSelection 026315AC): the dragged icon's place (layout units) and its step
+// a touch drag over the screen (moveDragSelection 026315AC): the finger's place (layout units: centre origin, y up)
+// and its step. Round 7 (the owner): the box under the finger counts, not one the dragged icon overlaps.
 float g_drag_x = 0, g_drag_y = 0;
 uint64_t g_drag_step = 0;
+// the glows' colours: the grid's highlights (X / Y / R the game's yellow FFE100, the d-pad the ITEMS tab's blue as
+// on the screen, 0 198 250: e_items4.png), added to the box as the game's Switch window adds its cyan (measured on
+// ZeldaSW2 17 Dec, anim/stock_02.png, the Y box mid-flight: (121,123,113) became (116,230,245), about half the cyan
+// (0,215,255) added: its material adds light, the box and its contents show through)
+constexpr uint32_t kGlowBlue = 0x00C6FA00u, kGlowYellow = 0xFFE10000u, kGlowYellowLow = 0xFFAA0000u;
+constexpr float kGlowCap = 38;  // the Switch window's frame: 38 units at each end, the window 292 x 137
 
 void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], uint32_t info) {
     art_handles();
@@ -480,22 +499,19 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
         const bool hovered = g_drag_step + 1 >= now && std::fabs(g_drag_x - (cx - 640)) <= w / 2 &&
                              std::fabs(g_drag_y - (360 - cy)) <= h / 2;
         const bool glowing = (flying || hovered) && g_art.glow;
-        // the Switch window over the box (its own size: 292 x 137 round 260 x 106), white in its texture: the game
-        // tints it cyan. Measured on ZeldaSW2 17 Dec (anim/stock_02.png, the Y box mid-flight): (121,123,113) plain
-        // became (100,240,245), so about (97,255,255) at 0.89 alpha; under the label, and a light pass over it for
-        // the label's tint (the game's Y letter and item show through bluish). Round 6: ours was white.
-        auto glow = [&](float a) {
-            const float gw = 292 * s, gh = 137 * s, gcap = kBoxCap * s * (137.f / 106.f), gx = cx - gw / 2, gy = cy - gh / 2;
-            const uint32_t gl = with_alpha(0x61FFFF00u, a * rbox.fade);
+        // the Switch window over the box (its own size: 292 x 137 round 260 x 106, its ends 38 units), added in blue
+        // as the game adds its cyan (kGlowBlue), under the label and the item. Round 7 (the owner): ours was a solid
+        // block (drawn over the box, not added); the X / Y / R boxes glow yellow (dpad_items_recolour).
+        if (glowing) {
+            const float gw = 292 * s, gh = 137 * s, gcap = kGlowCap * s, gx = cx - gw / 2, gy = cy - gh / 2;
+            const uint32_t gl = with_alpha(kGlowBlue, 0.9f * rbox.fade);
             constexpr float kLast = 1.f - 0.5f / kBoxCap;
-            o.picture(g_art.glow, gx, gy, gcap, gh, gl);
-            o.picture(g_art.glow, gx + gcap, gy, gw - 2 * gcap, gh, gl, kLast, kLast);
-            o.picture(g_art.glow_right, gx + gw - gcap, gy, gcap, gh, gl);
-        };
-        if (glowing) glow(0.85f);
+            o.picture(g_art.glow, gx, gy, gcap, gh, gl, 0, 1, hud::Blend::Additive);
+            o.picture(g_art.glow, gx + gcap, gy, gw - 2 * gcap, gh, gl, kLast, kLast, hud::Blend::Additive);
+            o.picture(g_art.glow_right, gx + gw - gcap, gy, gcap, gh, gl, 0, 1, hud::Blend::Additive);
+        }
         const float lw = kLabelW * s;
         o.picture(g_art.label[d], cx + kLabelX * s - lw / 2, cy - lw / 2, lw, lw, with_alpha(0xFFFFFF00u, rbox.fade));
-        if (glowing) glow(0.3f);
         if (flying) {
             // its place and size at this step: 1/8 of the way at the start's step, the box's own on the last
             const Flight& f = g_fly[d];
@@ -557,6 +573,61 @@ void publish(Out& o, uint32_t screen) {
     store.commit(kOwner, list);
     g_drawn = true;
 }
+// ---- (Round 7) the bow's L: "Switch Arrow" under the ZR plate ----
+// The owner: "with the bow drawn there's no prompt for L (switch arrows) or ZR (fire), so a new player wouldn't know".
+// ZR's plate shows the game's own word for the shot (aim_controls.cpp: the R status Fire / Throw); for L the HUD has
+// no plate (CommandGuide_00.bflyt has Y, X, R, ZR, A and B only), so its line is ours: the game's L icon (the icon
+// font's U+E083, as the game's own texts print it) and the game's own word for the arrow switch (CommandGuide_00.msbt
+// T_ACT_Command_24, the label of action 0x22, read from the player's game in its language), in the game's font with
+// its border, white as the HUD's words, right-aligned with the ZR word one row below it.
+std::atomic<int> g_l_word_state{0};  // 0 not read, 1 reading, 2 read, 3 failed
+std::string g_l_word;                // (written before the state turns 2)
+const std::string& l_word() {
+    int expected = 0;
+    if (g_l_word_state.compare_exchange_strong(expected, 1))
+        std::thread([] {
+            game_layouts::Bytes msbt;
+            std::string error;
+            if (game_layouts::file("CommandGuide_00_msbt", "CommandGuide_00.msbt", msbt, error)) {
+                const auto texts = msbt::texts(msbt);
+                if (const auto it = texts.find("T_ACT_Command_24"); it != texts.end() && !it->second.empty()) {
+                    g_l_word = it->second;
+                    LOG("[dpad-items] the bow's L line: \"%s\" (CommandGuide_00.msbt T_ACT_Command_24)", g_l_word.c_str());
+                    g_l_word_state.store(2);
+                    return;
+                }
+                error = "no T_ACT_Command_24";
+            }
+            LOG("[dpad-items] the bow's L line: the word could not be read (%s); retried later", error.c_str());
+            g_l_word_state.store(error.find("not open yet") != std::string::npos ? 0 : 3);
+        }).detach();
+    static const std::string none;
+    return g_l_word_state.load() == 2 ? g_l_word : none;
+}
+std::atomic<float> g_l_dx{0}, g_l_dy{0};  // (debug server "aiml DX DY") the L line's place, tuned on the console
+void l_line(Cpu* c, Out& o) {
+    Seen plate, word;
+    {
+        std::lock_guard lk(g_seen_mu);
+        plate = g_zr_plate, word = g_zr_word;
+    }
+    const std::string& w = l_word();
+    if (w.empty() || !fresh(plate) || plate.fade * plate.own <= 0) return;
+    hud::Command t;
+    t.kind = hud::Command::Text;
+    t.text = story_notebook::font::kBold + "\xEE\x82\x83 " + w;  // U+E083: the L icon
+    t.size = (fresh(word) ? word.h : plate.h * 0.6f);
+    g_look.ui = &story_notebook::game_ui();
+    g_look.load_glyphs(c, {t.text});
+    const float tw = g_look.measure(story_notebook::font::plain_text(t.text), t.size);
+    const float right = fresh(word) ? word.x + word.w / 2 : plate.x + plate.w / 2;
+    const float row = plate.y + plate.h * 1.05f;
+    t.x = right - tw + g_l_dx.load(), t.y = row - t.size / 2 + g_l_dy.load();
+    t.rgba = with_alpha(0xFFFFFF00u, plate.fade);
+    t.anchor = hud::Anchor::Center;
+    o.texts.push_back(t);
+}
+
 void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_page) {
     uint8_t items[kDirs];
     bool any = false, usable[kDirs];
@@ -575,6 +646,7 @@ void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_pag
     cross.fade *= cross.own;  // (the HUD fades the cross itself too)
     const bool show_play = any && on_foot(ctx) && !playctx::first_person(ctx) && fresh(cross) && cross.fade > 0;
     const bool show_menu = items_page && fresh(rbox);
+    const bool show_l = !items_page && aim_l_prompt();
     if (log_on()) {  // (diagnostics) the decision, when it changes
         static std::string last;
         char line[200];
@@ -583,7 +655,7 @@ void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_pag
                  screen_mode::single_screen(), fresh(rbox), fresh(g_rbox[0]), fresh(g_rbox[1]), fresh(cross), show_menu, show_play);
         if (last != line) last = line, LOG("[dpad-items] diag draw: %s", line);
     }
-    if (!show_play && !show_menu) {
+    if (!show_play && !show_menu && !show_l) {
         if (g_drawn) hud::store().drop(kOwner), g_drawn = false;
         return;
     }
@@ -604,7 +676,8 @@ void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_pag
         if (!lines.empty()) g_look.load_glyphs(c, lines);
         menu_boxes(c, o, rbox, items, info);
     }
-    else hud_items(c, o, cross, items, usable);
+    else if (show_play) hud_items(c, o, cross, items, usable);
+    if (show_l) l_line(c, o);
     publish(o, 0);
 }
 
@@ -879,8 +952,8 @@ void diag_pane(const char* where, uint32_t pane, int screen) {
     LOG("[dpad-items] diag %s", line);
 }
 
-void dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
-    if (!g_on.load(std::memory_order_relaxed)) return;
+bool dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
+    if (!g_on.load(std::memory_order_relaxed)) return false;
     const char* n = (const char*)mem::ptr(pane + 0x80);
     if (log_on()) {
         uint32_t r = pane;
@@ -894,22 +967,71 @@ void dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
         // the Wind Waker on the d-pad (its child): kept in place when the d-pad is lowered (dpad_items_hud_shift)
         if (!std::strncmp(n, "P_Baton_00", 24) && ld32(pane + 0x0C) == g_cross_pane.load(std::memory_order_relaxed))
             g_baton_pane.store(pane, std::memory_order_relaxed);
-        return;
+        return false;
     } else if (n[0] == 'W' && n[2] == 'R') {
         if (!std::strncmp(n, "W_RDropSlide_00", 24)) kind = 1;
+    } else if ((n[0] == 'P' || n[0] == 'T') && (!std::strncmp(n, "P_ZR_00", 24) || !std::strncmp(n, "T_CommandZR_00", 24))) {
+        // the HUD's ZR plate and word (Round 7: the bow's L line goes under them)
+        uint32_t root = pane;
+        for (int i = 0; i < 32 && guest(ld32(root + 0x0C), 0x90); i++) root = ld32(root + 0x0C);
+        Seen v;
+        if (!on_tv(root) || !pane_seen(pane, v)) return false;
+        v.pass = g_pass.load(std::memory_order_relaxed);
+        std::lock_guard lk(g_seen_mu);
+        (n[0] == 'P' ? g_zr_plate : g_zr_word) = v;
+        return false;
+    } else if (n[0] == 'N' && n[2] == 'D') {
+        // the Y / X / R strip (IconSlideArea_00's N_DropSlide_00): moved down (dpad_items_hud_shift)
+        if (!std::strncmp(n, "N_DropSlide_00", 24)) {
+            uint32_t root = pane;
+            for (int i = 0; i < 32 && guest(ld32(root + 0x0C), 0x90); i++) root = ld32(root + 0x0C);
+            g_strip_pane[on_tv(root) ? 0 : 1].store(pane, std::memory_order_relaxed);
+        }
+        return false;
     }
-    if (kind < 0) return;
+    if (kind < 0) return false;
     uint32_t root = pane;
     for (int i = 0; i < 32 && guest(ld32(root + 0x0C), 0x90); i++) root = ld32(root + 0x0C);
     const bool tv = on_tv(root);
-    if (kind == 0 && !tv) return;  // (the GamePad's HUD copy)
+    if (kind == 0 && !tv) return false;  // (the GamePad's HUD copy)
     if (kind == 0) g_cross_pane.store(pane, std::memory_order_relaxed);
     Seen* s = kind == 0 ? &g_cross : &g_rbox[tv ? 0 : 1];
     Seen v;
-    if (!pane_seen(pane, v)) return;
+    if (!pane_seen(pane, v)) return false;
     v.pass = g_pass.load(std::memory_order_relaxed);
     std::lock_guard lk(g_seen_mu);
     *s = v;
+    return false;
+}
+
+// Round 7 (the owner): the X / Y / R boxes glow yellow while an item travels to them (as their yellow highlight), the d-pad's
+// blue. The game's glows are the boxes' windows (IconSlideArea_00.bflyt): W_?DropSlideSwich_00 (the "Switch" animation:
+// shown while an item flies to the box; vertex colours top 00D7FFFF, bottom 006FFFE6) and W_?DropSlideFloat_00 (the
+// "Float" animation, a touch drag over the box: 00D7FFFF, its pane alpha 150-220). Their colours, found in the window
+// pane as those four words, are held yellow (top the grid's FFE100, bottom FFAA00, the alphas kept) for the draw.
+void dpad_items_recolour(uint32_t pane, std::vector<shared_patch::Held>& held) {
+    if (!g_on.load(std::memory_order_relaxed)) return;
+    const char* n = (const char*)mem::ptr(pane + 0x80);
+    if (n[0] != 'W' || n[1] != '_' || (n[2] != 'Y' && n[2] != 'X' && n[2] != 'R') || std::strncmp(n + 3, "DropSlide", 9) != 0) return;
+    const bool swich = !std::strncmp(n + 12, "Swich_00", 12), flt = !std::strncmp(n + 12, "Float_00", 12);
+    if (!swich && !flt) return;
+    static std::atomic<int> found[2] = {-1, -1};  // the colours' offset in the window pane, once found
+    const int k = swich ? 0 : 1;
+    auto cyan = [](uint32_t w) { return (w & 0xFFFFFF00u) == 0x00D7FF00u || (w & 0xFFFFFF00u) == 0x006FFF00u; };
+    int at = found[k].load(std::memory_order_relaxed);
+    if (at < 0 || !cyan(ld32(pane + uint32_t(at)))) {
+        at = -1;
+        for (uint32_t off = 0xA0; off + 16 <= 0x200 && at < 0; off += 4)
+            if (cyan(ld32(pane + off)) && cyan(ld32(pane + off + 4)) && cyan(ld32(pane + off + 8)) && cyan(ld32(pane + off + 12)))
+                at = int(off);
+        if (at < 0) return;
+        if (found[k].exchange(at) != at && log_on()) LOG("[dpad-items] the %s window's colours at +0x%X: drawn yellow", swich ? "Switch" : "Float", at);
+    }
+    for (uint32_t i = 0; i < 4; i++) {
+        const uint32_t a = pane + uint32_t(at) + 4 * i, w = ld32(a);
+        if (!cyan(w)) continue;
+        shared_patch::hold_value(held, a, 4, ((w & 0xFFFFFF00u) == 0x00D7FF00u ? kGlowYellow : kGlowYellowLow) | (w & 0xFF));
+    }
 }
 
 bool dpad_items_log_on() { return log_on(); }
@@ -971,18 +1093,82 @@ bool dpad_items_blue_root(uint32_t root) {
 // ---- one button per item (Round 6, the owner): the game's X / Y / R write (assignItemSlot 02714B0C) ----
 // hdIngameUi_c::assignItemSlot(slot, key) is the one place the Items screen puts a key on X / Y / R, by button and by
 // touch drop (hd_scene_ingame_ui.cpp:1525-1545); it swaps only among X / Y / R. A key that is on a d-pad direction
-// moves off it the same way: the direction takes the button's old key (none: it is emptied).
+// moves off it: the direction is left empty (Round 7, the owner: the button an item came from is left blank, all seven
+// alike; hook_02714B0C does the same for the game's own X / Y / R swap).
 void after_xyr_assign(uint32_t slot, uint8_t key, uint8_t previous) {
     if (!g_on.load(std::memory_order_relaxed) || slot > 2 || key == kNone || key == previous) return;
     std::lock_guard lk(g_mu);
     bool changed = false;
     for (int d = 0; d < kDirs; d++)
         if (g_keys.k[d] == key) {
-            g_keys.k[d] = key_offset(previous) >= 0 ? previous : kNone;
+            g_keys.k[d] = kNone;
             changed = true;
-            LOG("[dpad-items] key %02X put on %c: %s takes that button's old key %02X", key, "XYR"[slot], dir_name(d), g_keys.k[d]);
+            LOG("[dpad-items] key %02X put on %c: %s left empty", key, "XYR"[slot], dir_name(d));
         }
     if (changed) store_keys();
+}
+
+// the Items screen's strip shown again from the save (after a button emptied)
+void refresh_strip(Cpu* c) {
+    const uint32_t menu = g_last_menu.load(std::memory_order_relaxed);
+    const uint32_t count = guest(menu, kChildren + 8) ? ld32(menu + kChildren) : 0;
+    const uint32_t data = count ? ld32(menu + kChildren + 4) : 0;
+    const uint32_t strip = guest(data, 4 * (kMenuStrip + 1)) && kMenuStrip < count ? ld32(data + 4 * kMenuStrip) : 0;
+    if (!strip) return;
+    Cpu call = *c;
+    guest_call(&call, kStripRefresh, {strip});
+}
+
+// The drop box of a touch drag on the Items screen (findTarget, after the game's choice): the game takes the nearest
+// box whose receiver accepts the dragged icon's, so an icon dropped on the d-pad's right box (just above R's) went to
+// R, its hit pane B_R_00 reaching 26 units above the box (IconSlideArea_00.bflyt: 128 high, 14 up, round a 106 box).
+// Here only a box under the finger counts: on one of the d-pad's boxes, none of the game's (the drop ends in
+// finishFloatSelection: touch_drop); else the game's choice if the finger is on it (its receiver's Contains, the
+// test a touch-down makes), else another receiver that takes the drop and has the finger, else none (the icon goes
+// home). The receiver list: the manager's (+4 first; nodes +4 next, +8 receiver); a receiver's vtable +0x14 (Contains,
+// f1 f2 the point), +0x3C (Accepts), +0x4C (CanDrop); the manager's focus +0x7C, grab +0x80, finger +0x90 / +0x94
+// (hd_input_eventmgr.h, 02616020 touchMove: the point it takes before calling this).
+void finger_target(Cpu* c, uint32_t mgr) {
+    if (!guest(mgr, 0xA0) || !items_page_open()) return;
+    const uint32_t focus = ld32(mgr + 0x7C), grab = ld32(mgr + 0x80);
+    if (!guest(focus, 0x1C) || !grab) return;
+    const float fx = float(ldf32(mgr + 0x90)), fy = float(ldf32(mgr + 0x94));
+    const uint32_t best = c->r[3];
+    Seen rbox;
+    shown_rbox(rbox);
+    if (fresh(rbox))
+        for (int d = 0; d < kDirs; d++) {
+            const BoxPlace b = box_place(rbox, d);
+            if (std::fabs(fx - (b.cx - 640)) <= b.w / 2 && std::fabs(fy - (360 - b.cy)) <= b.h / 2) {
+                if (best && log_on()) LOG("[dpad-items] the finger on the %s box: not the game's box %08X", dir_name(d), best);
+                c->r[3] = 0;
+                return;
+            }
+        }
+    auto fn = [](uint32_t r, uint32_t slot) { const uint32_t vt = ld32(r + 0x14); return guest(vt, 0x58) ? ld32(vt + slot) : 0; };
+    auto contains = [&](uint32_t r) {
+        const uint32_t f = fn(r, 0x14);
+        if (!f) return false;
+        Cpu call = *c;
+        call.f[1].ps0 = fx, call.f[2].ps0 = fy;
+        return guest_call(&call, f, {r}) != 0;
+    };
+    if (best && contains(best)) return;
+    uint32_t pick = 0;
+    int n = 0;
+    for (uint32_t node = ld32(mgr + 4); node != mgr && guest(node, 0x10) && n < 256 && !pick; node = ld32(node + 4), n++) {
+        const uint32_t r = ld32(node + 8);
+        if (r == focus || !guest(r, 0x1C)) continue;
+        const uint32_t can_drop = fn(r, 0x4C), accepts = fn(r, 0x3C);
+        if (!can_drop || !accepts) continue;
+        Cpu call = *c;
+        if (!guest_call(&call, can_drop, {r})) continue;
+        call = *c;
+        if (!guest_call(&call, accepts, {r, focus})) continue;
+        if (contains(r)) pick = r;
+    }
+    if (pick != best && log_on()) LOG("[dpad-items] the finger at (%.0f, %.0f): drop box %08X, not %08X", fx, fy, pick, best);
+    c->r[3] = pick;
 }
 
 // ---- touch: an item dragged onto a d-pad box (Round 6) ----
@@ -1000,13 +1186,17 @@ bool touch_drop(Cpu* c) {
     Seen rbox;
     shown_rbox(rbox);
     if (!fresh(rbox)) return false;
-    const float px = float(ldf32(cell + 0xB4)), py = float(ldf32(cell + 0xB8));
+    // the finger's place at the release (Round 7: the box under the finger), else the dragged icon's
+    const bool finger = g_drag_step + 2 >= step();
+    const float px = finger ? g_drag_x : float(ldf32(cell + 0xB4)), py = finger ? g_drag_y : float(ldf32(cell + 0xB8));
     int hit = -1;
     BoxPlace at;
     for (int d = 0; d < kDirs && hit < 0; d++) {
         const BoxPlace b = box_place(rbox, d);
         if (std::fabs(px - (b.cx - 640)) <= b.w / 2 && std::fabs(py - (360 - b.cy)) <= b.h / 2) hit = d, at = b;
     }
+    if (log_on()) LOG("[dpad-items] touch let go at (%.0f, %.0f) (%s): %s", px, py, finger ? "the finger" : "the icon",
+                      hit >= 0 ? dir_name(hit) : "no d-pad box");
     if (hit < 0) return false;
     std::lock_guard lk(g_mu);
     const uint32_t info = save_info();
@@ -1026,11 +1216,28 @@ bool touch_drop(Cpu* c) {
     return true;
 }
 
+bool dpad_items_strip_shift(uint32_t pane, float& right, float& down);
 bool dpad_items_hud_shift(uint32_t pane, float& right, float& down) {
+    if (dpad_items_strip_shift(pane, right, down)) return true;
     if (!pane || g_hud_layout.load(std::memory_order_relaxed) != 1 || !g_on.load(std::memory_order_relaxed)) return false;
     if (pane == g_cross_pane.load(std::memory_order_relaxed)) return right = 0, down = kLower, true;
     if (pane == g_baton_pane.load(std::memory_order_relaxed)) return right = 0, down = -kLower, true;
     return false;
+}
+// the Y / X / R strip moved down (Round 7; aspect.cpp hook_028766CC: layout units, y down there)
+bool dpad_items_strip_shift(uint32_t pane, float& right, float& down) {
+    if (!pane || !g_on.load(std::memory_order_relaxed)) return false;
+    if (pane != g_strip_pane[0].load(std::memory_order_relaxed) && pane != g_strip_pane[1].load(std::memory_order_relaxed)) return false;
+    right = 0, down = g_strip_down.load(std::memory_order_relaxed);
+    return down != 0;
+}
+void set_dpad_items_l_line(float dx, float dy) {
+    g_l_dx.store(dx), g_l_dy.store(dy);
+    LOG("[dpad-items] the bow's L line moved by (%.1f, %.1f)", dx, dy);
+}
+void set_dpad_items_strip_down(float units) {
+    g_strip_down.store(std::clamp(units, -60.f, 60.f), std::memory_order_relaxed);
+    LOG("[dpad-items] the Y / X / R strip %.1f units lower", g_strip_down.load());
 }
 void set_dpad_items_slow(int ms) {
     g_slow_ms.store(std::clamp(ms, 0, 3000), std::memory_order_relaxed);
@@ -1222,13 +1429,26 @@ extern "C" void hook_025BAC50(Cpu* c) {
     mods::dpad_items_quest_log_new(log);  // whether the mod is on or off: the choices belong to the old Quest Log
 }
 
-// one button per item: after the game's X / Y / R write, the same key off the d-pad (see after_xyr_assign)
+// one button per item: after the game's X / Y / R write, the same key off the d-pad (see after_xyr_assign). Round 7
+// (the owner): the button the item came from is left empty, not given the other button's item: the game's own swap
+// (assignItemSlot: the other of X / Y / R with the same key takes the slot's old key) undone to none, as
+// refreshSelectedItem writes an empty button (the save's key and the play's item both FF), and the strip refreshed.
 extern "C" void hook_02714B0C(Cpu* c) {
     const uint32_t slot = c->r[4];
     const uint8_t key = uint8_t(c->r[5]);
     const uint32_t info = mods::save_info();
     const uint8_t previous = info && slot < 3 ? ld8(info + mods::kSaveSelect + slot) : mods::dpad::kNone;
+    int from = -1;
+    if (info && slot < 3 && key != mods::dpad::kNone && mods::dpad_items())
+        for (uint32_t b = 0; b < 3; b++)
+            if (b != slot && ld8(info + mods::kSaveSelect + b) == key) from = int(b);
     f_02714B0C_orig(c);
+    if (from >= 0 && ld8(info + mods::kSaveSelect + uint32_t(from)) != key) {
+        st8(info + mods::kSaveSelect + uint32_t(from), mods::dpad::kNone);
+        st8(mods::kGameInfo + mods::kPlaySelect + uint32_t(from), mods::dpad::kNone);
+        mods::refresh_strip(c);
+        LOG("[dpad-items] key %02X moved from %c to %c: %c left empty", key, "XYR"[from], "XYR"[slot], "XYR"[from]);
+    }
     mods::after_xyr_assign(slot, key, previous);
 }
 // hdMenuItem_c::finishFloatSelection: a drag let go with no box of the game's under it (see touch_drop)
@@ -1236,13 +1456,23 @@ extern "C" void hook_0263198C(Cpu* c) {
     if (mods::touch_drop(c)) return;
     f_0263198C_orig(c);
 }
-// hdMenuItem_c::moveDragSelection(this, point): the dragged icon's place, for the box under it to glow
+// hdMenuItem_c::moveDragSelection(this, point): the finger's place (the event manager's mTouchCurrent, floatExecute
+// 02631A78), for the box under it to glow and take the drop
 extern "C" void hook_026315AC(Cpu* c) {
-    const uint32_t cell = c->r[3];
+    const uint32_t point = c->r[4];
+    const bool ok = mods::dpad_items() && mods::guest(point, 8);
+    const float fx = ok ? float(ldf32(point)) : 0, fy = ok ? float(ldf32(point + 4)) : 0;
     f_026315AC_orig(c);
-    if (!mods::dpad_items()) return;
-    mods::g_drag_x = float(ldf32(cell + 0xB4)), mods::g_drag_y = float(ldf32(cell + 0xB8));
+    if (!ok) return;
+    mods::g_drag_x = fx, mods::g_drag_y = fy;
     mods::g_drag_step = mods::step();
+}
+// cking::ui::input::EventMgr::findTarget(this) 02615ED0: the drop box for a drag (the nearest receiver that takes the
+// dragged one). Round 7 (the owner): the box under the finger counts (see finger_target)
+extern "C" void hook_02615ED0(Cpu* c) {
+    const uint32_t mgr = c->r[3];
+    f_02615ED0_orig(c);
+    if (mods::dpad_items()) mods::finger_target(c, mgr);
 }
 // hdMenuItem_c::beginKeySelection(this, target): the game's own X / Y / R flight, drawn as ours (its icon hidden)
 extern "C" void hook_02632BBC(Cpu* c) {

@@ -19,8 +19,11 @@
 //   sword: 03:783), and the put-away the aim states call each step (cancelItemUpperReadyAnime 023EACD4: the do status
 //   RETURN and A's trigger) runs as for A, through the game's own code (its sound, the arm, procWait_init).
 // - The HUD: B's status is RETURN ("Back", gameInfo + 0x5BB6 = 7, as procSubjectivity 02417040); A's "Back" (the do
-//   status 0x5BB7 = 7, which the put-away needs during the step) is blanked after the put-away's check, and the bow's
-//   "Switch Arrow" on ZR (R status 0x5BB5 = 0x22, 023EB350) too, since ZR fires now.
+//   status 0x5BB7 = 7, which the put-away needs during the step) is blanked after the put-away's check. ZR's plate
+//   (R status 0x5BB5; the bow's own was 0x22 "Switch Arrow", 023EB350) shows the game's word for what ZR does now
+//   (Round 7, the owner: "show L for switching arrows and ZR for fire/throw on each aimed item"): "Fire" (0x3D, as the
+//   cannon's) for the bow and the hookshot, "Throw" (0x0E) for the boomerang and the grappling hook; the bow's L
+//   line ("Switch Arrow" with the L icon) is drawn under it (dpad_items.cpp l_line).
 //
 // Left as the game has them: the hookshot in flight and the grappling rope out (B was ignored or lets go; nothing
 // calls the put-away there), Deku Leaf, Skull Hammer, bombs, pots, bottles, boots, Magic Armor, Picto Box, telescope,
@@ -46,7 +49,7 @@ constexpr uint32_t kDoStatus = 0x5BB7, kBStatus = 0x5BB6, kRStatus = 0x5BB5;  //
 constexpr uint8_t kReturn = 7;                              // dActStts_RETURN_e: "Back"
 constexpr uint32_t kCurProc = 0x65F0, kModeFlg = 0x6A70, kModeMidair = 0x2;
 constexpr uint32_t kReadyItemBtn = 0x68D9, kItemTrigger = 0x690D, kItemButton = 0x690E;
-constexpr uint8_t kBBits = 0x02, kZR = 0x40, kSwitchArrow = 0x22;
+constexpr uint8_t kBBits = 0x02, kZR = 0x40, kSwitchArrow = 0x22, kFire = 0x3D, kThrow = 0x0E;
 
 std::atomic<bool> g_on{true};
 std::atomic<bool> g_l{false};  // the L input now (the pad read, before the play rules take it out)
@@ -54,6 +57,7 @@ bool g_prev_l = false;         // (the game thread: Link's steps)
 bool g_prev_zr = false;        // ZR held at the last step (while aiming)
 bool g_released = false;       // ZR let go this step, while aiming: the boomerang's release
 uint32_t g_b_back = 0;         // Link, when B asked this step for the put-away
+std::atomic<bool> g_bow_aim{false};  // the bow aimed now (on foot or on the boat): its L line shows
 
 // The aim states (daPyProc ids: d_a_player_main_02.h:459-481, 1034-1042)
 bool aim_on_foot(uint32_t proc) {
@@ -69,6 +73,14 @@ bool aim_on_foot(uint32_t proc) {
 }
 bool bow(uint32_t proc) { return proc == 0x94 || proc == 0x95 || proc == 0x8D; }
 bool aim_on_boat(uint32_t proc) { return proc >= 0x8B && proc <= 0x8D; }  // SHIP_BOOMERANG, _HOOKSHOT, _BOW
+// ZR's word while aiming: Fire for the bow and the hookshot, Throw for the boomerang and the grappling hook
+uint8_t zr_word(uint32_t proc) {
+    switch (proc) {
+    case 0x94: case 0x95: case 0x8D: case 0x83: case 0x84: case 0x8C: return kFire;
+    case 0x80: case 0x81: case 0x8B: case 0x76: case 0x7D: return kThrow;
+    default: return 0;
+    }
+}
 uint8_t button_bit(uint8_t btn) { return btn == 0 ? 0x04 : btn == 1 ? 0x08 : btn == 2 ? 0x10 : 0x80; }
 uint32_t release_bit(uint8_t btn) { return btn == 0 ? 0x08 : btn == 1 ? 0x10 : 0x4000; }  // 023EB510's tests
 bool is_link(uint32_t link) {
@@ -92,6 +104,10 @@ void aim_controls_pad(const input::PadState& p) {
 void aim_controls_after_input(Cpu*, uint32_t link) {
     g_b_back = 0;
     g_released = false;
+    if (is_link(link)) {
+        const uint32_t p = ld32(link + kCurProc);
+        g_bow_aim.store(g_on.load(std::memory_order_relaxed) && bow(p), std::memory_order_relaxed);
+    }
     const bool l = g_l.load(std::memory_order_relaxed);
     const bool l_was = g_prev_l, zr_was = g_prev_zr;
     g_prev_l = l;
@@ -131,8 +147,10 @@ void aim_controls_after_input(Cpu*, uint32_t link) {
 void aim_hud_after_check(uint32_t link) {
     if (!g_on.load(std::memory_order_relaxed) || !is_link(link) || !aim_on_foot(ld32(link + kCurProc))) return;
     if (ld8(kGameInfo + kDoStatus) == kReturn) st8(kGameInfo + kDoStatus, 0);
-    if (ld8(kGameInfo + kRStatus) == kSwitchArrow) st8(kGameInfo + kRStatus, 0);
+    const uint8_t r = ld8(kGameInfo + kRStatus);
+    if (r == 0 || r == kSwitchArrow) st8(kGameInfo + kRStatus, zr_word(ld32(link + kCurProc)));
 }
+bool aim_l_prompt() { return g_bow_aim.load(std::memory_order_relaxed); }
 
 uint32_t g_b_back_link() { return g_b_back; }
 void aim_b_back_done(bool put_away) {

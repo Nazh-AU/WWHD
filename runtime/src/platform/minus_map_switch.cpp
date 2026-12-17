@@ -47,6 +47,10 @@ uint32_t g_saved = ~0u;  // the tab the game had, until it is put back
 int g_frames = 0;
 bool g_opened = false;
 bool g_switched = false;  // the tab switch was tried on the opening's first frame
+// the menu has been fully open (its Menu state) since the tap: MAP is no longer held. (17 Dec 2026, the owner round 7: an
+// item's Info closed goes back through the opening state, 1049EC84, read on ZeldaSW2 r7a_session.log; MAP was written
+// to +0x228 again there and the menu jumped from Items back to MAP, its tabs appearing again)
+bool g_settled = false;
 // (9 Dec 2026) the tab to make current again after the menu closed: + opened on MAP after a Minus tap. Closed, the
 // game keeps MAP current (+0x224), and on the next opening its tab buttons still have MAP selected, so the switch
 // to +0x228 at the opening goes to MAP again (changeActiveScreen copies a selected button into +0x228). Made
@@ -540,7 +544,7 @@ void frame(Cpu* c) {
     }
     if (g_request.exchange(false, std::memory_order_relaxed) && ok && g_saved == ~0u && !menu(descriptor(ui))) {
         // (9 Dec 2026) put back Items, whatever the game's tab was: + opens on Items
-        g_saved = kTabItems, g_frames = 0, g_opened = false, g_switched = false;
+        g_saved = kTabItems, g_frames = 0, g_opened = false, g_switched = false, g_settled = false;
         g_restore = ~0u;
         LOG("[minus] map: the menu opens on its MAP tab (the game's tab was %u)", ld32(ui + kUiActiveTab));
         if (ld32(ui + kUiActiveTab) != kTabMap) {
@@ -556,12 +560,15 @@ void frame(Cpu* c) {
     }
     const uint32_t d = descriptor(ui);
     if (menu(d)) g_opened = true;
+    static const uint32_t kInMenuState = GD(0x1049ECB0);
+    if (d == kInMenuState) g_settled = true;
     if (trace()) {
         LOG("[minus] frame %d: state %08X, tab %u, now %u, items %08X, bottles %08X", g_frames, d, ld32(ui + kUiTransitionTab),
             ld32(ui + kUiActiveTab), screen_state(ld32(ui + kUiItems)), screen_state(ld32(ui + kUiBottles)));
     }
-    // written until the menu is open, in case its opening sets the tab itself
-    if (!g_opened || d == kToMenu) st32(ui + kUiTransitionTab, kTabMap);
+    // written until the menu is open, in case its opening sets the tab itself (only the first opening: not when a
+    // window over the menu closes, g_settled)
+    if (!g_settled && (!g_opened || d == kToMenu)) st32(ui + kUiTransitionTab, kTabMap);
     g_frames++;
     // put back once the menu is fully closed (Play): the game's execute switches to the tab at +0x228 whenever it
     // differs (changeActiveScreen, every frame), so during its closing (ToPlay) the old tab would slide in

@@ -67,19 +67,38 @@ inline std::u16string icon(char16_t type) { return std::u16string{kCode, kIconGr
 
 // ---- keeping the lines in their box ----
 // A changed list is about three characters longer. The paragraph it is in (its run of lines that are not empty) is
-// wrapped again into the same number of lines, so nothing moves between pages (a dialogue page is 4 lines; the game's
-// texts pad pages with empty lines): a line longer than the text's longest line before gives its last words to the
-// next line, and if the last line is still too long, lines take words up from below where they have room. Width is
-// counted in characters, a button icon as 2 (the game's font is proportional: an estimate; the console shows the result).
+// filled again, word by word, within the text's widest line before the change (the game's author fitted that one to
+// the box), so a line never ends wider than that. When the words need one more line than the paragraph had, it gets
+// one (Round 7, the owner: the Skull Hammer's Info ended "shock wav" / "e." when its last line could not fit; the game's
+// Info box grows by a line, and a line break between words reads better than the game's break inside a word).
+// Width is an estimate of the game's proportional font (its own glyph widths are not used): thousandths of an em per
+// character, from a common sans-serif's proportions, a button icon as a wide glyph (on the console the icons are
+// about 1.6 times a letter's width).
+inline int char_width(char16_t u) {
+    switch (u) {
+    case u' ': return 280;
+    case u'i': case u'l': case u'j': case u'I': case u'\'': case u'.': case u',': case u':': case u';': case u'!':
+    case u'|': case 0xEC: case 0xED: case 0xEE: case 0xEF: return 260;
+    case u'f': case u't': case u'r': case u'(': case u')': case u'-': return 360;
+    case u'm': case u'M': case u'W': return 860;
+    case u'w': case 0xC6: case 0xE6: case 0x152: case 0x153: return 760;
+    default: break;
+    }
+    if (u >= u'A' && u <= u'Z') return 660;
+    if (u >= 0xC0 && u <= 0xDE) return 660;
+    if (u >= u'0' && u <= u'9') return 560;
+    return 540;
+}
+constexpr int kIconWidth = 900;
 inline int width(const std::u16string& t, size_t a, size_t b) {
     int w = 0;
     for (size_t i = a; i < b;) {
         if (const size_t n = code_len(t, i)) {
-            if (t[i + 1] == kIconGroup) w += 2;
+            if (t[i + 1] == kIconGroup) w += kIconWidth;
             i += n;
             continue;
         }
-        w++, i++;
+        w += char_width(t[i]), i++;
     }
     return w;
 }
@@ -95,61 +114,39 @@ inline std::vector<Line> split_lines(const std::u16string& t) {
     return out;
 }
 inline int line_width(const Line& l) { return width(l, 0, l.size()); }
-// the line's first space-separated word (with its codes) and the rest; the last word and what is before it
-inline bool take_last_word(Line& l, Line& word) {
-    size_t i = l.size();
-    while (i > 0 && l[i - 1] == u' ') i--;
-    const size_t end = i;
-    // back over the word: a space ends it, unless that space sits inside a control code's parameters
-    size_t start = 0;
-    for (size_t k = 0; k < end;) {
-        if (const size_t n = code_len(l, k)) { k += n; continue; }
-        if (l[k] == u' ') start = k + 1;
-        k++;
-    }
-    if (start == 0) return false;  // (one word: it stays)
-    word = l.substr(start, end - start);
-    size_t cut = start;
-    while (cut > 0 && l[cut - 1] == u' ') cut--;
-    l.resize(cut);
-    return true;
-}
-inline bool take_first_word(Line& l, Line& word) {
-    size_t k = 0;
-    while (k < l.size()) {
-        if (const size_t n = code_len(l, k)) { k += n; continue; }
-        if (l[k] == u' ') break;
-        k++;
-    }
-    if (k >= l.size()) return false;
-    word = l.substr(0, k);
-    size_t rest = k;
-    while (rest < l.size() && l[rest] == u' ') rest++;
-    l.erase(0, rest);
-    return true;
-}
 inline bool blank(const Line& l) {
     for (char16_t u : l)
         if (u != u' ') return false;
     return true;
 }
-inline void rewrap(std::vector<Line>& lines, size_t a, size_t b, int budget) {
-    for (size_t i = a; i + 1 < b; i++) {  // too long: words down
+// the paragraph's words (split at spaces outside control codes; codes stay with their word)
+inline std::vector<Line> words_of(const std::vector<Line>& lines, size_t a, size_t b) {
+    std::vector<Line> words;
+    for (size_t i = a; i < b; i++) {
+        const Line& l = lines[i];
         Line w;
-        while (line_width(lines[i]) > budget && take_last_word(lines[i], w))
-            lines[i + 1] = w + u" " + lines[i + 1];
-    }
-    for (size_t pass = a + 1; pass < b && line_width(lines[b - 1]) > budget; pass++) {  // the last still too long: words up
-        for (size_t k = a + 1; k < b; k++) {
-            Line w;
-            Line probe = lines[k];
-            while (line_width(lines[b - 1]) > budget && take_first_word(probe, w) &&
-                   line_width(lines[k - 1]) + 1 + line_width(w) <= budget) {
-                lines[k - 1] += u" " + w;
-                lines[k] = probe;
+        for (size_t k = 0; k < l.size();) {
+            if (const size_t n = code_len(l, k)) { w.append(l, k, n), k += n; continue; }
+            if (l[k] == u' ') {
+                if (!w.empty()) words.push_back(w), w.clear();
+            } else {
+                w.push_back(l[k]);
             }
+            k++;
         }
+        if (!w.empty()) words.push_back(w);
     }
+    return words;
+}
+// the paragraph's lines [a, b) filled again within `budget`; returns the lines it now takes
+inline std::vector<Line> fill(const std::vector<Line>& words, int budget) {
+    std::vector<Line> out;
+    const int space = char_width(u' ');
+    for (const Line& w : words) {
+        if (!out.empty() && line_width(out.back()) + space + line_width(w) <= budget) out.back() += u" " + w;
+        else out.push_back(w);
+    }
+    return out;
 }
 inline std::u16string join_lines(const std::vector<Line>& lines) {
     std::u16string out;
@@ -171,12 +168,14 @@ inline bool has_dpad(const Line& l) {
     return false;
 }
 
-// The text with every item-button list naming the d-pad as well; `changed` how many lists were.
+// The text with every item-button list naming the d-pad as well; `changed` how many lists were, `grown` how many
+// paragraphs took one more line than before.
 inline std::u16string add_dpad_lists(const std::u16string& t, int* changed);
-inline std::u16string add_dpad(const std::u16string& t, int* changed = nullptr) {
+inline std::u16string add_dpad(const std::u16string& t, int* changed = nullptr, int* grown = nullptr) {
     int n = 0;
     std::u16string out = add_dpad_lists(t, &n);
     if (changed) *changed = n;
+    if (grown) *grown = 0;
     if (!n) return out;
     const std::vector<Line> before = split_lines(t);
     int budget = 0;
@@ -191,7 +190,29 @@ inline std::u16string add_dpad(const std::u16string& t, int* changed = nullptr) 
             too_long |= line_width(lines[b]) > budget;
             b++;
         }
-        if (changed_here && too_long) rewrap(lines, a, b, budget);
+        if (changed_here && too_long) {
+            // as few lines as fit, at least as many as before (a dialogue page keeps its lines), balanced: the
+            // narrowest width that still fits them, so the lines end about even as the game's authors wrote them
+            const std::vector<Line> words = words_of(lines, a, b);
+            std::vector<Line> filled = fill(words, budget);
+            const size_t want = std::max(filled.size(), b - a);
+            if (filled.size() > b - a && grown) ++*grown;
+            int lo = 0, hi = budget;  // fill(words, hi) fits in `want` lines
+            while (lo + 1 < hi) {
+                const int mid = (lo + hi) / 2;
+                (fill(words, mid).size() <= want ? hi : lo) = mid;
+            }
+            filled = fill(words, hi);
+            const size_t extra = filled.size() > b - a ? filled.size() - (b - a) : 0;
+            lines.erase(lines.begin() + long(a), lines.begin() + long(b));
+            lines.insert(lines.begin() + long(a), filled.begin(), filled.end());
+            b = a + filled.size();
+            // a grown paragraph followed by two or more empty lines (a dialogue's page padding) gives one of them up, so
+            // the text keeps its line count and the next pages start where they did; a single empty line between two
+            // paragraphs stays
+            for (size_t k = 0; k < extra && b + 1 < lines.size() && blank(lines[b]) && blank(lines[b + 1]); k++)
+                lines.erase(lines.begin() + long(b));
+        }
         a = b;
     }
     return join_lines(lines);

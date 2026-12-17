@@ -710,6 +710,23 @@ bool button_glyphs::guide_shift(uint32_t pane, float& right, float& down) {
     return true;
 }
 
+// (this fork, D-pad items round 7, the owner: "a very faint X there, MAP only; remove it") The sea chart's guide shows a
+// third button, X, greyed (its zoom, not usable there), just right of the compass: not drawn while the menu's prompts
+// are moved (guide_shift) and the guide shows more than A and B. Its N_X_00 under the moved N_All_00.
+bool button_glyphs::hide_guide_x(uint32_t pane) {
+    const uint32_t all0 = g_guide_all[0].load(std::memory_order_relaxed), all1 = g_guide_all[1].load(std::memory_order_relaxed);
+    if (!all0 && !all1) return false;
+    const char* n = (const char*)mem::ptr(pane + 0x80);
+    if (n[0] != 'N' || n[2] != 'X' || std::strncmp(n, "N_X_00", 24) != 0) return false;
+    uint32_t p = ld32(pane + 0x0C);
+    for (int i = 0; i < 4 && p; i++, p = ld32(p + 0x0C)) {
+        if (p == all0) return g_guide_three[0].load(std::memory_order_relaxed);
+        if (p == all1) return g_guide_three[1].load(std::memory_order_relaxed);
+        if ((p & 3) || p < mem::kMem2Start || p > mem::kMem2End - 0x90) return false;
+    }
+    return false;
+}
+
 void button_glyphs::calculate_pane(Cpu* c, PpcFunc calculate) {
     // (this fork) every pane's matrix passes here (thousands a frame): in a session that never
     // restyled the prompts nothing below applies, so the name compares are skipped (docs/perf-test.md)
@@ -1003,6 +1020,56 @@ void button_glyphs::draw_text_box(Cpu* c, PpcFunc draw) {
     hud_action = previous_action;
 }
 
+// (this fork, 17 Dec 2026, D-pad items round 7, the owner: "the d-pad shown inside help texts is the Wii U style '+'
+// d-pad; replace it with our Switch-style d-pad, wherever the game shows it in text") The text's d-pad, U+E041 of the
+// icon font ("{3.34:}": "Y, X, R, or [d-pad]", "press up on [d-pad]"), drawn from a sheet of its own with the HUD's
+// picture of the Switch's four buttons (mods/dpad_art.h, drawn in code; dark with the Dark look), made once per font
+// page as keycap_sheet makes its sheets (the page's 16-byte header, a linear RGBA8 texture at +0x10). The quad becomes
+// an RGBA picture (not a coverage glyph) in white, over the whole sheet.
+constexpr uint32_t kTextDpad = 0xE041;
+uint32_t dpad_text_sheet(uint32_t source_sheet, bool dark) {
+    struct Entry { uint32_t source; bool dark; uint32_t sheet; };
+    static std::mutex mutex;
+    static std::vector<Entry> cache;
+    std::lock_guard lock(mutex);
+    for (const auto& e : cache) if (e.source == source_sheet && e.dark == dark) return e.sheet;
+    constexpr uint32_t kSize = 128;
+    const std::vector<uint8_t> px = dpad_art::draw(int(kSize), dark ? dpad_art::Look::kHudDark : dpad_art::Look::kHud);
+    const uint32_t object = mem::host_alloc(0x100, 256), image = mem::host_alloc(kSize * kSize * 4, 256);
+    if (!object || !image) return 0;
+    std::memset(mem::ptr(object), 0, 0x100);
+    std::memcpy(mem::ptr(object), mem::ptr(source_sheet), 16);
+    st8(object + 0x0E, 0);
+    std::memcpy(mem::ptr(image), px.data(), px.size());
+    const uint32_t texture = object + 0x10;
+    st32(texture, 5); st32(texture + 4, kSize); st32(texture + 8, kSize); st32(texture + 12, 1);
+    st32(texture + 16, 1); st32(texture + 20, 0x1A); st32(texture + 28, 1);
+    st32(texture + 32, kSize * kSize * 4); st32(texture + 36, image); st32(texture + 48, 1);
+    st32(texture + 56, kSize); st32(texture + 60, kSize);
+    st32(texture + 0x78, 1); st32(texture + 0x80, 1); st32(texture + 0x84, 0x00010203);
+    Cpu init{}; init.r[3] = texture;
+    imp_gx2_GX2InitTextureRegs(&init);
+    cache.push_back({source_sheet, dark, object});
+    LOG("[dpad-items] the d-pad in texts: the Switch's four buttons (%ux%u, %s; font page %08X)", kSize, kSize,
+        dark ? "dark" : "light", source_sheet);
+    return object;
+}
+bool dpad_text_quad(std::vector<Held>& saved, uint32_t quad, bool dark) {
+    const uint32_t source = ld32(quad + 0x28);
+    if ((source & 3) || source < mem::kMem2Start || source > mem::kMem2End - 0x10) return false;
+    const uint32_t sheet = dpad_text_sheet(source, dark);
+    if (!sheet) return false;
+    patch(saved, quad + 0x28, sheet);
+    patch_float(saved, quad + 0x18, 0.f);
+    patch_float(saved, quad + 0x1C, 0.f);
+    patch_float(saved, quad + 0x20, 1.f);
+    patch_float(saved, quad + 0x24, 1.f);
+    shared_patch::hold(saved, quad + 0x2C, 4, [](uint32_t word) { return word & ~0xFF01u; });
+    for (uint32_t corner : {0x10u, 0x14u})
+        shared_patch::hold(saved, quad + corner, 4, [](uint32_t rgba) { return rgba | 0xFFFFFF00u; });
+    return true;
+}
+
 // Group-3 tags print U+E000..E003 for A/B/X/Y and U+E083..E086 for L/R/ZL/ZR. The
 // existing RTL PrintGlyph hook still runs inside the original. Once by label has been used
 // (or is live), mark even in by-position mode: switching the setting must also affect text
@@ -1011,7 +1078,10 @@ extern "C" void hook_0286E9F0(Cpu* c) {
     const int face = button_glyphs::face_character(c->r[4]);
     const int shoulder = button_glyphs::shoulder_character(c->r[4]);
     // (local) Dark marks the other input icons too (sticks, D-pad, + and -), to recolour them in dialogue
-    const int extra = style().face == FaceStyle::kKeyboard || style().dark ? button_glyphs::input_character(c->r[4]) : -1;
+    // (this fork, D-pad items) the d-pad (U+E041, "{3.34:}") always while D-pad items is on: drawn as the Switch's four
+    // buttons (dpad_text_quad)
+    const bool dpad_mark = c->r[4] == kTextDpad && mods::dpad_items_switch_dpad();
+    const int extra = style().face == FaceStyle::kKeyboard || style().dark || dpad_mark ? button_glyphs::input_character(c->r[4]) : -1;
     if (style().dark && c->r[4] >= 0xE000 && c->r[4] < 0xE100) {  // WWHD_DARK_TRACE=1: each icon character once
         static const bool trace = getenv("WWHD_DARK_TRACE") && *getenv("WWHD_DARK_TRACE") == '1';
         if (trace) {
@@ -1037,7 +1107,7 @@ extern "C" void hook_0286E9F0(Cpu* c) {
         c->r[4] = face >= 0 ? 0xE000 + look.buttons[identity] : letters[look.buttons[identity]];
     }
     f_0286E9F0_orig(c);
-    if (list && ld16(list + 4) == count + 1 && marking()) {
+    if (list && ld16(list + 4) == count + 1 && (marking() || dpad_mark)) {
         const uint32_t flags = list + 0xA4 + count * 0x30 + 0x2F;
         st8(flags, face >= 0 ? button_glyphs::mark(ld8(flags), face)
                  : shoulder >= 0 ? button_glyphs::mark_shoulder(ld8(flags), shoulder)
@@ -1228,6 +1298,10 @@ extern "C" void hook_028F7C7C(Cpu* c) {
         const int shoulder = button_glyphs::marked_shoulder(ld8(quad + 0x2F));
         const bool cstick = button_glyphs::marked_cstick(ld8(quad + 0x2F));
         const bool start = button_glyphs::marked_start(ld8(quad + 0x2F));
+        // (this fork, D-pad items) the d-pad in a text: the Switch's four buttons (dpad_text_quad)
+        if (hud_face < 0 && hud_shoulder < 0 && button_glyphs::marked_input(ld8(quad + 0x2F)) == 0 &&
+            mods::dpad_items_switch_dpad() && dpad_text_quad(saved, quad, look.dark))
+            continue;
         // (local) Dark: a button icon in a dialogue (not a HUD letter or caption) comes from the dark copy of its page
         if (look.dark && hud_face < 0 && hud_shoulder < 0 &&
             (face >= 0 || shoulder >= 0 || cstick || button_glyphs::marked_input(ld8(quad + 0x2F)) >= 0)) {
