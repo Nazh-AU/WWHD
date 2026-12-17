@@ -138,6 +138,7 @@
 02714B0C  # hdIngameUi_c::assignItemSlot: an item put on X/Y/R moves off the d-pad too (one button per item; dpad_items.cpp)
 0263198C  # hdMenuItem_c::finishFloatSelection: a touch drop onto a d-pad box (dpad_items.cpp)
 026315AC  # hdMenuItem_c::moveDragSelection: the finger's place, the d-pad box under it glows and takes the drop (dpad_items.cpp)
+0268DECC  # hdMenuButtons: to MenuOpen (the tabs' drop-in), skipped on the way back from an Info box or a bag (dpad_items.cpp)
 02615ED0  # cking::ui::input::EventMgr::findTarget: only a drop box under the finger counts (D-pad items round 7; dpad_items.cpp)
 02632BBC  # hdMenuItem_c::beginKeySelection: the X/Y/R flight drawn as the d-pad's, the floating icon hidden (dpad_items.cpp)
 025B6DA0  # dSv_player_bag_item_c::setBaitItemEmpty(btn): btn 3 (the d-pad) run as for R (dpad_items.cpp)

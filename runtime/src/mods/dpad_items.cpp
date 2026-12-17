@@ -63,6 +63,7 @@ extern "C" void f_025B58C0_orig(Cpu*);
 extern "C" void f_02714B0C_orig(Cpu*);
 extern "C" void f_0263198C_orig(Cpu*);
 extern "C" void f_026315AC_orig(Cpu*);
+extern "C" void f_0268DECC_orig(Cpu*);
 extern "C" void f_02632BBC_orig(Cpu*);
 extern "C" void f_02615ED0_orig(Cpu*);
 
@@ -594,7 +595,10 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
         const bool flying = g_land[d] && now < g_land[d];
         // while its item flies in, or a dragged item is over it (the game's boxes: startFloat 0266FF54 at the
         // assignment, cancelFloat once the flight is over; the hovered box during a drag)
-        const bool hovered = g_drag_step + 1 >= now && on_box(b, g_drag_x, g_drag_y);
+        // (the drag's point is reported as the finger moves; a finger held still keeps the last one while the game's
+        // boxes still float: ZeldaSW2 17 Dec, g45.png, a still finger on the left box showed the Float, not the Switch)
+        const bool held = g_drag_step + 1 >= now || (fresh(rfloat) && rfloat.own > 0);
+        const bool hovered = held && on_box(b, g_drag_x, g_drag_y);
         const bool glowing = (flying || hovered) && g_art.glow.pic;
         if (anticipate && !glowing && g_art.float_w.pic) {
             // the Float window over the box: 276 x 122 round 260 x 106, scale (1, 0.94), added in blue as the Switch's
@@ -1660,8 +1664,30 @@ extern "C" void hook_02714B0C(Cpu* c) {
     }
     mods::after_xyr_assign(slot, key, previous);
 }
+// hdMenuButtons (the ITEMS / MAP tabs, ui+0x184): to StateID_MenuOpen (10496744), whose init plays the tabs' drop-in
+// from its first frame. Round 8 (the owner: "Press A for Info on an item, then A to close: the menu replays its opening"):
+// the window state (1049ECDC) leaves through ToMenu (1049EC84, its close 0270E844 at 0270E8E0), and ToMenu's execute
+// calls this at 0270E42C on every entry. The tabs stay shown (StateID_Display) while a window is open, so on that way
+// back the call is skipped; the menu's opening from play (previous state Play, 1049EC00) is the game's own. The UI's
+// previous state is ui+0x1C (changeState 020063C0 keeps it at the machine's +0xC, 02006404). The game does it with the
+// mod off too (ZeldaSW2 17 Dec, koff.png); skipped only with D-pad items on.
+extern "C" void hook_0268DECC(Cpu* c) {
+    if (mods::dpad_items()) {
+        const uint32_t ui = ld32(GD(0x101F8344));
+        if (ui && mods::guest(ui, 0x240) && c->r[3] == ld32(ui + 0x184)) {
+            const uint32_t cur = ld32(ui + 0x18), d = cur ? ld32(cur + 8) : ld32(ui + 0x14);
+            if (d == GD(0x1049EC84) && ld32(ui + 0x1C) == GD(0x1049ECDC)) {
+                if (mods::dpad_items_log_on()) LOG("[dpad-items] the tabs' drop-in skipped (back from a window)");
+                return;
+            }
+        }
+    }
+    f_0268DECC_orig(c);
+}
 // hdMenuItem_c::finishFloatSelection: a drag let go with no box of the game's under it (see touch_drop)
 extern "C" void hook_0263198C(Cpu* c) {
+    // the drag is over: its point no longer counts (the boxes also float during an assignment's flight)
+    struct Forget { ~Forget() { mods::g_drag_x = mods::g_drag_y = 1e6f; } } forget;
     if (mods::touch_drop(c)) return;
     f_0263198C_orig(c);
 }
