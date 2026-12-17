@@ -89,7 +89,7 @@ inline int char_width(char16_t u) {
     if (u >= u'0' && u <= u'9') return 560;
     return 540;
 }
-constexpr int kIconWidth = 900;
+constexpr int kIconWidth = 1250;  // measured on ZeldaSW2 (17 Dec, round 7): an icon is about 2.3 letters wide
 inline int width(const std::u16string& t, size_t a, size_t b) {
     int w = 0;
     for (size_t i = a; i < b;) {
