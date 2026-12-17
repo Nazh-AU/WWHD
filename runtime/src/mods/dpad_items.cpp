@@ -907,7 +907,9 @@ void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_pag
                  screen_mode::single_screen(), fresh(rbox), fresh(g_rbox[0]), fresh(g_rbox[1]), fresh(cross), show_menu, show_play);
         if (last != line) last = line, LOG("[dpad-items] diag draw: %s", line);
     }
-    measure_zr_word(c);
+    // (only once our HUD draws: asked at the first passes, the game's font was not there yet and the page fell back to
+    // the overlay font for good, ZeldaSW2 17 Dec r10es3.log "the game's menu font can't be read")
+    if (show_play || show_l) measure_zr_word(c);
     if (!show_play && !show_menu && !show_l) {
         if (g_drawn) hud::store().drop(kOwner), g_drawn = false;
         return;
