@@ -74,6 +74,9 @@ bool texture(const std::string& spec, Image& out, std::string& error);
 bool texture_size(const std::string& spec, uint32_t& width, uint32_t& height);
 // "<Layout>/<pane>". False when the pack, the layout or the pane is missing.
 bool pane(const std::string& spec, Pane& out);
+// (this fork, D-pad items) "<Layout>/<texture>": the first material (in name order) that draws the texture, e.g. a
+// window's frame, whose material the pane list does not carry. False when none does.
+bool material_for(const std::string& spec, std::string& material);
 // A member file of an archive of the pack, e.g. ("CommandGuide_00_msbt", "CommandGuide_00.msbt"): the
 // archive <name>.szs, decoded. False with a short reason (also while the game has not opened its pack).
 bool file(const std::string& archive_name, const std::string& member, Bytes& out, std::string& error);

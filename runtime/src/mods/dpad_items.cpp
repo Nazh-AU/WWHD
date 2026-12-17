@@ -12,6 +12,7 @@
 #include "dpad_items.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -47,6 +48,7 @@
 extern "C" void f_023E8C74_orig(Cpu*);
 extern "C" void f_0268F420_orig(Cpu*);
 extern "C" void f_025BAC50_orig(Cpu*);
+extern "C" void f_02632754_orig(Cpu*);
 
 namespace mods {
 namespace {
@@ -193,6 +195,8 @@ struct Seen {
 std::mutex g_seen_mu;
 Seen g_cross, g_rbox[2];  // the HUD's d-pad on the TV; R's box on the TV (0) and the GamePad (1)
 std::atomic<uint64_t> g_pass{1};
+std::atomic<uint32_t> g_cross_pane{0}, g_baton_pane{0};  // the TV HUD's d-pad and its Wind Waker (Pane::Draw)
+std::atomic<int> g_hud_layout{0};                         // 0: A (items in), 1: B (d-pad lowered)
 
 bool pane_seen(uint32_t pane, Seen& out) {
     constexpr uint32_t kParent = 0x0C, kSize = 0x3C, kFlags = 0x44, kAlpha = 0x45, kGlobal = 0x48;
@@ -246,7 +250,12 @@ void shown_rbox(Seen& out) {
 // paper's torn top edge). Inside, as the Y box shows its disc and item (measured on the console's picture: the disc
 // ends 99 units from the box's left, the item starts 34 further): the d-pad label 84 wide, 62 left of the centre
 // (its buttons reach 40 from its centre), the item 70 wide (the game's icon size) 45 right of the centre.
-constexpr float kCrossUnits = 58, kIconUnits = 56, kIconDist = 57;
+// (Round 4, the owner: the Wind Waker overlaps the up button a little; the other three should match.) Measured on
+// ZeldaSW2 (e_play2.png, 1080p): the Wind Waker's stick centre 50 px above the cross centre (43 units; 1 unit = 1.16 px
+// there), its lower end over the up button; our items were 57 units out, clear of their buttons. Two layouts:
+// A: the items 43 out, over their buttons as the Wind Waker is (kIconDistIn); B: the d-pad and its items 14 lower,
+// the Wind Waker held where it was, the items 57 out (kLower): even gaps all round.
+constexpr float kCrossUnits = 58, kIconUnits = 56, kIconDist = 57, kIconDistIn = 43, kLower = 14;
 constexpr float kBoxScale = 0.70f, kBoxW = 260, kBoxH = 106, kBoxPitch = 285, kBoxCap = 38, kBoxAlpha = 200,
                 kLabelX = -62, kLabelW = 84, kItemX = 45, kItemW = 70, kBoxGap = 8;
 constexpr int kBoxOrder[kDirs] = {0, 2, 1};  // left to right: d-pad left, down, right (as the buttons sit)
@@ -301,10 +310,19 @@ void art_handles() {
                     std::memcpy(&m[(y * img.width + x) * 4], &img.rgba[(y * img.width + (img.width - 1 - x)) * 4], 4);
             right = store.create_image(kOwner, img.width, img.height, img.width * 4, m.data(), m.size());
         };
-        if (game_layouts::texture("IconSlideArea_00/DropSlideL_00^t", img, error)) both(g_art.box, g_art.box_right);
+        // with the frame's own material (its black and white colours), as the game draws the Y / X / R boxes: without
+        // it ours were much darker (ZeldaSW2 17 Dec, e_items4.png: inside 75,75,71 against the Y box's 129,131,122)
+        auto with_material = [](const char* spec) {
+            std::string m;
+            const std::string s = spec;
+            const bool found = game_layouts::material_for(s, m);
+            if (log_on()) LOG("[dpad-items] %s: material %s", spec, found ? m.c_str() : "(none found)");
+            return found ? s + "#" + m : s;
+        };
+        if (game_layouts::texture(with_material("IconSlideArea_00/DropSlideL_00^t"), img, error)) both(g_art.box, g_art.box_right);
         else if (log_on()) LOG("[dpad-items] the game's box picture is not readable (%s): plain boxes", error.c_str());
         // the box's glow when an item is put on it (the game's Switch window, W_*DropSlideSwich_00)
-        if (game_layouts::texture("IconSlideArea_00/DropSlideSwichL_00^t", img, error)) both(g_art.glow, g_art.glow_right);
+        if (game_layouts::texture(with_material("IconSlideArea_00/DropSlideSwichL_00^t"), img, error)) both(g_art.glow, g_art.glow_right);
     }
     static const int kArtDir[kDirs] = {dpad_art::kLeft, dpad_art::kRight, dpad_art::kDown};
     for (int d = 0; d < kDirs; d++)
@@ -316,7 +334,8 @@ void art_handles() {
 }
 
 void hud_items(Cpu* c, Out& o, const Seen& cross, const uint8_t items[kDirs], const bool usable[kDirs]) {
-    const float k = cross.w / kCrossUnits, icon = kIconUnits * k, dist = kIconDist * k;
+    const float k = cross.w / kCrossUnits, icon = kIconUnits * k;
+    const float dist = (g_hud_layout.load(std::memory_order_relaxed) == 0 ? kIconDistIn : kIconDist) * k;
     const float dx[kDirs] = {-dist, dist, 0}, dy[kDirs] = {0, 0, dist};
     for (int d = 0; d < kDirs; d++) {
         if (items[d] == kNone) continue;
@@ -358,20 +377,32 @@ Count count_of(uint32_t info, uint8_t item, uint8_t key) {
     return c;
 }
 
-// an item put on a box: the game's own icon flies there (start_flight), the box shows it when it lands (8 logic
-// steps, the flight's fixed length: distance / 8 a step, 02632BBC) with the game's pop (1.2 -> 0.97 -> 1.0 over 8
-// steps, BtnItemIcon_00_Decide) and its Switch glow until the pop ends
+// an item put on a box: it flies there as the game's own flight does (start_flight: 02632BBC, distance / 8 a step, 8
+// logic steps, its sound and the cell's Decide), the box shows it when it lands, then a light settle and the box's
+// Switch glow. Round 4 (the owner): the game's floating icon (sMenuIcon, *0x101F5578) is drawn at 1.3 times a grid icon
+// with a cyan-white glow (BtnItemIcon_00_Float: N_ItemIcon_00 1.3, P_BtnFloat_00 alpha 128-220) and under our HUD
+// boxes, so ours went white, stayed large and blinked on arrival. Ours now: the game's icon not drawn
+// (dpad_items_hide_pane) and the item drawn here over the boxes, shrinking on the way from its grid size (about 2.2
+// times the box's icon: measured on ZeldaSW2 17 Dec, e_items4.png, the grappling hook 120 px in the grid, 55 px in its
+// box) to exactly its size in the box, the last step on the box's own place.
 constexpr uint64_t kFlightSteps = 8, kPopSteps = 8;
+constexpr float kGridToBox = 2.2f;
 uint64_t g_land[kDirs] = {};  // the step the item lands on its box (0: none flying)
+struct Flight { float x = 0, y = 0; uint64_t start = 0; uint8_t item = 0; };
+Flight g_fly[kDirs];          // where it starts (TV units), when, which item
+std::atomic<uint64_t> g_hide_float_until{0};  // the game's floating icon not drawn before this step
+// the settle once it is in: 1.0 -> 0.96 -> 1.0 over 8 steps (no size jump on arrival)
 float pop_scale(uint64_t since) {
     const float t = float(since) / kPopSteps;
     if (t >= 1) return 1.f;
-    return t < 0.5f ? 1.2f - (1.2f - 0.97f) * (t / 0.5f) : 0.97f + 0.03f * ((t - 0.5f) / 0.5f);
+    return t < 0.5f ? 1.f - 0.04f * (t / 0.5f) : 0.96f + 0.04f * ((t - 0.5f) / 0.5f);
 }
 
 void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], uint32_t info) {
     art_handles();
     const uint64_t now = step();
+    struct Flying { float x, y, w; uint8_t item; };
+    std::vector<Flying> flights;  // drawn last, over every box
     for (int i = 0; i < kDirs; i++) {
         const int d = kBoxOrder[i];
         const BoxPlace b = box_place(rbox, d);
@@ -387,7 +418,7 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
             o.rect(x, y, w, h, with_alpha(0x80827C00u, kBoxAlpha / 255.f * rbox.fade));
         }
         const bool flying = g_land[d] && now < g_land[d];
-        const bool glowing = g_land[d] && now < g_land[d] + kPopSteps;
+        const bool glowing = g_land[d] && !flying && now < g_land[d] + kPopSteps;  // (once it is in, as the game's)
         if (glowing && g_art.glow) {  // the Switch window over the box (its own size: 292 x 137 round 260 x 106)
             const float gw = 292 * s, gh = 137 * s, gcap = kBoxCap * s * (137.f / 106.f), gx = cx - gw / 2, gy = cy - gh / 2;
             const uint32_t gl = with_alpha(0xFFFFFF00u, rbox.fade);
@@ -398,7 +429,16 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
         }
         const float lw = kLabelW * s;
         o.picture(g_art.label[d], cx + kLabelX * s - lw / 2, cy - lw / 2, lw, lw, with_alpha(0xFFFFFF00u, rbox.fade));
-        if (items[d] == kNone || flying) continue;
+        if (flying) {
+            // its place and size at this step: 1/8 of the way at the start's step, the box's own on the last
+            const Flight& f = g_fly[d];
+            const float t = std::clamp(float(now - f.start + 1) / kFlightSteps, 0.f, 1.f);
+            const float ex = cx + kItemX * s, ew = kItemW * s, sw = ew * kGridToBox;
+            const float fx = f.x + (ex - f.x) * t, fy = f.y + (cy - f.y) * t, fw = sw + (ew - sw) * t;
+            flights.push_back({fx, fy, fw, f.item ? f.item : items[d]});
+            continue;
+        }
+        if (items[d] == kNone) continue;
         const float iw = kItemW * s * (g_land[d] ? pop_scale(now - g_land[d]) : 1.f), ix = cx + kItemX * s;
         o.picture(item_ring_icons::handle(c, items[d], kOwner), ix - iw / 2, cy - iw / 2, iw, iw,
                   with_alpha(0xFFFFFF00u, rbox.fade));
@@ -417,6 +457,9 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
             o.texts.push_back(t);
         }
     }
+    for (const Flying& f : flights)
+        o.picture(item_ring_icons::handle(c, f.item, kOwner), f.x - f.w / 2, f.y - f.w / 2, f.w, f.w,
+                  with_alpha(0xFFFFFF00u, rbox.fade));
 }
 
 void publish(Out& o, uint32_t screen) {
@@ -536,7 +579,11 @@ bool start_flight(Cpu* c, uint32_t menu, int dir, uint32_t answered_idx) {
     std::memcpy(&bits, &ty, 4), st32(target + 4, bits);
     call = *c;
     guest_call(&call, kFly, {cell, target});
-    g_land[dir] = step() + kFlightSteps;
+    const uint64_t now = step();
+    g_land[dir] = now + kFlightSteps;
+    // from the cell's home (+0xA4 / +0xA8, layout units: centre origin, y up; 02632BBC starts the flight there)
+    g_fly[dir] = {640.f + float(ldf32(cell + 0xA4)), 360.f - float(ldf32(cell + 0xA8)), now, 0};
+    g_hide_float_until.store(now + kFlightSteps + 1, std::memory_order_relaxed);
     if (log_on()) LOG("[dpad-items] the item flies from place %u to the %s box (%.0f, %.0f)", idx, dir_name(dir), tx, ty);
     return true;
 }
@@ -562,6 +609,7 @@ void apply_pending(Cpu* c) {
     }
     store_keys();
     if (p.key == kNone || !start_flight(c, p.menu, p.dir, p.idx)) g_land[p.dir] = 0;
+    else g_fly[p.dir].item = item_now(info, p.key);
     LOG("[dpad-items] Quest Log %d: %s gets key %02X (item %02X)%s; keys now %s", g_log + 1, dir_name(p.dir), p.key,
         item_now(info, p.key), w.button >= 0 ? " (swapped with X / Y / R)" : "", format(g_keys).c_str());
 }
@@ -733,6 +781,11 @@ void dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
     int kind = -1;
     if (n[0] == 'C') {
         if (!std::strncmp(n, "CrossKeyBtn_00", 24)) kind = 0;
+    } else if (n[0] == 'P' && n[2] == 'B') {
+        // the Wind Waker on the d-pad (its child): kept in place when the d-pad is lowered (dpad_items_hud_shift)
+        if (!std::strncmp(n, "P_Baton_00", 24) && ld32(pane + 0x0C) == g_cross_pane.load(std::memory_order_relaxed))
+            g_baton_pane.store(pane, std::memory_order_relaxed);
+        return;
     } else if (n[0] == 'W' && n[2] == 'R') {
         if (!std::strncmp(n, "W_RDropSlide_00", 24)) kind = 1;
     }
@@ -741,6 +794,7 @@ void dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
     for (int i = 0; i < 32 && guest(ld32(root + 0x0C), 0x90); i++) root = ld32(root + 0x0C);
     const bool tv = on_tv(root);
     if (kind == 0 && !tv) return;  // (the GamePad's HUD copy)
+    if (kind == 0) g_cross_pane.store(pane, std::memory_order_relaxed);
     Seen* s = kind == 0 ? &g_cross : &g_rbox[tv ? 0 : 1];
     Seen v;
     if (!pane_seen(pane, v)) return;
@@ -750,6 +804,68 @@ void dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
 }
 
 bool dpad_items_log_on() { return log_on(); }
+
+// an hdMenuItem_c's (a grid cell's, or the floating icon's) root pane: its layout (+0x44) -> +4 -> +0xC
+uint32_t item_root(uint32_t obj) {
+    const uint32_t lyt = guest(obj, 0x48) ? ld32(obj + 0x44) : 0;
+    const uint32_t inner = guest(lyt, 8) ? ld32(lyt + 4) : 0;
+    return guest(inner, 0x10) ? ld32(inner + 0xC) : 0;
+}
+bool dpad_items_hide_pane(uint32_t pane) {
+    if (step() >= g_hide_float_until.load(std::memory_order_relaxed)) return false;
+    static const uint32_t kMenuIcon = GD(0x101F5578);  // sMenuIcon, the Items screen's floating icon
+    return pane && pane == item_root(ld32(kMenuIcon));
+}
+
+// The grid's highlight for d-pad items (Round 4, the owner: light blue, the ITEMS tab's, for the second set; X / Y / R
+// keep the game's yellow). The game shows a cell's P_ItemNow_00 (BtnItemIcon_00: its material's white colour FFE100FF,
+// the yellow) while 02632754(cell, key) says the key is on X, Y or R (select items +0x29..+0x2B; the bags by their
+// slots: key 4 the spoils 0x18-0x1F, 0x0B the bait 0x24-0x2B, 0x12 the delivery bag 0x30-0x37); 0263286C each frame
+// and 026327E8 at once play Decide (shown, alpha 180) or Cancel by it. Here it also says yes for our keys, and the
+// cell's root is noted so its P_ItemNow_00 is drawn in blue (button_glyphs.cpp hook_02874D54).
+std::array<std::atomic<uint32_t>, 64> g_blue_roots{};
+bool key_on_dpad(uint8_t key) {
+    if (key == kNone) return false;
+    const uint32_t blocked = g_blocked.load(std::memory_order_relaxed);
+    for (int d = 0; d < kDirs; d++) {
+        const uint8_t k = g_keys.k[d];
+        if (k == kNone || (blocked & (1u << d))) continue;
+        if (k == key || (key == 0x04 && k >= 0x18 && k <= 0x1F) || (key == 0x0B && k >= 0x24 && k <= 0x2B) ||
+            (key == 0x12 && k >= 0x30 && k <= 0x37))
+            return true;
+    }
+    return false;
+}
+void note_blue(uint32_t root, bool blue) {
+    if (!root) return;
+    int free = -1;
+    for (int i = 0; i < int(g_blue_roots.size()); i++) {
+        const uint32_t r = g_blue_roots[i].load(std::memory_order_relaxed);
+        if (r == root) {
+            if (!blue) g_blue_roots[i].store(0, std::memory_order_relaxed);
+            return;
+        }
+        if (!r && free < 0) free = i;
+    }
+    if (blue && free >= 0) g_blue_roots[free].store(root, std::memory_order_relaxed);
+}
+bool dpad_items_blue_root(uint32_t root) {
+    if (!root || !g_on.load(std::memory_order_relaxed)) return false;
+    for (const auto& r : g_blue_roots)
+        if (r.load(std::memory_order_relaxed) == root) return true;
+    return false;
+}
+
+bool dpad_items_hud_shift(uint32_t pane, float& right, float& down) {
+    if (!pane || g_hud_layout.load(std::memory_order_relaxed) != 1 || !g_on.load(std::memory_order_relaxed)) return false;
+    if (pane == g_cross_pane.load(std::memory_order_relaxed)) return right = 0, down = kLower, true;
+    if (pane == g_baton_pane.load(std::memory_order_relaxed)) return right = 0, down = -kLower, true;
+    return false;
+}
+void set_dpad_items_hud_layout(int layout) {
+    g_hud_layout.store(layout == 1 ? 1 : 0, std::memory_order_relaxed);
+    LOG("[dpad-items] HUD layout %s", layout == 1 ? "B (the d-pad lowered)" : "A (the items in, over their buttons)");
+}
 // (diagnostics) every pane's matrix calculation (aspect.cpp hook_028766CC), after it: the panes of interest
 void dpad_items_pane_calc(uint32_t pane) {
     if (!g_on.load(std::memory_order_relaxed) || !log_on()) return;
@@ -758,10 +874,13 @@ void dpad_items_pane_calc(uint32_t pane) {
 
 // the menu's A / B prompts go to the bottom right on the Items and MAP tabs (button_glyphs.cpp calculate_parts),
 // out of the band where the d-pad's boxes are
-// Only on the Items tab, where the boxes take the prompts' place. On MAP the boxes are not drawn, and the moved cluster
-// lay on the compass (B Back over its E, the A circle past the paper's right edge: ZeldaSW2 17 Dec, e_map1.png), so
-// MAP keeps the game's own place.
-bool dpad_items_prompts_down() { return g_on.load(std::memory_order_relaxed) && items_page_open(); }
+// On the Items and MAP tabs, in the same place (the owner, round 4: low at the right, just above the paper's bottom line;
+// in round 4's higher place it lay on MAP's compass, e_map1.png)
+bool dpad_items_prompts_down() {
+    if (!g_on.load(std::memory_order_relaxed)) return false;
+    const int tab = menu_tab();
+    return tab == 0 || tab == 1;
+}
 // the HUD's d-pad drawn as the Switch's four buttons (button_glyphs.cpp hook_02874D54: CrossKeyBtn_00's picture)
 bool dpad_items_switch_dpad() { return g_on.load(std::memory_order_relaxed); }
 
@@ -778,6 +897,51 @@ void dpad_items_reset() {
     if (g_drawn) hud::store().drop(kOwner), g_drawn = false;
 }
 }  // namespace mods
+
+// Worn items on a d-pad direction (Round 4: the Magic Armor alone on the d-pad did nothing). daPy_lk_c::execute
+// (0240CDD0) takes the Iron Boots' and the Magic Armor's "worn" flags off each step when the item is on none of X / Y / R
+// (play select slots 0..2; d_a_player_main_04.cpp:4064-4068): the armor put on by the fourth button lasted one step.
+// At the two stores (the flag already cleared in the register) it is kept when the item is on one of our directions,
+// so it stays on while assigned there and goes off when taken off the d-pad (or the mod is off), as for X / Y / R.
+namespace mods {
+bool on_dpad(uint32_t link, uint8_t item) {
+    if (!g_on.load(std::memory_order_relaxed) || !is_link(link)) return false;
+    const uint32_t info = save_info();
+    const uint32_t blocked = g_blocked.load(std::memory_order_relaxed);
+    for (int d = 0; d < kDirs; d++)
+        if (!(blocked & (1u << d)) && item_now(info, g_keys.k[d]) == item) return true;
+    return false;
+}
+}  // namespace mods
+// 0240D038 stw r0, 0x3B8(r31): the Iron Boots (0x29, flag 0x02000000) taken off. The game skips the armor's check in
+// that step (else if); when the boots stay, that check is made here as the game makes it (slots 0..2, then ours).
+// (Link from gameInfo, not r31: the translation need not have r31 in c at a site; daPy_lk_c is Link's class alone)
+extern "C" void site_0240D038(Cpu* c) {
+    const uint32_t link = ld32(mods::kGameInfo + mods::kPlayer);
+    if (!mods::on_dpad(link, 0x29)) return;
+    c->r[0] |= 0x02000000u;
+    static const uint32_t kInfo = GD(0x1046F0B0);
+    const uint32_t f1 = ld32(link + 0x3BC);
+    if (!(f1 & 1)) return;
+    for (uint32_t s = 0; s < 3; s++)
+        if (ld8(kInfo + 0x5BBB + s) == 0x2A) return;
+    if (!mods::on_dpad(link, 0x2A)) st32(link + 0x3BC, f1 & ~1u);
+}
+// 0240D09C stw r9, 0x3BC(r31): the Magic Armor (0x2A, flag 1) taken off
+extern "C" void site_0240D09C(Cpu* c) {
+    if (mods::on_dpad(ld32(mods::kGameInfo + mods::kPlayer), 0x2A)) c->r[9] |= 1u;
+}
+
+// the Items grid's "on a button" check (see g_blue_roots): yes for our keys too, the cell noted for the blue
+extern "C" void hook_02632754(Cpu* c) {
+    const uint32_t cell = c->r[3];
+    const uint8_t key = uint8_t(c->r[4]);
+    f_02632754_orig(c);
+    const bool xyr = c->r[3] & 0xFF;
+    const bool ours = !xyr && mods::dpad_items() && mods::key_on_dpad(key);
+    if (ours) c->r[3] = 1;
+    mods::note_blue(mods::item_root(cell), ours);
+}
 
 // itemButton(this): button 3 reads R's held bit (0x10); for our item, the fourth button's (0x80)
 extern "C" void hook_023E8C74(Cpu* c) {

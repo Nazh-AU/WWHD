@@ -132,6 +132,9 @@
 02714000  # hdIngameUi_c::changeActiveScreen: mSelected 2 / +0x228 2 turned into the current tab
 # D-pad items (mods/dpad_items.cpp, this fork 2026-12-17): button 3 (the game's fourth item button) for our items
 023E8C74  # daPy_lk_c::itemButton: button 3 reads R's held bit; our item answers with the fourth button's (0x80)
+@0240D038 # daPy_lk_c::execute: the Iron Boots taken off (on none of X/Y/R): kept while on a d-pad direction (dpad_items.cpp)
+@0240D09C # daPy_lk_c::execute: the Magic Armor taken off (on none of X/Y/R): kept while on a d-pad direction (dpad_items.cpp)
+02632754  # hdMenuItem_c: the Items grid's "key on X/Y/R" check: yes for d-pad keys too, highlighted in blue (dpad_items.cpp)
 023EACD4  # daPy_lk_c::cancelItemUpperReadyAnime: Aim with L (aim_controls.cpp): B's put-away, made as for A
 0268F420  # hdMenuMain_c::getSelectedItemValue: the Items screen's answer to L + a direction (the key, then none)
 025BAC50  # dSv_info_c::initdata_to_card: a Quest Log erased or new; its d-pad choices are cleared (settings.ini)

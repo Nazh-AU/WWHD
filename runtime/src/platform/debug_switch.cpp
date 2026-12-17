@@ -516,6 +516,12 @@ debugsrv::Reply heaps_cmd(const debugsrv::Args& a) {
 }
 // (9 Dec 2026, read-only) the in-game menu's MAP tab: the screens' states (is a sea chart tile zoomed?)
 debugsrv::Reply mapstate_cmd(const debugsrv::Args&) { return debugsrv::ok("mapstate: " + minus_map::map_state()); }
+// (this fork, D-pad items) the HUD d-pad's layout, A (0) or B (1), for comparing on the screen; not saved
+debugsrv::Reply dpadhud_cmd(const debugsrv::Args& a) {
+    const int layout = !a.empty() && a[0] == "1" ? 1 : 0;
+    mods::set_dpad_items_hud_layout(layout);
+    return debugsrv::ok(layout ? "dpadhud: B (the d-pad lowered)" : "dpadhud: A (the items in)");
+}
 // (9 Dec 2026) shadow flicker triage, all live and not saved (interp.cpp shadow_debug, interp_fx.cpp)
 debugsrv::Reply rsync_cmd(const debugsrv::Args& a) {
     std::string add, del;
@@ -751,6 +757,8 @@ void start() {
                           heaps_cmd);
     debugsrv::add_command("mapstate", "mapstate               (read-only) the menu's MAP tab: UI, map screen, sea chart and its pages' states",
                           mapstate_cmd);
+    debugsrv::add_command("dpadhud", "dpadhud 0|1            (D-pad items) the HUD d-pad's layout: 0 items in, 1 d-pad lowered (not saved)",
+                          dpadhud_cmd);
     debugsrv::add_command("rsync", "rsync [0|1|2] | add NAME | del NAME  the shadow fence live: off, every stage, the stage list (not saved)", rsync_cmd);
     debugsrv::add_command("framehash", "framehash [N]          (read-only) flicker detector: tiles that flicker in the next N frames (600)", framehash_cmd);
     debugsrv::add_command("shadowstat", "shadowstat             (read-only) shadow sync and fence counters since the last shadowstat; stage, switches", shadowstat_cmd);

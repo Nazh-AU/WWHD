@@ -3,11 +3,13 @@
 // HUD (sampled from the game's own pictures on the screen, 17 Dec 2026):
 //   kHud:   the in-game HUD's d-pad (it replaces the game's Wii U "+" picture, CrossKeyBtn_00): near-white
 //           buttons (235) with grey marks (132..143) and a soft shadow, as the game's cross.
-//   kHudDark: the same for the HUD's dark buttons (the port's Dark look: the game's plates multiplied by
-//           button_glyphs::kDarkPlate, 4C5056): dark grey buttons, light marks.
-//   kLabel: the Items screen's d-pad boxes, with the weight of the game's Y / X discs: four solid grey buttons
-//           (128,132,138, a darker lower edge and rim); the one the box stands for filled with the discs' letter
-//           grey (84) and a light arrow, the other three without a mark.
+//   kHudDark: the same for the HUD's dark buttons (the port's Dark look), drawn to land on the game's own A / B
+//           buttons beside them: grey discs with a light ring and a dark grey mark (on the console the picture
+//           shows about 1.83 times its values: fill 76 -> 139, rim 47 -> 86; the A button is fill 130,134,140,
+//           ring up to 186,184,182, letter 89: ZeldaSW2 17 Dec, e_play2.png).
+//   kLabel: the Items screen's d-pad boxes, with the weight of the game's Y / X discs: four solid light grey
+//           buttons (128,132,138, a darker lower edge and rim); the one the box stands for carries a dark grey
+//           arrow (the discs' letter grey, 84), the other three no mark.
 // Pure (no game memory): runtime/tools/dpad_items_test.cpp checks it on a computer.
 #pragma once
 #include <algorithm>
@@ -64,25 +66,25 @@ inline std::vector<uint8_t> draw(int size, Look look, int marked = kNoDir) {
                         }
                         if (r >= kRadius) continue;
                         const float fade = 1.f;
-                        const bool rim = r > kRadius - 0.022f;
+                        const bool rim = r > kRadius - (dark ? 0.03f : 0.022f);
                         const bool lower = dy > kRadius * 0.35f;  // the darker lower edge (as the game's discs)
                         float c[3];
                         if (dark) {
-                            const float k = rim ? 0.62f : (lower && r > kRadius * 0.6f ? 0.88f : 1.f);
-                            c[0] = 76 * k / 255.f, c[1] = 80 * k / 255.f, c[2] = 86 * k / 255.f;
+                            if (rim) c[0] = 102 / 255.f, c[1] = 101 / 255.f, c[2] = 99 / 255.f;
+                            else {
+                                const float k = lower && r > kRadius * 0.6f ? 0.9f : 1.f;
+                                c[0] = 71 * k / 255.f, c[1] = 73 * k / 255.f, c[2] = 77 * k / 255.f;
+                            }
                         } else if (hud) {
                             const float v = rim ? 150.f : (lower && r > kRadius * 0.6f ? 222.f : 236.f);
                             c[0] = c[1] = c[2] = v / 255.f;
-                        } else if (mark) {  // kLabel: the box's own direction
-                            const float k = rim ? 0.75f : 1.f;
-                            c[0] = 84 * k / 255.f, c[1] = 86 * k / 255.f, c[2] = 90 * k / 255.f;
                         } else {
                             const float k = rim ? 0.75f : (lower && r > kRadius * 0.55f ? 0.85f : 1.f);
                             c[0] = 128 * k / 255.f, c[1] = 132 * k / 255.f, c[2] = 138 * k / 255.f;
                         }
                         over(d, c[0], c[1], c[2], fade);
                         if (mark && in_triangle(x, y, kCx[b], kCy[b], kOx[b], kOy[b], hud ? 0.075f : 0.085f)) {
-                            const float m = (dark ? 214.f : hud ? 136.f : 226.f) / 255.f;
+                            const float m = (dark ? 49.f : hud ? 136.f : 84.f) / 255.f;
                             over(d, m, m, m, 1.f);
                         }
                     }

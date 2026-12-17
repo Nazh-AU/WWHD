@@ -639,9 +639,11 @@ Point button_centre(uint32_t group, uint32_t picture) {
 
 std::atomic<uint32_t> g_guide_all[2] = {};  // (D-pad items) the guides' N_All_00 to move down now (0: none)
 // layout units (y up). Moved down 520 the cluster lay on the Items page's last grid item (ZeldaSW2 17 Dec, e_items3.png:
-// prompts x 1675-1805, y 830-960 of 1920 x 1080; that item x 1600-1735, y 800-970); 400 down and 50 right puts it right
-// of the grid under the page arrow (x 1750-1880, y 650-780 there: only the background)
-constexpr float kGuideDown = 400, kGuideRight = 50;
+// prompts x 1675-1805, y 830-960 of 1920 x 1080; that item x 1600-1735, y 800-970); 400 down and 50 right put it right
+// of the grid under the page arrow (x 1745-1882, y 640-778). Round 4 (the owner): further right and all the way down, just
+// above the light blue line at the paper's bottom (from y 1000 there), beside the bottom item, on MAP the same: 147
+// further down and 9 further right (220 and 13 px at 1.5 px a unit)
+constexpr float kGuideDown = 547, kGuideRight = 59;
 
 struct GuideLayout {
     bool known = false;
@@ -1330,9 +1332,42 @@ bool draw_switch_dpad(Cpu* c, uint32_t picture) {
 // CommandGuide, the floating CommandA prompt and IconSlideArea use the same ABXY background
 // texture, with separate text panes for the letters. Style the picture's four vertex colours
 // instead of swapping that shared texture (which cannot distinguish A from B/X/Y).
+// (this fork, D-pad items) a grid cell's highlight for a d-pad item in the ITEMS tab's blue: its material's white colour
+// (the game's yellow FFE100FF, BtnItemIcon_00.bflyt) found in the material and held for this draw only (two threads draw)
+bool draw_blue_highlight(Cpu* c, uint32_t picture) {
+    if (!mods::dpad_items() || pane_name(picture) != "P_ItemNow_00") return false;
+    uint32_t root = picture;
+    for (int i = 0; i < 32; i++) {
+        const uint32_t p = ld32(root + 0x0C);
+        if ((p & 3) || p < mem::kMem2Start || p > mem::kMem2End - 0x90) break;
+        root = p;
+    }
+    if (!mods::dpad_items_blue_root(root)) return false;
+    const uint32_t material = ld32(picture + 0xF4);
+    if ((material & 3) || material < mem::kMem2Start || material > mem::kMem2End - 0x80) return false;
+    // ITEMS tab blue: (0, 198, 250) on the screen (e_items4.png, 17 Dec); material colours are linear light
+    // (game_layouts.h apply_material), so (0, 144, 243) here (calculated: sRGB 198 -> linear 0.565, 250 -> 0.955)
+    constexpr uint32_t kYellow = 0xFFE100FFu, kBlue = 0x0090F3FFu;
+    static std::atomic<int> logged{0};
+    for (uint32_t off = 0; off < 0x80; off += 4)
+        if (ld32(material + off) == kYellow) {
+            if (!logged.exchange(1) && mods::dpad_items_log_on())
+                LOG("[dpad-items] the grid's highlight colour at material +0x%X: blue for d-pad items", off);
+            std::vector<Held> held;
+            shared_patch::hold_value(held, material + off, 4, kBlue);
+            f_02874D54_orig(c);
+            shared_patch::release(held);
+            return true;
+        }
+    if (!logged.exchange(2) && mods::dpad_items_log_on())
+        LOG("[dpad-items] the grid's highlight colour (FFE100FF) not found in its material: left yellow");
+    return false;
+}
+
 extern "C" void hook_02874D54(Cpu* c) {
     const uint32_t picture = c->r[3];
     if (draw_switch_dpad(c, picture)) return;
+    if (draw_blue_highlight(c, picture)) return;
     const int face = button_glyphs::face_picture(pane_name(picture));
     const PromptStyle look = style();
     if (face >= 0 && look.face == FaceStyle::kKeyboard && keycap_sheet(c,input_map::kA+face)) {

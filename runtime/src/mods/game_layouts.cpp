@@ -520,6 +520,21 @@ bool pane(const std::string& spec, Pane& out) {
     return true;
 }
 
+bool material_for(const std::string& spec, std::string& material) {
+    std::string layout, item, m, error;
+    if (!split_spec(spec, layout, item, m) || !m.empty()) return false;
+    std::lock_guard lock(g_mu);
+    Archive* a = archive(layout, error);
+    if (!a || !a->has_layout) return false;
+    for (const auto& [name, mat] : a->layout.materials)
+        for (const auto& t : mat.textures)
+            if (t == item || t == item + ".bflim") {
+                material = name;
+                return true;
+            }
+    return false;
+}
+
 bool file(const std::string& archive_name, const std::string& member, Bytes& out, std::string& error) {
     if (!name_ok(archive_name)) {
         error = "bad archive name";
