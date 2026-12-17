@@ -832,6 +832,19 @@ extern "C" void f_02704D2C_orig(Cpu*);
 extern "C" void hook_02704D2C(Cpu* c) {
     const uint32_t out=c->r[3], pane=c->r[4];
     f_02704D2C_orig(c);
+    if (pane && getenv("WWHD_DPAD_ITEMS_LOG")) {  // (dpad-items round 10, diagnostics) the arrow box's flames
+        std::string chain;
+        bool arrow=false;
+        for (uint32_t p=pane,d=0; p && d<4; p=ld32(p+aspect::kPaneParent),++d) {
+            const std::string n(aspect::name_of(p));
+            arrow |= n.find("Arrow")!=std::string::npos;
+            chain += n + "<";
+        }
+        static std::string last;
+        char line[256];
+        snprintf(line,sizeof line,"%s at %.1f/%.1f (aspect follows %d)",chain.c_str(),ldf32(out),ldf32(out+4),particle_pane_follows_aspect(pane));
+        if (arrow && last!=line) { last=line; LOG("[dpad-items] diag pane position %s, frame %llu",line,(unsigned long long)aspect::game_frame()); }
+    }
     if (!pane || !particle_pane_follows_aspect(pane)) return;
     const float x=ldf32(out), y=ldf32(out+4);
     if(!std::isfinite(x)||!std::isfinite(y))return;
@@ -860,8 +873,12 @@ extern "C" void hook_025A847C(Cpu* c) {
         const auto it=particle_panes.find(key);
         if(it!=particle_panes.end()) { source=it->second;found=true; }
     }
+    const uint32_t id=c->r[5];
     f_025A847C_orig(c);
     const uint32_t emitter=c->r[3];
+    if (getenv("WWHD_DPAD_ITEMS_LOG") && group>=7 && group<=10 && position && ldf32(position)>200 && ldf32(position+4)>150)
+        LOG("[dpad-items] diag HUD emitter %08X id %04X group %u at %.1f/%.1f (pane %s), frame %llu",emitter,id,group,ldf32(position),
+            ldf32(position+4),found?source.name.c_str():"-",(unsigned long long)aspect::game_frame());
     if(!emitter)return;
     std::lock_guard<std::mutex> lock(particle_mu);
     particle_bindings.erase(emitter);
