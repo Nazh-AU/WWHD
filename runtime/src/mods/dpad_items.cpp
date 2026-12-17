@@ -479,17 +479,23 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
         // assignment, cancelFloat once the flight is over; the hovered box during a drag)
         const bool hovered = g_drag_step + 1 >= now && std::fabs(g_drag_x - (cx - 640)) <= w / 2 &&
                              std::fabs(g_drag_y - (360 - cy)) <= h / 2;
-        const bool glowing = flying || hovered;
-        if (glowing && g_art.glow) {  // the Switch window over the box (its own size: 292 x 137 round 260 x 106)
+        const bool glowing = (flying || hovered) && g_art.glow;
+        // the Switch window over the box (its own size: 292 x 137 round 260 x 106), white in its texture: the game
+        // tints it cyan. Measured on ZeldaSW2 17 Dec (anim/stock_02.png, the Y box mid-flight): (121,123,113) plain
+        // became (100,240,245), so about (97,255,255) at 0.89 alpha; under the label, and a light pass over it for
+        // the label's tint (the game's Y letter and item show through bluish). Round 6: ours was white.
+        auto glow = [&](float a) {
             const float gw = 292 * s, gh = 137 * s, gcap = kBoxCap * s * (137.f / 106.f), gx = cx - gw / 2, gy = cy - gh / 2;
-            const uint32_t gl = with_alpha(0xFFFFFF00u, rbox.fade);
+            const uint32_t gl = with_alpha(0x61FFFF00u, a * rbox.fade);
             constexpr float kLast = 1.f - 0.5f / kBoxCap;
             o.picture(g_art.glow, gx, gy, gcap, gh, gl);
             o.picture(g_art.glow, gx + gcap, gy, gw - 2 * gcap, gh, gl, kLast, kLast);
             o.picture(g_art.glow_right, gx + gw - gcap, gy, gcap, gh, gl);
-        }
+        };
+        if (glowing) glow(0.85f);
         const float lw = kLabelW * s;
         o.picture(g_art.label[d], cx + kLabelX * s - lw / 2, cy - lw / 2, lw, lw, with_alpha(0xFFFFFF00u, rbox.fade));
+        if (glowing) glow(0.3f);
         if (flying) {
             // its place and size at this step: 1/8 of the way at the start's step, the box's own on the last
             const Flight& f = g_fly[d];
@@ -1242,7 +1248,7 @@ extern "C" void hook_026315AC(Cpu* c) {
 extern "C" void hook_02632BBC(Cpu* c) {
     const uint32_t cell = c->r[3], target = c->r[4];
     const bool record = !mods::g_own_flight && mods::dpad_items() && mods::g_stock_smooth.load(std::memory_order_relaxed) &&
-                        mods::guest(cell, 0x100) && ld8(cell + 0xFC) && mods::guest(target, 8);
+                        mods::guest(cell, 0x100) && ld8(cell + 0xFC) && target && !(target & 3);  // (the target: on the stack)
     const float x0 = record ? float(ldf32(cell + 0xA4)) : 0, y0 = record ? float(ldf32(cell + 0xA8)) : 0;
     const float x1 = record ? float(ldf32(target)) : 0, y1 = record ? float(ldf32(target + 4)) : 0;
     f_02632BBC_orig(c);

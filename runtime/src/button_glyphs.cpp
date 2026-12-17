@@ -645,6 +645,11 @@ std::atomic<uint32_t> g_guide_all[2] = {};  // (D-pad items) the guides' N_All_0
 // further down and 9 further right (220 and 13 px at 1.5 px a unit)
 // MAP the same (round 6, the owner: the same spot as on Items; it keeps clear of the compass).
 constexpr float kGuideDown = 547, kGuideRight = 59;
+// the sea chart's guide has a third button (X, over A and B): the same move put its A and B 47 px lower than the Items
+// screen's in 960 x 540 shots (ZeldaSW2 17 Dec round 6, r6_items1.png A at y 445, r6_map2.png A at y 492; "Back" was cut
+// at the screen's bottom): lifted that much (94 px at 1080 lines, 63 units at 1.5 px a unit) so A and B sit in one spot
+constexpr float kGuideLiftThree = 63;
+std::atomic<bool> g_guide_three[2] = {};
 
 struct GuideLayout {
     bool known = false;
@@ -681,6 +686,8 @@ void button_glyphs::calculate_parts(Cpu* c, PpcFunc calculate) {
         const uint32_t all = game_look::find_pane(game_look::layout_root(parts), "N_All_00");
         const int i = vtable == GD(0x100EE5F8) ? 0 : 1;
         const uint32_t want = down ? all : 0;
+        const bool three = (ld8(parts + 0xDD) & 0x1F) != 3;
+        if (g_guide_three[i].exchange(three, std::memory_order_relaxed) != three && want) st8(want + 0x44, ld8(want + 0x44) | 0x10);
         const uint32_t was = g_guide_all[i].exchange(want, std::memory_order_relaxed);
         if (was != want) {  // its matrix again, with the move or without it once more
             if (was) st8(was + 0x44, ld8(was + 0x44) | 0x10);
@@ -698,7 +705,8 @@ extern "C" void hook_026F8CD0(Cpu* c) {
 bool button_glyphs::guide_shift(uint32_t pane, float& right, float& down) {
     if (!pane || (pane != g_guide_all[0].load(std::memory_order_relaxed) && pane != g_guide_all[1].load(std::memory_order_relaxed)))
         return false;
-    right = kGuideRight, down = kGuideDown;
+    const int i = pane == g_guide_all[0].load(std::memory_order_relaxed) ? 0 : 1;
+    right = kGuideRight, down = kGuideDown - (g_guide_three[i].load(std::memory_order_relaxed) ? kGuideLiftThree : 0);
     return true;
 }
 
