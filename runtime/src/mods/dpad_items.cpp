@@ -328,10 +328,14 @@ Seen g_yfloat, g_xfloat;  // (Round 9) Y's and X's (W_YDropSlideFloat_00, W_XDro
 std::atomic<uint32_t> g_arrow_part{0};
 Seen g_arrow_box;
 Seen g_item_mask;         // (Round 8) the shade over the Items page while an item's Info is open (MenuItem_00 P_ItemMask_00)
+// (Round 13) the Map page's paper (MenuMap_00 / DungeonMap_00 N_All_00/W_Base_00, 1200 x 700): during the page roll the
+// game draws that page over the strip as it fades in, so Y / X / R are covered as well as faded; ours are over everything
+Seen g_map_paper;
 std::atomic<uint32_t> g_drag_cell{0};  // the grid cell being dragged (moveDragSelection's this)
 constexpr int kBoxOrder[kDirs] = {0, 2, 1};  // left to right: d-pad left, down, right (as the buttons sit)
 
 struct Out {
+    float text_light = -1;  // the texts' light (menu_boxes: Info's shade), blended in linear light; under 0: as they are
     std::vector<hud::Command> cmds;
     std::vector<hud::Handle> pics;
     std::vector<hud::Command> texts;  // in the game's menu font (game_look::Look), drawn last
@@ -550,7 +554,7 @@ constexpr float kGlowCap = 38;  // the Switch window's frame: 38 units at each e
 void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], uint32_t info) {
     art_handles();
     const uint64_t now = step();
-    const size_t first_cmd = o.cmds.size(), first_text = o.texts.size();
+    const size_t first_cmd = o.cmds.size();
     Seen rfloat, yfloat, xfloat, item_mask;
     {
         std::lock_guard lk(g_seen_mu);
@@ -682,8 +686,7 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
         if (kLinear && cmd.kind == hud::Command::Picture && cmd.blend == hud::Blend::Alpha) cmd.blend = hud::Blend::LinearLight;
         if (mask > 0) cmd.rgba = darken(cmd.rgba, cmd.blend == hud::Blend::LinearLight ? light : shown);
     }
-    if (mask > 0)
-        for (size_t i = first_text; i < o.texts.size(); i++) o.texts[i].rgba = darken(o.texts[i].rgba, shown);
+    if (kLinear || mask > 0) o.text_light = kLinear ? light : shown;  // (publish: a text's colours are in its picture)
 }
 
 void publish(Out& o, uint32_t screen) {
@@ -696,6 +699,15 @@ void publish(Out& o, uint32_t screen) {
     if (!o.texts.empty()) {
         texts = g_look.render(std::move(o.texts), text_images, screen);
         story_notebook::fit_to_screen(texts, screen);
+        if (o.text_light >= 0)
+            for (hud::Command& t : texts) {
+                if (t.kind != hud::Command::Picture) continue;
+                const uint32_t v = uint32_t(std::clamp(o.text_light, 0.f, 1.f) * 255.f + 0.5f);
+                t.rgba = v << 24 | v << 16 | v << 8 | (t.rgba & 0xFF);
+#ifdef __SWITCH__
+                t.blend = hud::Blend::LinearLight;
+#endif
+            }
     }
     const hud::Handle list = store.begin(kOwner, screen);
     if (!list) return;
@@ -860,6 +872,16 @@ void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_pag
     // unchanged). Now also on the other tab while R's box is drawn part faded; a settled MAP page shows none.
     const bool rolling = !items_page && menu_open && fresh(rbox) && rbox.fade > 0.f && rbox.fade < 0.999f;
     const bool show_menu = (items_page && fresh(rbox)) || rolling;
+    if (show_menu && rbox.fade < 0.999f) {
+        Seen paper;
+        {
+            std::lock_guard lk(g_seen_mu);
+            paper = g_map_paper;
+        }
+        const float page = rbox.fade, cover = fresh(paper) ? std::clamp(paper.fade * paper.own, 0.f, 1.f) : 0.f;
+        rbox.fade *= (1 - cover) * (1 - cover);  // (the paper, and the map's sheet on it)
+        if (log_on()) LOG("[dpad-items] page roll: the strip's fade %.2f, the Map page's %.2f: the boxes at %.2f", page, cover, rbox.fade);
+    }
     const bool show_l = !items_page && aim_l_prompt();
     // (only once our HUD draws: asked at the first passes, the game's font was not there yet and the page fell back to
     // the overlay font for good, ZeldaSW2 17 Dec r10es3.log "the game's menu font can't be read")
@@ -1150,6 +1172,10 @@ bool dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
         out = v;
     };
     if (n[0] == 'P' && n[2] == 'I' && !std::strncmp(n, "P_ItemMask_00", 24)) return record(g_item_mask), false;
+    if (n[0] == 'W' && n[2] == 'B' && !std::strncmp(n, "W_Base_00", 24) && ldf32(pane + 0x3C) == 1200.f) {
+        record(g_map_paper);
+        return false;
+    }
     if (n[0] == 'W' && n[2] == 'R' && !std::strncmp(n, "W_RDropSlideFloat_00", 24)) {
         record(g_rfloat);
         return false;
