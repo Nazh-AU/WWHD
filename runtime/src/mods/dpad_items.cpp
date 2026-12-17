@@ -528,7 +528,16 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
     // when I'm over them. The d-pad boxes should do exactly the same, in blue"): the game's Float window on its boxes
     // (IconSlideArea_00_Float.bflan: alpha 150 -> 220 -> 150 every 30 frames, 60-frame loop; FloatCancel fades it out
     // over 5) is followed: ours shows while R's does, at R's own alpha, for an item the d-pad takes
-    const bool anticipate = fresh(rfloat) && rfloat.own > 0 && dpad_cell(g_drag_cell.load(std::memory_order_relaxed));
+    const uint32_t drag_cell = g_drag_cell.load(std::memory_order_relaxed);
+    const bool anticipate = fresh(rfloat) && rfloat.own > 0 && dpad_cell(drag_cell);
+    if (log_on() && g_drag_step + 1 >= now) {  // (diagnostics, round 8)
+        static std::string last;
+        char line[200];
+        snprintf(line, sizeof line, "R Float fresh %d own %.2f; cell %08X (+0xFC %d, key %02X): anticipate %d", fresh(rfloat),
+                 rfloat.own, drag_cell, guest(drag_cell, 0x100) ? ld8(drag_cell + 0xFC) : -1,
+                 guest(drag_cell, 0x100) ? ld32(drag_cell + 0xF4) & 0xFF : 0xFFu, anticipate);
+        if (last != line) last = line, LOG("[dpad-items] diag drag: %s", line);
+    }
     struct Flying { float x, y, w; uint8_t item; };
     std::vector<Flying> flights;  // drawn last, over every box
     for (int i = 0; i < kDirs; i++) {
@@ -615,7 +624,10 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
     // shades the page with MenuItem_00's P_ItemMask_00 (1290 x 730, alpha animated) drawn over the strip; our boxes,
     // drawn after the game's picture, are darkened by its alpha as if under it (measured on ZeldaSW2 17 Dec: the owner's
     // 15463600.jpg, the Y box 133 -> 56, 0.42 of its light)
-    float shade = fresh(item_mask) ? std::clamp(item_mask.fade * item_mask.own, 0.f, 1.f) : 0.f;
+    // The mask's alpha reaches 200 (r8a_session.log 1271-1284) while the page shows 0.42 of its light, so it darkens by
+    // 0.74 of its alpha (0.58 / 0.78; with its full alpha our opaque parts went to 0.21: i0.png, the label 134 -> 28)
+    constexpr float kMaskShade = 0.74f;
+    float shade = fresh(item_mask) ? std::clamp(item_mask.fade * item_mask.own * kMaskShade, 0.f, 1.f) : 0.f;
     (void)bag_mask;
     if (shade > 0) {
         const float k = 1.f - shade;
