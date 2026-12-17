@@ -235,6 +235,8 @@ bool dpad_items_switch_dpad();                       // the HUD's d-pad picture 
 // (aspect.cpp hook_028766CC) the HUD's d-pad and its Wind Waker moved for the calculation (layout B; units, y down)
 bool dpad_items_hud_shift(uint32_t pane, float& right, float& down);
 void set_dpad_items_hud_layout(int layout);  // (debug server "dpadhud 0|1") A or B
+void set_dpad_items_slow(int ms);            // (debug server "dpadslow MS") a pause at each pass, to film animations
+void set_dpad_items_smooth(bool on);         // (debug server "dpadsmooth 0|1") the X / Y / R flights drawn as ours
 bool dpad_items_hide_pane(uint32_t pane);    // (aspect.cpp Pane::Draw) the game's floating icon during our flight
 bool dpad_items_blue_root(uint32_t root);    // (hook_02874D54) a grid cell whose highlight is for a d-pad item
 uint32_t item_root(uint32_t obj);            // an hdMenuItem_c's root pane

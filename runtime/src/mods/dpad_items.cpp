@@ -21,6 +21,8 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <thread>
+#include <chrono>
 
 #include "context_buttons.h"
 #include "dpad_art.h"
@@ -56,6 +58,10 @@ extern "C" void f_025B6F14_orig(Cpu*);
 extern "C" void f_025B6638_orig(Cpu*);
 extern "C" void f_025B6994_orig(Cpu*);
 extern "C" void f_025B58C0_orig(Cpu*);
+extern "C" void f_02714B0C_orig(Cpu*);
+extern "C" void f_0263198C_orig(Cpu*);
+extern "C" void f_026315AC_orig(Cpu*);
+extern "C" void f_02632BBC_orig(Cpu*);
 
 namespace mods {
 namespace {
@@ -107,21 +113,41 @@ uint8_t item_now(uint32_t info, uint8_t key) {
 }
 // the menu's tab when the menu has the controller: its state is "in the menu" and none of the port's pages over it
 // (the settings page, the story notebook, the bag's extra pages) is open; -1 otherwise (0 Items, 1 MAP)
-int menu_tab() {
+int menu_tab_why(const char** why) {
     const uint32_t ui = ld32(kIngameUi);
-    if (!guest(ui, kUiActiveTab + 4)) return -1;
+    if (!guest(ui, kUiActiveTab + 4)) return *why = "no in-game UI", -1;
     static const uint32_t in_menu = GD(0x1049ECB0);
     const uint32_t cur = ld32(ui + kUiCurrent);
     const uint32_t d = guest(cur, 12) ? ld32(cur + 8) : ld32(ui + kUiPending);
-    if (d != in_menu) return -1;
-    if (game_settings_page::page_open() || story_notebook::page_open() || story_bag::page_open() || overlay::blocks_input())
-        return -1;
+    if (d != in_menu) return *why = "the UI's state is not the menu", -1;
+    if (game_settings_page::page_open()) return *why = "the settings page", -1;
+    if (story_notebook::page_open()) return *why = "the notebook page", -1;
+    if (story_bag::page_open()) return *why = "the bag's extra page", -1;
+    if (overlay::blocks_input()) return *why = "the overlay", -1;
+    *why = "the menu";
     return int(ld32(ui + kUiActiveTab));
+}
+int menu_tab() {
+    const char* why = "";
+    const int tab = menu_tab_why(&why);
+    if (log_on()) {  // (diagnostics, round 6: in a bag the L + direction lost the Items screen one frame after the arm)
+        static int last = -2;
+        static const char* last_why = "";
+        if (tab != last || std::strcmp(why, last_why) != 0) {
+            const uint32_t ui = ld32(kIngameUi);
+            const uint32_t cur = guest(ui, kUiActiveTab + 4) ? ld32(ui + kUiCurrent) : 0;
+            LOG("[dpad-items] menu tab %d (%s; UI state %08X, pending %08X)", tab, why,
+                guest(cur, 12) ? ld32(cur + 8) : 0, guest(ui, kUiActiveTab + 4) ? ld32(ui + kUiPending) : 0);
+            last = tab, last_why = why;
+        }
+    }
+    return tab;
 }
 bool items_page_open() { return menu_tab() == int(kTabItems); }
 
 // ---- state ----
-std::mutex g_mu;          // the pad reads and the frame boundary
+std::recursive_mutex g_mu;  // the pad reads, the frame boundary and the menu hooks (game thread; recursive: a hook
+                            // may run inside a game call made under it)
 Menu g_menu;              // the Items screen's L + direction
 int g_armed = -1;         // a direction waiting for the game's answer to the X press
 int g_armed_reads = 0;
@@ -141,6 +167,8 @@ Keys g_keys;
 int g_log = -1;                       // the Quest Log the keys are of, -1 none loaded
 std::atomic<uint32_t> g_blocked{0};   // directions hd-minimap has
 uint64_t g_frames = 0;
+std::atomic<int> g_slow_ms{0};        // (debug server: dpadslow) a pause at each pass, to film the menu's animations
+std::atomic<uint32_t> g_last_menu{0}; // the Items screen's hdMenuMain_c, as getSelectedItemValue last saw it
 bool g_drawn = false;
 uint32_t g_screen = 0;  // the screen our list was last published on (0 TV, 1 GamePad)
 
@@ -392,18 +420,26 @@ Count count_of(uint32_t info, uint8_t item, uint8_t key) {
 // (dpad_items_hide_pane) and the item drawn here over the boxes, shrinking on the way from its grid size (about 2.2
 // times the box's icon: measured on ZeldaSW2 17 Dec, e_items4.png, the grappling hook 120 px in the grid, 55 px in its
 // box) to exactly its size in the box, the last step on the box's own place.
-constexpr uint64_t kFlightSteps = 8, kPopSteps = 8;
+// Round 6 (the owner): the target box glows while the item travels (as the game's own X / Y / R boxes do) and goes dark
+// when it arrives; the item travels and settles smoothly: no white blink and no larger icon at the end (the game's
+// floating icon, drawn 1.3 times a grid icon with its cyan-white glow, showed for a step at the end when our hide
+// ran out before the game hid it, and the 4% settle is gone). A touch drop flies 3 steps (the game's own drop flight:
+// half the way a step, about 2 to 3 steps).
+constexpr uint64_t kFlightSteps = 8, kDropSteps = 3, kHideMargin = 4;
 constexpr float kGridToBox = 2.2f;
 uint64_t g_land[kDirs] = {};  // the step the item lands on its box (0: none flying)
-struct Flight { float x = 0, y = 0; uint64_t start = 0; uint8_t item = 0; };
-Flight g_fly[kDirs];          // where it starts (TV units), when, which item
+struct Flight { float x = 0, y = 0; uint64_t start = 0, steps = kFlightSteps; uint8_t item = 0; };
+Flight g_fly[kDirs];          // where it starts (TV units), when, how long, which item
 std::atomic<uint64_t> g_hide_float_until{0};  // the game's floating icon not drawn before this step
-// the settle once it is in: 1.0 -> 0.96 -> 1.0 over 8 steps (no size jump on arrival)
-float pop_scale(uint64_t since) {
-    const float t = float(since) / kPopSteps;
-    if (t >= 1) return 1.f;
-    return t < 0.5f ? 1.f - 0.04f * (t / 0.5f) : 0.96f + 0.04f * ((t - 0.5f) / 0.5f);
-}
+// The game's own X / Y / R flights (beginKeySelection 02632BBC from selectCollectItem 0269451C), drawn the same way:
+// our icon from the grid's size to the box's, the game's floating icon hidden (Round 6: "the same smoother finish for
+// the stock X / Y / R assign too"). Layout units (centre origin, y up); the game thread writes, the frame boundary reads.
+struct StockFlight { float x0 = 0, y0 = 0, x1 = 0, y1 = 0; uint64_t start = 0; uint8_t item = kNone; };
+StockFlight g_stock_fly;
+std::atomic<bool> g_stock_smooth{true};  // (debug server: dpadsmooth 0 shows the game's own for comparison)
+// a touch drag over the screen (moveDragSelection 026315AC): the dragged icon's place (layout units) and its step
+float g_drag_x = 0, g_drag_y = 0;
+uint64_t g_drag_step = 0;
 
 void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], uint32_t info) {
     art_handles();
@@ -425,7 +461,11 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
             o.rect(x, y, w, h, with_alpha(0x80827C00u, kBoxAlpha / 255.f * rbox.fade));
         }
         const bool flying = g_land[d] && now < g_land[d];
-        const bool glowing = g_land[d] && !flying && now < g_land[d] + kPopSteps;  // (once it is in, as the game's)
+        // while its item flies in, or a dragged item is over it (the game's boxes: startFloat 0266FF54 at the
+        // assignment, cancelFloat once the flight is over; the hovered box during a drag)
+        const bool hovered = g_drag_step + 1 >= now && std::fabs(g_drag_x - (cx - 640)) <= w / 2 &&
+                             std::fabs(g_drag_y - (360 - cy)) <= h / 2;
+        const bool glowing = flying || hovered;
         if (glowing && g_art.glow) {  // the Switch window over the box (its own size: 292 x 137 round 260 x 106)
             const float gw = 292 * s, gh = 137 * s, gcap = kBoxCap * s * (137.f / 106.f), gx = cx - gw / 2, gy = cy - gh / 2;
             const uint32_t gl = with_alpha(0xFFFFFF00u, rbox.fade);
@@ -439,14 +479,14 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
         if (flying) {
             // its place and size at this step: 1/8 of the way at the start's step, the box's own on the last
             const Flight& f = g_fly[d];
-            const float t = std::clamp(float(now - f.start + 1) / kFlightSteps, 0.f, 1.f);
+            const float t = std::clamp(float(now - f.start + 1) / float(f.steps), 0.f, 1.f);
             const float ex = cx + kItemX * s, ew = kItemW * s, sw = ew * kGridToBox;
             const float fx = f.x + (ex - f.x) * t, fy = f.y + (cy - f.y) * t, fw = sw + (ew - sw) * t;
             flights.push_back({fx, fy, fw, f.item ? f.item : items[d]});
             continue;
         }
         if (items[d] == kNone) continue;
-        const float iw = kItemW * s * (g_land[d] ? pop_scale(now - g_land[d]) : 1.f), ix = cx + kItemX * s;
+        const float iw = kItemW * s, ix = cx + kItemX * s;
         o.picture(item_ring_icons::handle(c, items[d], kOwner), ix - iw / 2, cy - iw / 2, iw, iw,
                   with_alpha(0xFFFFFF00u, rbox.fade));
         // the count, at the icon's bottom right as the game's T_Num_00 (measured on the game's Y box: its centre
@@ -463,6 +503,13 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
             t.anchor = hud::Anchor::Center;
             o.texts.push_back(t);
         }
+    }
+    // the game's own X / Y / R flight: from the grid's size to the box's (the game's box icon: 70 of its units)
+    const StockFlight sf = g_stock_fly;
+    if (sf.item != kNone && now >= sf.start && now < sf.start + kFlightSteps) {
+        const float k = rbox.h / kBoxH, t = std::clamp(float(now - sf.start + 1) / kFlightSteps, 0.f, 1.f);
+        const float ew = kItemW * k, sw = kItemW * kBoxScale * kGridToBox * k;
+        flights.push_back({640 + sf.x0 + (sf.x1 - sf.x0) * t, 360 - (sf.y0 + (sf.y1 - sf.y0) * t), sw + (ew - sw) * t, sf.item});
     }
     for (const Flying& f : flights)
         o.picture(item_ring_icons::handle(c, f.item, kOwner), f.x - f.w / 2, f.y - f.w / 2, f.w, f.w,
@@ -520,7 +567,12 @@ void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_pag
         if (g_drawn) hud::store().drop(kOwner), g_drawn = false;
         return;
     }
-    item_ring_icons::keep_only(items, kDirs, kOwner);
+    {
+        uint8_t keep[kDirs + 1];
+        for (int d = 0; d < kDirs; d++) keep[d] = items[d];
+        keep[kDirs] = g_stock_fly.item;  // (a flying X / Y / R item's icon too)
+        item_ring_icons::keep_only(keep, kDirs + 1, kOwner);
+    }
     Out o;
     if (show_menu) {
         g_look.ui = &story_notebook::game_ui();
@@ -559,6 +611,7 @@ void selected_value(Cpu* c, uint32_t menu, uint32_t focus) {
 // SE_MENU_ITEM_SET, shows the floating icon with its count and moves it to `target` in 8 steps, then the cell's
 // Decide pop), with our box's place as the target (layout units: centre origin, y up). False when the cursor is
 // not on an item (nothing flies; the box shows the item at once).
+bool g_own_flight = false;  // (game thread) our own call of 02632BBC is under way
 bool start_flight(Cpu* c, uint32_t menu, int dir, uint32_t answered_idx) {
     static const uint32_t kIndexOk = GC(0x0268F210), kFly = GC(0x02632BBC);
     auto no = [](const char* why, uint32_t a = 0, uint32_t b = 0) {
@@ -585,40 +638,51 @@ bool start_flight(Cpu* c, uint32_t menu, int dir, uint32_t answered_idx) {
     std::memcpy(&bits, &tx, 4), st32(target, bits);
     std::memcpy(&bits, &ty, 4), st32(target + 4, bits);
     call = *c;
+    g_own_flight = true;  // (hook_02632BBC: not one of the game's X / Y / R flights)
     guest_call(&call, kFly, {cell, target});
+    g_own_flight = false;
     const uint64_t now = step();
     g_land[dir] = now + kFlightSteps;
     // from the cell's home (+0xA4 / +0xA8, layout units: centre origin, y up; 02632BBC starts the flight there)
-    g_fly[dir] = {640.f + float(ldf32(cell + 0xA4)), 360.f - float(ldf32(cell + 0xA8)), now, 0};
-    g_hide_float_until.store(now + kFlightSteps + 1, std::memory_order_relaxed);
+    g_fly[dir] = {640.f + float(ldf32(cell + 0xA4)), 360.f - float(ldf32(cell + 0xA8)), now, kFlightSteps, 0};
+    // (the game hides its icon on the step after it arrives, changeItemByKeyExit 0263137C: a margin past that)
+    g_hide_float_until.store(now + kFlightSteps + kHideMargin, std::memory_order_relaxed);
     if (log_on()) LOG("[dpad-items] the item flies from place %u to the %s box (%.0f, %.0f)", idx, dir_name(dir), tx, ty);
     return true;
 }
 
-void apply_pending(Cpu* c) {
-    const Pending p = g_pending;
-    g_pending = Pending{};
+// `key` onto direction `dir` (kNone clears it): the swap with X / Y / R written as the game's own swap (the save's key
+// and the play's item number, the Items screen's strip refreshed), the keys stored
+Swap assign_key(Cpu* c, int dir, uint8_t key, uint32_t menu, const char* how) {
     const uint32_t info = save_info();
-    if (p.dir < 0 || !info || g_log < 0) return;
+    if (dir < 0 || !info || g_log < 0) return Swap{};
     uint8_t xyr[3];
     for (int b = 0; b < 3; b++) xyr[b] = ld8(info + kSaveSelect + b);
-    const Swap w = assign(g_keys, p.dir, p.key, xyr);
+    const Swap w = assign(g_keys, dir, key, xyr);
     if (w.button >= 0) {
-        // the game's own swap between buttons: the save's key and the play's item number
         st8(info + kSaveSelect + w.button, w.key_for_button);
         st8(kGameInfo + kPlaySelect + w.button, item_now(info, w.key_for_button));
-        const uint32_t count = ld32(p.menu + kChildren), data = ld32(p.menu + kChildren + 4);
-        const uint32_t strip = guest(p.menu, kChildren + 8) && data && kMenuStrip < count ? ld32(data + 4 * kMenuStrip) : 0;
+        const uint32_t count = guest(menu, kChildren + 8) ? ld32(menu + kChildren) : 0;
+        const uint32_t data = count ? ld32(menu + kChildren + 4) : 0;
+        const uint32_t strip = data && kMenuStrip < count ? ld32(data + 4 * kMenuStrip) : 0;
         if (strip) {
             Cpu call = *c;
             guest_call(&call, kStripRefresh, {strip});
         }
     }
     store_keys();
+    LOG("[dpad-items] Quest Log %d: %s gets key %02X (item %02X) %s%s; keys now %s", g_log + 1, dir_name(dir), key,
+        item_now(info, key), how, w.button >= 0 ? " (swapped with X / Y / R)" : "", format(g_keys).c_str());
+    return w;
+}
+void apply_pending(Cpu* c) {
+    const Pending p = g_pending;
+    g_pending = Pending{};
+    const uint32_t info = save_info();
+    if (p.dir < 0 || !info || g_log < 0) return;
+    assign_key(c, p.dir, p.key, p.menu, "by L + direction");
     if (p.key == kNone || !start_flight(c, p.menu, p.dir, p.idx)) g_land[p.dir] = 0;
     else g_fly[p.dir].item = item_now(info, p.key);
-    LOG("[dpad-items] Quest Log %d: %s gets key %02X (item %02X)%s; keys now %s", g_log + 1, dir_name(p.dir), p.key,
-        item_now(info, p.key), w.button >= 0 ? " (swapped with X / Y / R)" : "", format(g_keys).c_str());
 }
 }  // namespace
 
@@ -737,6 +801,11 @@ void dpad_items_service(Cpu* c) {
         g_active_key = -1, g_active_dir = -1;
     }
     if (g_pending.dir >= 0) apply_pending(c);
+    if (const int ms = g_slow_ms.load(std::memory_order_relaxed); ms > 0) {  // (debug: dpadslow)
+        g_mu.unlock();
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        g_mu.lock();
+    }
     if (g_frames++ % 300 == 0) refresh_blocked();
     g_pass.fetch_add(1, std::memory_order_relaxed);
     draw(c, ctx, info, log >= 0 && items_page_open());
@@ -879,11 +948,77 @@ bool dpad_items_blue_root(uint32_t root) {
     return false;
 }
 
+// ---- one button per item (Round 6, the owner): the game's X / Y / R write (assignItemSlot 02714B0C) ----
+// hdIngameUi_c::assignItemSlot(slot, key) is the one place the Items screen puts a key on X / Y / R, by button and by
+// touch drop (hd_scene_ingame_ui.cpp:1525-1545); it swaps only among X / Y / R. A key that is on a d-pad direction
+// moves off it the same way: the direction takes the button's old key (none: it is emptied).
+void after_xyr_assign(uint32_t slot, uint8_t key, uint8_t previous) {
+    if (!g_on.load(std::memory_order_relaxed) || slot > 2 || key == kNone || key == previous) return;
+    std::lock_guard lk(g_mu);
+    bool changed = false;
+    for (int d = 0; d < kDirs; d++)
+        if (g_keys.k[d] == key) {
+            g_keys.k[d] = key_offset(previous) >= 0 ? previous : kNone;
+            changed = true;
+            LOG("[dpad-items] key %02X put on %c: %s takes that button's old key %02X", key, "XYR"[slot], dir_name(d), g_keys.k[d]);
+        }
+    if (changed) store_keys();
+}
+
+// ---- touch: an item dragged onto a d-pad box (Round 6) ----
+// The game's drop targets are its three boxes' receivers (hdIconSlideArea_c::createHitPanes 0266F874); a drop with no
+// box under it ends in hdMenuItem_c::finishFloatSelection (0263198C: the icon goes back home). There, when the dragged
+// icon's place (the cell's mPoints[0], +0xB4, layout units) is inside one of our boxes, the item goes on that
+// direction and the cell flies there as the game's own drop does (beginDragSelection 026318BC: its Drag state, then
+// Decide with the touch sound), our icon drawn over the boxes.
+bool touch_drop(Cpu* c) {
+    if (!g_on.load(std::memory_order_relaxed) || !items_page_open()) return false;
+    const uint32_t cell = c->r[3];
+    if (!guest(cell, 0x100) || !ld8(cell + 0xFC)) return false;
+    const uint8_t key = uint8_t(ld32(cell + 0xF4));  // mAnimationSlot: the key X / Y / R would take
+    if (key == kNone || key == 0x04 || key == 0x0B || key == 0x12 || key_offset(key) < 0) return false;  // (not the bags)
+    Seen rbox;
+    shown_rbox(rbox);
+    if (!fresh(rbox)) return false;
+    const float px = float(ldf32(cell + 0xB4)), py = float(ldf32(cell + 0xB8));
+    int hit = -1;
+    BoxPlace at;
+    for (int d = 0; d < kDirs && hit < 0; d++) {
+        const BoxPlace b = box_place(rbox, d);
+        if (std::fabs(px - (b.cx - 640)) <= b.w / 2 && std::fabs(py - (360 - b.cy)) <= b.h / 2) hit = d, at = b;
+    }
+    if (hit < 0) return false;
+    std::lock_guard lk(g_mu);
+    const uint32_t info = save_info();
+    if (!info || g_log < 0) return false;
+    assign_key(c, hit, key, g_last_menu.load(std::memory_order_relaxed), "by a touch drop");
+    static const uint32_t target = mem::host_alloc(8, 16), kBeginDrag = GC(0x026318BC);
+    const float tx = at.cx + kItemX * at.s - 640, ty = 360 - at.cy;
+    uint32_t bits;
+    std::memcpy(&bits, &tx, 4), st32(target, bits);
+    std::memcpy(&bits, &ty, 4), st32(target + 4, bits);
+    Cpu call = *c;
+    guest_call(&call, kBeginDrag, {cell, cell + 0xB4, target});
+    const uint64_t now = step();
+    g_land[hit] = now + kDropSteps;
+    g_fly[hit] = {640 + px, 360 - py, now, kDropSteps, item_now(info, key)};
+    g_hide_float_until.store(now + kDropSteps + kHideMargin, std::memory_order_relaxed);
+    return true;
+}
+
 bool dpad_items_hud_shift(uint32_t pane, float& right, float& down) {
     if (!pane || g_hud_layout.load(std::memory_order_relaxed) != 1 || !g_on.load(std::memory_order_relaxed)) return false;
     if (pane == g_cross_pane.load(std::memory_order_relaxed)) return right = 0, down = kLower, true;
     if (pane == g_baton_pane.load(std::memory_order_relaxed)) return right = 0, down = -kLower, true;
     return false;
+}
+void set_dpad_items_slow(int ms) {
+    g_slow_ms.store(std::clamp(ms, 0, 3000), std::memory_order_relaxed);
+    LOG("[dpad-items] slow motion: %d ms a pass", g_slow_ms.load());
+}
+void set_dpad_items_smooth(bool on) {
+    g_stock_smooth.store(on, std::memory_order_relaxed);
+    LOG("[dpad-items] X / Y / R flights: %s", on ? "drawn as the d-pad's" : "the game's own");
 }
 void set_dpad_items_hud_layout(int layout) {
     g_hud_layout.store(layout == 1 ? 1 : 0, std::memory_order_relaxed);
@@ -897,9 +1032,9 @@ void dpad_items_pane_calc(uint32_t pane) {
 
 // the menu's A / B prompts go to the bottom right on the Items and MAP tabs (button_glyphs.cpp calculate_parts),
 // out of the band where the d-pad's boxes are
-// On the Items tab (the owner, round 4: low at the right, just above the paper's bottom line). MAP keeps the game's own place:
-// there is no room low at the right there (button_glyphs.cpp kGuideDown).
-bool dpad_items_prompts_down() { return g_on.load(std::memory_order_relaxed) && items_page_open(); }
+// On the Items tab (the owner, round 4: low at the right, just above the paper's bottom line) and on MAP the same (round 6,
+// The owner: he looked, and it keeps clear of the compass).
+bool dpad_items_prompts_down() { return g_on.load(std::memory_order_relaxed) && menu_tab() >= 0; }
 // the HUD's d-pad drawn as the Switch's four buttons (button_glyphs.cpp hook_02874D54: CrossKeyBtn_00's picture)
 bool dpad_items_switch_dpad() { return g_on.load(std::memory_order_relaxed); }
 
@@ -1057,6 +1192,7 @@ extern "C" void hook_023E8C74(Cpu* c) {
 extern "C" void hook_0268F420(Cpu* c) {
     const uint32_t menu = c->r[3], focus = c->r[4];
     f_0268F420_orig(c);
+    mods::g_last_menu.store(menu, std::memory_order_relaxed);
     if (mods::dpad_items()) mods::selected_value(c, menu, focus);
 }
 // dSv_info_c::initdata_to_card(this, card, dataNum): a Quest Log's initial data (erased, or a new file's empty one)
@@ -1064,4 +1200,41 @@ extern "C" void hook_025BAC50(Cpu* c) {
     const uint32_t log = c->r[5];
     f_025BAC50_orig(c);
     mods::dpad_items_quest_log_new(log);  // whether the mod is on or off: the choices belong to the old Quest Log
+}
+
+// one button per item: after the game's X / Y / R write, the same key off the d-pad (see after_xyr_assign)
+extern "C" void hook_02714B0C(Cpu* c) {
+    const uint32_t slot = c->r[4];
+    const uint8_t key = uint8_t(c->r[5]);
+    const uint32_t info = mods::save_info();
+    const uint8_t previous = info && slot < 3 ? ld8(info + mods::kSaveSelect + slot) : mods::dpad::kNone;
+    f_02714B0C_orig(c);
+    mods::after_xyr_assign(slot, key, previous);
+}
+// hdMenuItem_c::finishFloatSelection: a drag let go with no box of the game's under it (see touch_drop)
+extern "C" void hook_0263198C(Cpu* c) {
+    if (mods::touch_drop(c)) return;
+    f_0263198C_orig(c);
+}
+// hdMenuItem_c::moveDragSelection(this, point): the dragged icon's place, for the box under it to glow
+extern "C" void hook_026315AC(Cpu* c) {
+    const uint32_t cell = c->r[3];
+    f_026315AC_orig(c);
+    if (!mods::dpad_items()) return;
+    mods::g_drag_x = float(ldf32(cell + 0xB4)), mods::g_drag_y = float(ldf32(cell + 0xB8));
+    mods::g_drag_step = mods::step();
+}
+// hdMenuItem_c::beginKeySelection(this, target): the game's own X / Y / R flight, drawn as ours (its icon hidden)
+extern "C" void hook_02632BBC(Cpu* c) {
+    const uint32_t cell = c->r[3], target = c->r[4];
+    const bool record = !mods::g_own_flight && mods::dpad_items() && mods::g_stock_smooth.load(std::memory_order_relaxed) &&
+                        mods::guest(cell, 0x100) && ld8(cell + 0xFC) && mods::guest(target, 8);
+    const float x0 = record ? float(ldf32(cell + 0xA4)) : 0, y0 = record ? float(ldf32(cell + 0xA8)) : 0;
+    const float x1 = record ? float(ldf32(target)) : 0, y1 = record ? float(ldf32(target + 4)) : 0;
+    f_02632BBC_orig(c);
+    if (!record) return;
+    const uint64_t now = mods::step();
+    mods::g_stock_fly = {x0, y0, x1, y1, now, uint8_t(ld32(cell + 0xEC))};
+    mods::g_hide_float_until.store(now + mods::kFlightSteps + mods::kHideMargin, std::memory_order_relaxed);
+    if (mods::dpad_items_log_on()) LOG("[dpad-items] X / Y / R flight of item %02X drawn as the d-pad's", ld32(cell + 0xEC) & 0xFF);
 }

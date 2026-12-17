@@ -522,6 +522,18 @@ debugsrv::Reply dpadhud_cmd(const debugsrv::Args& a) {
     mods::set_dpad_items_hud_layout(layout);
     return debugsrv::ok(layout ? "dpadhud: B (the d-pad lowered)" : "dpadhud: A (the items in)");
 }
+// (this fork, D-pad items) slow motion for filming the menu's animations (a pause at each pass), and the X / Y / R
+// flights drawn as the d-pad's or the game's own; neither saved
+debugsrv::Reply dpadslow_cmd(const debugsrv::Args& a) {
+    const int ms = a.empty() ? 0 : atoi(a[0].c_str());
+    mods::set_dpad_items_slow(ms);
+    return debugsrv::ok("dpadslow: " + std::to_string(ms) + " ms a pass");
+}
+debugsrv::Reply dpadsmooth_cmd(const debugsrv::Args& a) {
+    const bool on = a.empty() || a[0] != "0";
+    mods::set_dpad_items_smooth(on);
+    return debugsrv::ok(on ? "dpadsmooth: X / Y / R flights drawn as the d-pad's" : "dpadsmooth: the game's own X / Y / R flights");
+}
 // (9 Dec 2026) shadow flicker triage, all live and not saved (interp.cpp shadow_debug, interp_fx.cpp)
 debugsrv::Reply rsync_cmd(const debugsrv::Args& a) {
     std::string add, del;
@@ -759,6 +771,9 @@ void start() {
                           mapstate_cmd);
     debugsrv::add_command("dpadhud", "dpadhud 0|1            (D-pad items) the HUD d-pad's layout: 0 items in, 1 d-pad lowered (not saved)",
                           dpadhud_cmd);
+    debugsrv::add_command("dpadslow", "dpadslow MS            (D-pad items) slow motion: MS ms a pass (0 off; not saved)", dpadslow_cmd);
+    debugsrv::add_command("dpadsmooth", "dpadsmooth 0|1         (D-pad items) X / Y / R flights: 1 drawn as the d-pad's, 0 the game's own",
+                          dpadsmooth_cmd);
     debugsrv::add_command("rsync", "rsync [0|1|2] | add NAME | del NAME  the shadow fence live: off, every stage, the stage list (not saved)", rsync_cmd);
     debugsrv::add_command("framehash", "framehash [N]          (read-only) flicker detector: tiles that flicker in the next N frames (600)", framehash_cmd);
     debugsrv::add_command("shadowstat", "shadowstat             (read-only) shadow sync and fence counters since the last shadowstat; stage, switches", shadowstat_cmd);

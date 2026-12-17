@@ -643,10 +643,7 @@ std::atomic<uint32_t> g_guide_all[2] = {};  // (D-pad items) the guides' N_All_0
 // of the grid under the page arrow (x 1745-1882, y 640-778). Round 4 (the owner): further right and all the way down, just
 // above the light blue line at the paper's bottom (from y 1000 there), beside the bottom item, on MAP the same: 147
 // further down and 9 further right (220 and 13 px at 1.5 px a unit)
-// Not on MAP (the game's own place there): its paper ends further left (about x 1835 against Items' 1900) and the sea
-// chart's cluster has three rows (X, A, B) starting about 100 px lower, beside the compass (its E to x 1770, its S to
-// y 990, the paper's bottom at 1035): no room there for 120 x 200 px without covering one or leaving the paper
-// (ZeldaSW2 17 Dec, f_map_dungeon.png, f_chart1.png).
+// MAP the same (round 6, the owner: the same spot as on Items; it keeps clear of the compass).
 constexpr float kGuideDown = 547, kGuideRight = 59;
 
 struct GuideLayout {
