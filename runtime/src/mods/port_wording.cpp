@@ -198,12 +198,20 @@ uint32_t apply_rules(const Rule* rules, size_t count, uint32_t* built, bool* bad
     }
     return 0;
 }
+// texts the d-pad pass leaves alone (length, fingerprint): the bags' "press Y, X, or R to see what's inside" (the
+// d-pad alone moves the cursor there) and a story line, in the USA game's three languages
+struct Skip { uint32_t units, fnv; };
+const Skip kDpadSkip[] = {
+#include "dpad_wording_skip.inc"
+};
 // D-pad items: the text with its item-button lists naming the d-pad (0: no list in it); built once per text
 uint32_t dpad_lists(uint32_t text) {
     uint32_t n = 0;
     bool icons = false;
     const uint32_t h = measure(text, n, &icons);
     if (!icons) return 0;
+    for (const Skip& s : kDpadSkip)
+        if (s.units == n && s.fnv == h) return 0;
     static std::mutex mu;
     static std::map<uint64_t, uint32_t> done;  // (fingerprint, length) -> the built text, 0 none
     std::lock_guard lk(mu);

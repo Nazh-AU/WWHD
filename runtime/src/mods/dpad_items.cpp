@@ -116,10 +116,12 @@ uint8_t item_now(uint32_t info, uint8_t key) {
 int menu_tab_why(const char** why) {
     const uint32_t ui = ld32(kIngameUi);
     if (!guest(ui, kUiActiveTab + 4)) return *why = "no in-game UI", -1;
-    static const uint32_t in_menu = GD(0x1049ECB0);
+    // the menu, and the menu with a window over its page (a bag open, an item's Info box: 1049ECDC, read on ZeldaSW2
+    // 17 Dec round 6; the d-pad's boxes went and L + direction did nothing in a bag)
+    static const uint32_t in_menu = GD(0x1049ECB0), in_menu_window = GD(0x1049ECDC);
     const uint32_t cur = ld32(ui + kUiCurrent);
     const uint32_t d = guest(cur, 12) ? ld32(cur + 8) : ld32(ui + kUiPending);
-    if (d != in_menu) return *why = "the UI's state is not the menu", -1;
+    if (d != in_menu && d != in_menu_window) return *why = "the UI's state is not the menu", -1;
     if (game_settings_page::page_open()) return *why = "the settings page", -1;
     if (story_notebook::page_open()) return *why = "the notebook page", -1;
     if (story_bag::page_open()) return *why = "the bag's extra page", -1;
@@ -173,11 +175,23 @@ bool g_drawn = false;
 uint32_t g_screen = 0;  // the screen our list was last published on (0 TV, 1 GamePad)
 
 std::string settings_key(int log) { return "mod.dpad-items.log" + std::to_string(log + 1); }
+void store_keys();
 void load_keys(int log) {
     g_keys = Keys{};
     std::string s;
     if (log >= 0 && hostui::get(settings_key(log).c_str(), s)) parse(s, g_keys);
     g_log = log;
+    // one button per item (Round 6): a key also on X / Y / R (made before that rule) stays the button's, off the d-pad
+    if (const uint32_t info = save_info(); info && log >= 0) {
+        bool changed = false;
+        for (int d = 0; d < kDirs; d++)
+            for (int b = 0; b < 3 && g_keys.k[d] != kNone; b++)
+                if (ld8(info + kSaveSelect + b) == g_keys.k[d]) {
+                    LOG("[dpad-items] Quest Log %d: key %02X is on %c too: taken off %s", log + 1, g_keys.k[d], "XYR"[b], dir_name(d));
+                    g_keys.k[d] = kNone, changed = true;
+                }
+        if (changed) store_keys();
+    }
     if (log_on()) LOG("[dpad-items] Quest Log %d: keys %s", log + 1, format(g_keys).c_str());
 }
 void store_keys() {
