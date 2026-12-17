@@ -352,6 +352,15 @@ struct Out {
         c.x = x, c.y = y, c.w = w, c.h = h, c.rgba = rgba, c.u0 = u0, c.u1 = u1, c.blend = blend;
         add(c, pic);
     }
+    // a window of the game's (its left end, the end's last column stretched, the end mirrored), from a picture made of
+    // the end and its mirror side by side (Art::Window); cap: the ends' drawn width
+    template <class W>
+    void window(const W& win, float x, float y, float w, float h, float cap, uint32_t rgba, hud::Blend blend = hud::Blend::Alpha) {
+        const float last = (win.cap - 0.5f) / (2 * win.cap);  // the centre of the left end's last column (no filtering in)
+        picture(win.pic, x, y, cap, h, rgba, 0, 0.5f, blend);
+        picture(win.pic, x + cap, y, w - 2 * cap, h, rgba, last, last, blend);
+        picture(win.pic, x + w - cap, y, cap, h, rgba, 0.5f, 1, blend);
+    }
     void rect(float x, float y, float w, float h, uint32_t rgba) {
         hud::Command c;
         c.kind = hud::Command::Rect;
@@ -364,9 +373,12 @@ uint32_t with_alpha(uint32_t rgb, float a) { return (rgb & 0xFFFFFF00u) | uint32
 // the pictures of our own: the game's box (DropSlideL_00, read from the player's pack) and the d-pad labels
 struct Art {
     uint64_t generation = ~0ull;
-    hud::Handle box = 0, box_right = 0, glow = 0, glow_right = 0, label[kDirs] = {}, l_plate = 0, unused = 0;
-    hud::Handle float_l = 0, float_r = 0;  // (Round 8) the Float window's ends (DropSlideFloatL_00)
-    float float_cap = 38;                  // its end's width (the picture's, in layout units)
+    // A window's picture: its left end, and its right end (the left mirrored) beside it, in one picture (Round 8: the
+    // HUD store keeps at most 32 pictures for a mod, guest_hud.h kMaxImages, with the item icons and text; the Float
+    // window's own two were refused and it never showed, ZeldaSW2 17 Dec r8c_session.log)
+    struct Window { hud::Handle pic = 0; float cap = 38; };  // cap: the end's width (its picture's, in layout units)
+    Window box, glow, float_w;  // the box (DropSlideL_00), its Switch glow (DropSlideSwichL_00), its Float (DropSlideFloatL_00)
+    hud::Handle label[kDirs] = {}, l_plate = 0;
     uint64_t box_tried = 0;  // the pass of the last try to read the box (retried every 300 passes until read)
 } g_art;
 game_look::Look g_look(kOwner, "dpad-items");  // the counts in the game's menu font
@@ -374,19 +386,26 @@ void art_handles() {
     auto& store = hud::store();
     const uint64_t gen = store.state_generation();
     if (g_art.generation != gen) g_art = Art{}, g_art.generation = gen;
-    if (!g_art.box && (!g_art.box_tried || g_frames >= g_art.box_tried + 300)) {
+    if (!g_art.box.pic && (!g_art.box_tried || g_frames >= g_art.box_tried + 300)) {
         g_art.box_tried = g_frames ? g_frames : 1;
         game_layouts::Image img;
         std::string error;
         // The window's left end and, for its right end, the same picture mirrored: the HUD store takes u0 <= u1 only (a
         // mirrored draw, u 1 -> 0, made it drop the whole list: no box was ever shown, ZeldaSW2 17 Dec)
-        auto both = [&](hud::Handle& left, hud::Handle& right) {
-            left = store.create_image(kOwner, img.width, img.height, img.width * 4, img.rgba.data(), img.rgba.size());
-            std::vector<uint8_t> m(img.rgba.size());
-            for (uint32_t y = 0; y < img.height; y++)
-                for (uint32_t x = 0; x < img.width; x++)
-                    std::memcpy(&m[(y * img.width + x) * 4], &img.rgba[(y * img.width + (img.width - 1 - x)) * 4], 4);
-            right = store.create_image(kOwner, img.width, img.height, img.width * 4, m.data(), m.size());
+        auto made = [](hud::Handle h, const char* what) {
+            if (!h) LOG("[dpad-items] the HUD store refused the picture of %s (its limit of pictures or pixels)", what);
+            return h;
+        };
+        auto window = [&](Art::Window& out, const char* what) {
+            const uint32_t w = img.width, h = img.height, w2 = 2 * w;
+            std::vector<uint8_t> m(size_t(w2) * h * 4);
+            for (uint32_t y = 0; y < h; y++)
+                for (uint32_t x = 0; x < w; x++) {
+                    std::memcpy(&m[(y * w2 + x) * 4], &img.rgba[(y * w + x) * 4], 4);
+                    std::memcpy(&m[(y * w2 + w2 - 1 - x) * 4], &img.rgba[(y * w + x) * 4], 4);
+                }
+            out.pic = made(store.create_image(kOwner, w2, h, w2 * 4, m.data(), m.size()), what);
+            out.cap = float(w);
         };
         // with the frame's own material (its black and white colours), as the game draws the Y / X / R boxes: without
         // it ours were much darker (ZeldaSW2 17 Dec, e_items4.png: inside 75,75,71 against the Y box's 129,131,122)
@@ -397,10 +416,10 @@ void art_handles() {
             if (log_on()) LOG("[dpad-items] %s: material %s", spec, found ? m.c_str() : "(none found)");
             return found ? s + "#" + m : s;
         };
-        if (game_layouts::texture(with_material("IconSlideArea_00/DropSlideL_00^t"), img, error)) both(g_art.box, g_art.box_right);
+        if (game_layouts::texture(with_material("IconSlideArea_00/DropSlideL_00^t"), img, error)) window(g_art.box, "the box");
         else if (log_on()) LOG("[dpad-items] the game's box picture is not readable (%s): plain boxes", error.c_str());
         // the box's glow when an item is put on it (the game's Switch window, W_*DropSlideSwich_00)
-        if (game_layouts::texture(with_material("IconSlideArea_00/DropSlideSwichL_00^t"), img, error)) both(g_art.glow, g_art.glow_right);
+        if (game_layouts::texture(with_material("IconSlideArea_00/DropSlideSwichL_00^t"), img, error)) window(g_art.glow, "the Switch glow");
         // the box's anticipation while an item is held (the game's Float window, W_*DropSlideFloat_00)
         if (game_layouts::texture(with_material("IconSlideArea_00/DropSlideFloatL_00^t"), img, error)) {
             // (its colour is the material's, set by the game as it draws: dpad_items_recolour logs "drawn yellow"; a
@@ -409,8 +428,7 @@ void art_handles() {
             for (size_t i = 0; i + 3 < img.rgba.size(); i += 4) top = std::max<uint32_t>({top, img.rgba[i], img.rgba[i + 1], img.rgba[i + 2]});
             if (top < 64)
                 for (size_t i = 0; i + 3 < img.rgba.size(); i += 4) img.rgba[i] = img.rgba[i + 1] = img.rgba[i + 2] = 255;
-            both(g_art.float_l, g_art.float_r);
-            g_art.float_cap = float(img.width);
+            window(g_art.float_w, "the Float window");
             if (log_on()) {
                 uint32_t mx[4] = {}, sum[4] = {};
                 for (size_t i = 0; i + 3 < img.rgba.size(); i += 4)
@@ -421,15 +439,25 @@ void art_handles() {
             }
         }
         // the bow's L plate: the HUD's R plate (CommandGuide_00 P_R_00, R^f) mirrored, as the Switch's L is R's mirror
-        if (game_layouts::texture(with_material("CommandGuide_00/R^f"), img, error)) both(g_art.unused, g_art.l_plate);
+        if (game_layouts::texture(with_material("CommandGuide_00/R^f"), img, error)) {
+            std::vector<uint8_t> m(img.rgba.size());
+            for (uint32_t y = 0; y < img.height; y++)
+                for (uint32_t x = 0; x < img.width; x++)
+                    std::memcpy(&m[(y * img.width + x) * 4], &img.rgba[(y * img.width + (img.width - 1 - x)) * 4], 4);
+            g_art.l_plate = made(store.create_image(kOwner, img.width, img.height, img.width * 4, m.data(), m.size()), "the L plate");
+        }
         else if (log_on()) LOG("[dpad-items] the HUD's R plate is not readable (%s): the bow's L line has no plate", error.c_str());
     }
     static const int kArtDir[kDirs] = {dpad_art::kLeft, dpad_art::kRight, dpad_art::kDown};
+    auto made_label = [](hud::Handle h) {
+        if (!h) LOG("[dpad-items] the HUD store refused a label's picture (its limit of pictures or pixels)");
+        return h;
+    };
     for (int d = 0; d < kDirs; d++)
         if (!g_art.label[d]) {
             constexpr int kSize = 96;
             const auto px = dpad_art::draw(kSize, dpad_art::Look::kLabel, kArtDir[d]);
-            g_art.label[d] = store.create_image(kOwner, kSize, kSize, kSize * 4, px.data(), px.size());
+            g_art.label[d] = made_label(store.create_image(kOwner, kSize, kSize, kSize * 4, px.data(), px.size()));
         }
 }
 
@@ -558,12 +586,8 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
         const BoxPlace b = box_place(rbox, d);
         const float s = b.s, w = b.w, h = b.h, cap = kBoxCap * s, cx = b.cx, cy = b.cy, x = cx - w / 2, y = cy - h / 2;
         const uint32_t box = with_alpha(0xFFFFFF00u, kBoxAlpha / 255.f * rbox.fade);
-        if (g_art.box) {
-            // the game's window: its left end, the left end's last column stretched, the left end mirrored
-            o.picture(g_art.box, x, y, cap, h, box);
-            constexpr float kLast = 1.f - 0.5f / kBoxCap;  // the centre of the left end's last column (no filtering in)
-            o.picture(g_art.box, x + cap, y, w - 2 * cap, h, box, kLast, kLast);
-            o.picture(g_art.box_right, x + w - cap, y, cap, h, box);
+        if (g_art.box.pic) {
+            o.window(g_art.box, x, y, w, h, cap, box);
         } else {
             o.rect(x, y, w, h, with_alpha(0x80827C00u, kBoxAlpha / 255.f * rbox.fade));
         }
@@ -571,15 +595,12 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
         // while its item flies in, or a dragged item is over it (the game's boxes: startFloat 0266FF54 at the
         // assignment, cancelFloat once the flight is over; the hovered box during a drag)
         const bool hovered = g_drag_step + 1 >= now && on_box(b, g_drag_x, g_drag_y);
-        const bool glowing = (flying || hovered) && g_art.glow;
-        if (anticipate && !glowing && g_art.float_l) {
+        const bool glowing = (flying || hovered) && g_art.glow.pic;
+        if (anticipate && !glowing && g_art.float_w.pic) {
             // the Float window over the box: 276 x 122 round 260 x 106, scale (1, 0.94), added in blue as the Switch's
-            const float fw = 276 * s, fh = 122 * 0.94f * s, fcap = g_art.float_cap * s, fx = cx - fw / 2, fy = cy - fh / 2;
-            const uint32_t fl = with_alpha(kGlowBlue, 0.55f * rfloat.own * rbox.fade);
-            const float last = 1.f - 0.5f / std::max(1.f, g_art.float_cap);
-            o.picture(g_art.float_l, fx, fy, fcap, fh, fl, 0, 1, hud::Blend::Additive);
-            o.picture(g_art.float_l, fx + fcap, fy, fw - 2 * fcap, fh, fl, last, last, hud::Blend::Additive);
-            o.picture(g_art.float_r, fx + fw - fcap, fy, fcap, fh, fl, 0, 1, hud::Blend::Additive);
+            const float fw = 276 * s, fh = 122 * 0.94f * s;
+            o.window(g_art.float_w, cx - fw / 2, cy - fh / 2, fw, fh, g_art.float_w.cap * s,
+                     with_alpha(kGlowBlue, 0.55f * rfloat.own * rbox.fade), hud::Blend::Additive);
         }
         // the Switch window over the box (its own size: 292 x 137 round 260 x 106, its ends 38 units), added in blue
         // as the game adds its cyan (kGlowBlue), under the label and the item. Round 7 (the owner): ours was a solid
@@ -587,11 +608,7 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
         if (glowing) {
             const float gw = 292 * s, gh = 137 * s, gcap = kGlowCap * s, gx = cx - gw / 2, gy = cy - gh / 2;
             // (the stock window adds about half its colour: 0.55 of the blue adds (0, 109, 137), the stock's (0, 107, 132))
-            const uint32_t gl = with_alpha(kGlowBlue, 0.55f * rbox.fade);
-            constexpr float kLast = 1.f - 0.5f / kBoxCap;
-            o.picture(g_art.glow, gx, gy, gcap, gh, gl, 0, 1, hud::Blend::Additive);
-            o.picture(g_art.glow, gx + gcap, gy, gw - 2 * gcap, gh, gl, kLast, kLast, hud::Blend::Additive);
-            o.picture(g_art.glow_right, gx + gw - gcap, gy, gcap, gh, gl, 0, 1, hud::Blend::Additive);
+            o.window(g_art.glow, gx, gy, gw, gh, gcap, with_alpha(kGlowBlue, 0.55f * rbox.fade), hud::Blend::Additive);
         }
         const float lw = kLabelW * s;
         o.picture(g_art.label[d], cx + kLabelX * s - lw / 2, cy - lw / 2, lw, lw, with_alpha(0xFFFFFF00u, rbox.fade));
