@@ -619,17 +619,18 @@ void l_line(Cpu* c, Out& o) {
     if (w.empty() || !fresh(plate) || plate.fade * plate.own <= 0) return;
     art_handles();
     namespace font = story_notebook::font;
-    // sizes from the ZR plate: the L plate as high (R^f is 68 x 38), its letter 0.8 of it, the word 0.62 of it (the
-    // HUD's "Fire" under ZR: about 0.6 of the plate's height, ZeldaSW2 17 Dec k19.png)
-    const float ph = plate.h, pw = ph * 68.f / 38.f, ls = ph * 0.8f, ws = ph * 0.62f, gap = ph * 0.2f;
+    // sizes from the ZR plate (43 units high as drawn, ZeldaSW2 17 Dec r7c log): the L plate 0.7 of it (R^f is 68 x 38),
+    // its letter 0.8 of the L plate, the word 0.5 of the ZR plate (the HUD's "Fire": about 20 units, m2.png). At the
+    // first try (the plate as high, the word 0.62) the line was 232 units wide and reached X's item (m2.png)
+    const float ph = plate.h * 0.7f, pw = ph * 68.f / 38.f, ls = ph * 0.8f, ws = plate.h * 0.5f, gap = ph * 0.2f;
     const std::string letter = "L", text = font::kBold + font::kBlueEdge + w;
     g_look.ui = &story_notebook::game_ui();
     g_look.load_glyphs(c, {letter, text});
     const float lw = g_look.measure(letter, ls), tw = g_look.measure(font::plain_text(text), ws);
-    // centred under the bow's arrow box (the arrow it shoots, which L changes): measured on ZeldaSW2 17 Dec (k19.png,
+    // under the bow's arrow box (the arrow it shoots, which L changes): measured on ZeldaSW2 17 Dec (k19.png, m2.png,
     // 1080 lines, 1.5 px a unit) the box's centre 178 units left of the ZR plate's and its bottom 47 units under the
-    // plate's centre; the line 22 units under that
-    const float cx = plate.x - 178 + g_l_dx.load(), cy = plate.y + 69 + g_l_dy.load();
+    // plate's centre; the line 22 units under that, 20 units left of the box's centre to stay clear of X's item
+    const float cx = plate.x - 198 + g_l_dx.load(), cy = plate.y + 69 + g_l_dy.load();
     const float left = cx - (pw + gap + tw) / 2;
     const float fade = plate.fade * plate.own;
     if (g_art.l_plate) o.picture(g_art.l_plate, left, cy - ph / 2, pw, ph, with_alpha(0xFFFFFF00u, fade));
@@ -1036,12 +1037,18 @@ bool dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
 void dpad_items_recolour(uint32_t pane, std::vector<shared_patch::Held>& held) {
     if (!g_on.load(std::memory_order_relaxed)) return;
     const char* n = (const char*)mem::ptr(pane + 0x80);
-    if (n[0] != 'W' || n[1] != '_' || (n[2] != 'Y' && n[2] != 'X' && n[2] != 'R') || std::strncmp(n + 3, "DropSlide", 9) != 0) return;
-    const bool swich = !std::strncmp(n + 12, "Swich_00", 12), flt = !std::strncmp(n + 12, "Float_00", 12);
-    if (!swich && !flt) return;
-    static std::atomic<int> found[2] = {-1, -1};  // the colours' offset in the window pane, once found
-    const int k = swich ? 0 : 1;
-    auto cyan = [](uint32_t w) { return (w & 0xFFFFFF00u) == 0x00D7FF00u || (w & 0xFFFFFF00u) == 0x006FFF00u; };
+    if (n[1] != '_' || (n[2] != 'Y' && n[2] != 'X' && n[2] != 'R')) return;
+    // and the button's own glow in the box (P_?Glow_00, shown with the Switch window: top 0004FFC8, bottom 006FFF64)
+    const bool button = n[0] == 'P' && !std::strncmp(n + 3, "Glow_00", 21);
+    const bool window = n[0] == 'W' && !std::strncmp(n + 3, "DropSlide", 9);
+    const bool swich = window && !std::strncmp(n + 12, "Swich_00", 12), flt = window && !std::strncmp(n + 12, "Float_00", 12);
+    if (!swich && !flt && !button) return;
+    static std::atomic<int> found[3] = {-1, -1, -1};  // the colours' offset in the pane, once found
+    const int k = swich ? 0 : flt ? 1 : 2;
+    auto cyan = [](uint32_t w) {
+        w &= 0xFFFFFF00u;
+        return w == 0x00D7FF00u || w == 0x006FFF00u || w == 0x0004FF00u;
+    };
     int at = found[k].load(std::memory_order_relaxed);
     if (at < 0 || !cyan(ld32(pane + uint32_t(at)))) {
         at = -1;
@@ -1049,12 +1056,13 @@ void dpad_items_recolour(uint32_t pane, std::vector<shared_patch::Held>& held) {
             if (cyan(ld32(pane + off)) && cyan(ld32(pane + off + 4)) && cyan(ld32(pane + off + 8)) && cyan(ld32(pane + off + 12)))
                 at = int(off);
         if (at < 0) return;
-        if (found[k].exchange(at) != at && log_on()) LOG("[dpad-items] the %s window's colours at +0x%X: drawn yellow", swich ? "Switch" : "Float", at);
+        if (found[k].exchange(at) != at && log_on())
+            LOG("[dpad-items] the %s's colours at +0x%X: drawn yellow", swich ? "Switch window" : flt ? "Float window" : "button glow", at);
     }
     for (uint32_t i = 0; i < 4; i++) {
         const uint32_t a = pane + uint32_t(at) + 4 * i, w = ld32(a);
         if (!cyan(w)) continue;
-        shared_patch::hold_value(held, a, 4, ((w & 0xFFFFFF00u) == 0x00D7FF00u ? kGlowYellow : kGlowYellowLow) | (w & 0xFF));
+        shared_patch::hold_value(held, a, 4, ((w & 0xFFFFFF00u) == 0x006FFF00u ? kGlowYellowLow : kGlowYellow) | (w & 0xFF));
     }
 }
 

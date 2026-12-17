@@ -977,7 +977,11 @@ Surface surface_size(uint32_t w, uint32_t h, uint32_t bpp, int mode) {
         const uint32_t pitch = (w + 7) / 8 * 8, height = (h + 7) / 8 * 8;
         return {pitch, height, pitch * height * bpp / 8, 256};
     }
-    const uint32_t pitch = (w + 31) / 32 * 32, height = (h + 15) / 16 * 16;
+    // (this fork, 17 Dec 2026) the pitch's alignment is the macro tile's 32, times what 2048 bytes (pipes 2 x banks 4 x
+    // the 256-byte interleave) still need at fewer bytes a pixel: 64 at 16 bits, 128 at 8 (checked against the game's
+    // CommandGuide_00 R^f and ZR^f, LA8: 68 x 38 -> 128 x 48 = 12288 bytes, 56 x 54 -> 64 x 64 = 8192, their sizes)
+    const uint32_t align = 32 * std::max(1u, 2048u / (32 * 16 * bpp / 8));
+    const uint32_t pitch = (w + align - 1) / align * align, height = (h + 15) / 16 * 16;
     return {pitch, height, pitch * height * bpp / 8, 32 * 16 * bpp / 8};
 }
 uint32_t address(uint32_t x, uint32_t y, uint32_t pitch, int mode, uint32_t swizzle, uint32_t bpp = 32) {  // gx2tile.addresses
@@ -987,6 +991,8 @@ uint32_t address(uint32_t x, uint32_t y, uint32_t pitch, int mode, uint32_t swiz
     uint32_t idx;  // the element's place in its 8 x 8 micro tile (gx2tile._pixel_index)
     if (bpp == 64) idx = bit(x, 0) | bit(y, 0) << 1 | bit(x, 1) << 2 | bit(x, 2) << 3 | bit(y, 1) << 4 | bit(y, 2) << 5;
     else if (bpp == 128) idx = bit(y, 0) | bit(x, 0) << 1 | bit(x, 1) << 2 | bit(x, 2) << 3 | bit(y, 1) << 4 | bit(y, 2) << 5;
+    else if (bpp == 16) idx = bit(x, 0) | bit(x, 1) << 1 | bit(x, 2) << 2 | bit(y, 0) << 3 | bit(y, 1) << 4 | bit(y, 2) << 5;
+    else if (bpp == 8) idx = bit(x, 0) | bit(x, 1) << 1 | bit(x, 2) << 2 | bit(y, 1) << 3 | bit(y, 0) << 4 | bit(y, 2) << 5;
     else idx = bit(x, 0) | bit(x, 1) << 1 | bit(y, 0) << 2 | bit(x, 2) << 3 | bit(y, 1) << 4 | bit(y, 2) << 5;
     const uint32_t pix = idx * bytes;
     if (mode == 2) return pix + 64 * bytes * ((x >> 3) + (pitch >> 3) * (y >> 3));
@@ -1282,7 +1288,8 @@ Bytes tile_rgba8(const Bytes& rgba, uint32_t w, uint32_t h, int mode, uint32_t s
 }
 
 Bytes untile(const Bytes& surface, uint32_t ew, uint32_t eh, uint32_t bpp, int mode, uint32_t swizzle) {
-    if ((mode != 1 && mode != 2 && mode != 4) || (bpp != 32 && bpp != 64 && bpp != 128) || !ew || !eh || ew > 8192 || eh > 8192)
+    if ((mode != 1 && mode != 2 && mode != 4) || (bpp != 8 && bpp != 16 && bpp != 32 && bpp != 64 && bpp != 128) || !ew || !eh ||
+        ew > 8192 || eh > 8192)
         return {};
     const Surface s = surface_size(ew, eh, bpp, mode);
     if (surface.size() < s.size) return {};
