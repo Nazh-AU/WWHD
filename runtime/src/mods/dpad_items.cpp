@@ -1210,12 +1210,6 @@ bool dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
     if (n[0] == 'W' && n[2] == 'Y' && !std::strncmp(n, "W_YDropSlideFloat_00", 24)) return record(g_yfloat, false), false;
     if (n[0] == 'L' && n[2] == 'A' && !std::strncmp(n, "L_Arrow_00", 24) && ldf32(pane + 0x3C) == 168.f) {
         g_arrow_part.store(pane, std::memory_order_relaxed);
-        if (log_on()) {  // (diagnostics, round 10) the box's first frame after an absence, and whether it is moved
-            static uint64_t last = 0;
-            const uint64_t now = g_pass.load(std::memory_order_relaxed);
-            if (now > last + 2) LOG("[dpad-items] diag arrow box shown: bow aim %d, alpha %u", aim_l_prompt(), ld8(pane + 0x45));
-            last = now;
-        }
         record(g_arrow_box, false);
         return false;
     }
@@ -1510,8 +1504,12 @@ bool dpad_items_strip_shift(uint32_t pane, float& right, float& down);
 // right and 15 up (calculated: 1202 - 22.5 - 6 - 25.5 = 1148; 1148 - 640 = 508; 360 - 45 = 315)
 constexpr float kArrowRight = 126, kArrowUp = 15, kArrowScale = 0.75f;
 std::atomic<float> g_arrow_dx{0}, g_arrow_dy{0};  // (debug server "aima DX DY") tuning, layout units
+// Round 10: moved whenever Aim with ZR is on, not only while aimed. The part is drawn every frame (its own animation
+// shows and hides it; ZeldaSW2 17 Dec r10a log: "arrow box shown" once at the start, never again), and it fades in a
+// little before Link's aim state (boat: 89 -> 8D): the fire arrow's flames, placed as it comes in, stayed at the
+// game's spot beside "Switch Arrow" (boat_aims.png), and on the way out the box went back there as it faded
 bool arrow_moved(uint32_t pane) {
-    return pane && g_on.load(std::memory_order_relaxed) && pane == g_arrow_part.load(std::memory_order_relaxed) && aim_l_prompt();
+    return pane && g_on.load(std::memory_order_relaxed) && pane == g_arrow_part.load(std::memory_order_relaxed) && aim_controls();
 }
 bool dpad_items_hud_scale(uint32_t pane, float& scale) {
     if (!arrow_moved(pane)) return false;
