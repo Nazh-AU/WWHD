@@ -230,17 +230,26 @@ void dpad_items_quest_log_new(uint32_t log);         // initdata_to_card: Quest 
 void dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root));
 void dpad_items_pane_calc(uint32_t pane);  // (diagnostics) after a pane's matrix calculation
 bool dpad_items_log_on();                  // (diagnostics) WWHD_DPAD_ITEMS_LOG  // Pane::Draw (aspect.cpp): the HUD's d-pad, R's box
-bool dpad_items_prompts_down();                      // the menu's A / B prompts right of the grid (Items tab)
+bool dpad_items_prompts_down();                      // the menu's A / B prompts low at the right (Items, MAP)
 bool dpad_items_switch_dpad();                       // the HUD's d-pad picture as the Switch's four buttons
-// ---- (this fork, 2026-12-17) Aim with L, put away with B (aim_controls.cpp): while Link aims an item, L fires it as
-// its own button does and B puts it away (as A "Back"). On by default (the owner, 17 Dec).
+// (aspect.cpp hook_028766CC) the HUD's d-pad and its Wind Waker moved for the calculation (layout B; units, y down)
+bool dpad_items_hud_shift(uint32_t pane, float& right, float& down);
+void set_dpad_items_hud_layout(int layout);  // (debug server "dpadhud 0|1") A or B
+bool dpad_items_hide_pane(uint32_t pane);    // (aspect.cpp Pane::Draw) the game's floating icon during our flight
+bool dpad_items_blue_root(uint32_t root);    // (hook_02874D54) a grid cell whose highlight is for a d-pad item
+uint32_t item_root(uint32_t obj);            // an hdMenuItem_c's root pane
+bool key_on_dpad(uint8_t key);
+void note_blue(uint32_t root, bool blue);
+// ---- (this fork, 2026-12-17) Aim with ZR, put away with B (aim_controls.cpp): while Link aims an item, ZR fires it as
+// its own button does, L switches the bow's arrows, and B puts it away (as A "Back"). On by default (the owner, 17 Dec).
 bool aim_controls();
 void set_aim_controls(bool on);
-void aim_controls_pad(const input::PadState& p);       // pad_play_rules, before the play rules take L out
+void aim_controls_pad(const input::PadState& p);       // pad_play_rules, before the play rules take L out (arrows)
 void aim_controls_after_input(Cpu* c, uint32_t link);  // setStickData (quick_use.cpp's hook), after D-pad items
 void aim_controls_boomerang_release(Cpu* c);           // site 023EB548 (quick_use.cpp's), last
 uint32_t g_b_back_link();                              // hook_023EACD4: Link, when B asked for the put-away this step
 void aim_b_back_done(bool put_away);
+void aim_hud_after_check(uint32_t link);               // hook_023EACD4, still aiming: only "B Back" on the HUD
 // ---- the context buttons on the touch controls (context_touch.cpp; rules in touch_play.h) ----
 // the active controller's pad read, after the item ring: items by tap, auto put-away, the ZL latch (touch play only)
 void context_touch_pad(input::PadState& p, bool repeat);
