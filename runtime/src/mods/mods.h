@@ -235,7 +235,6 @@ uint32_t dpad_items_glow_first(uint32_t pane);
 bool dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root));
 // Pane::Draw (aspect.cpp): the X / Y / R glow windows' colours held yellow for this draw (released by the caller)
 void dpad_items_recolour(uint32_t pane, std::vector<shared_patch::Held>& held);
-void dpad_items_pane_calc(uint32_t pane);  // (diagnostics) after a pane's matrix calculation
 bool dpad_items_log_on();                  // (diagnostics) WWHD_DPAD_ITEMS_LOG  // Pane::Draw (aspect.cpp): the HUD's d-pad, R's box
 int dpad_items_menu_tab();                          // (button_glyphs.cpp) the menu's tab while the mod is on, else -1
 bool dpad_items_prompts_down();                      // the menu's A / B prompts low at the right (Items tab)

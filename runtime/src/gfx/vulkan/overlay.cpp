@@ -319,7 +319,7 @@ void overlay_draw(ImDrawData* d, VkCommandBuffer cmd, VkFormat format, VkExtent2
         for (const ImDrawCmd& c : l->CmdBuffer) {
             if (c.UserCallback) {
                 if(c.UserCallback==overlay::guesthud::blend_callback)
-                    record::vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline(format,c.UserCallbackData!=nullptr));
+                    record::vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline(format,uintptr_t(c.UserCallbackData)==1));
                 continue;
             }
             float x0 = (c.ClipRect.x - d->DisplayPos.x) * sx, y0 = (c.ClipRect.y - d->DisplayPos.y) * sy;

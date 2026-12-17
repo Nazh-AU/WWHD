@@ -611,7 +611,6 @@ extern "C" void hook_028766CC(Cpu* c) {
         stf32(pane + 0x34, sx0), stf32(pane + 0x38, sy0);
         st8(pane + 0x44, ld8(pane + 0x44) | 0x10);
     }
-    mods::dpad_items_pane_calc(pane);
 }
 
 // Pane::Draw(this, DrawInfo&): the render thread reports where each layout root is drawn. The
@@ -920,14 +919,6 @@ extern "C" void hook_0282D9C0(Cpu* c) {
                         dx=tx-x, dy=-ty-y;
                     }
                     else dx=dy=0;
-                    static std::string logged;
-                    static int lines=0;
-                    if (lines<40 && getenv("WWHD_DPAD_ITEMS_LOG")) {
-                        char line[200];
-                        snprintf(line,sizeof line,"emitter %08X at %.1f/%.1f from %s (read %s), drawn %.1f/%.1f further, at scale %.2f",emitter,x,y,
-                                 source.name.c_str(),read==arrow_reads.end()?"unknown":read->second?"unmoved":"moved",dx,dy,box);
-                        if (logged!=line) logged=line,lines++,LOG("[dpad-items] diag the arrow box's %s, frame %llu",line,(unsigned long long)aspect::game_frame());
-                    }
                 }
             }
         }

@@ -15,6 +15,7 @@ namespace gfxdk {
 namespace {
 
 constexpr uint32_t kFirstSlot = 1, kSlots = 64;  // image descriptor slots for the overlay's textures
+constexpr uint32_t kSrgbSlots = 64;  // slot + this: the same texture as an sRGB view (the linear-light pictures)
 struct Texture {
     bool used = false;
     DkImage image;
@@ -70,6 +71,9 @@ void update_texture(ImTextureData* tex) {
         DkImageDescriptor d;
         dkImageDescriptorInitialize(&d, &view, false, false);
         dkCmdBufPushData(R.cmd, image_descriptors() + slot * sizeof(DkImageDescriptor), &d, sizeof d);
+        view.format = DkImageFormat_RGBA8_Unorm_sRGB;
+        dkImageDescriptorInitialize(&d, &view, false, false);
+        dkCmdBufPushData(R.cmd, image_descriptors() + (slot + kSrgbSlots) * sizeof(DkImageDescriptor), &d, sizeof d);
         tex->SetTexID(ImTextureID(slot));
         LOG("[overlay] deko3d texture %u: %dx%d", slot, tex->Width, tex->Height);
     }
@@ -98,7 +102,7 @@ void overlay_renderer_init() {
 }
 
 // into the bound render target (the swapchain image), ww x wh pixels, top-left origin like ImGui
-void overlay_draw(ImDrawData* d, int ww, int wh) {
+void overlay_draw(ImDrawData* d, int ww, int wh, const DkImage& target, const DkImageView& depth) {
     if (!d || d->DisplaySize.x <= 0 || d->DisplaySize.y <= 0) return;
     const DkShader* vs = shader(kImguiVs);
     const DkShader* fs = shader(kImguiFs);
@@ -162,6 +166,19 @@ void overlay_draw(ImDrawData* d, int ww, int wh) {
     dkCmdBufBindIdxBuffer(R.cmd, sizeof(ImDrawIdx) == 2 ? DkIdxFormat_Uint16 : DkIdxFormat_Uint32, idx.gpu);
     const float sx = ww / d->DisplaySize.x, sy = wh / d->DisplaySize.y;
     uint32_t bound = 0;
+    // (this fork, 18 Dec 2026) linear-light pictures (hud::Blend::LinearLight: the D-pad items boxes): the target and
+    // the texture as their sRGB twins, so the blend is the game's own (its 2D targets are sRGB)
+    bool linear = false;
+    auto set_linear = [&](bool on) {
+        if (on == linear) return;
+        linear = on;
+        DkImageView color;
+        dkImageViewDefaults(&color, &target);
+        if (on) color.format = DkImageFormat_RGBA8_Unorm_sRGB;
+        const DkImageView* colors[] = {&color};
+        dkCmdBufBarrier(R.cmd, DkBarrier_Fragments, 0);  // what is drawn so far is in the image before the other view of it
+        dkCmdBufBindRenderTargets(R.cmd, colors, 1, &depth);
+    };
     int vtxBase = 0, idxBase = 0;
     for (const ImDrawList* l : d->CmdLists) {
         for (const ImDrawCmd& c : l->CmdBuffer) {
@@ -169,9 +186,11 @@ void overlay_draw(ImDrawData* d, int ww, int wh) {
                 // (this fork, 17 Dec 2026) the HUD's blend marker (overlay/guest_hud.cpp): additive pictures add their
                 // light (the D-pad items glow), as the Vulkan backend does; before, they were drawn as alpha
                 if (c.UserCallback == overlay::guesthud::blend_callback) {
+                    const auto blend = guestmods::hud::Blend(uintptr_t(c.UserCallbackData));
+                    set_linear(blend == guestmods::hud::Blend::LinearLight);
                     DkBlendState add;
                     dkBlendStateDefaults(&add);
-                    if (c.UserCallbackData)
+                    if (blend == guestmods::hud::Blend::Additive)
                         dkBlendStateSetFactors(&add, DkBlendFactor_SrcAlpha, DkBlendFactor_One, DkBlendFactor_Zero, DkBlendFactor_One);
                     else
                         dkBlendStateSetFactors(&add, DkBlendFactor_SrcAlpha, DkBlendFactor_InvSrcAlpha, DkBlendFactor_One,
@@ -187,8 +206,9 @@ void overlay_draw(ImDrawData* d, int ww, int wh) {
             x1 = std::min(x1, float(ww));
             y1 = std::min(y1, float(wh));
             if (x1 <= x0 || y1 <= y0) continue;
-            const uint32_t slot = uint32_t(c.GetTexID());
+            uint32_t slot = uint32_t(c.GetTexID());
             if (slot < kFirstSlot || slot >= kSlots || !g_tex[slot].used) continue;
+            if (linear) slot += kSrgbSlots;
             if (slot != bound) {
                 const DkResHandle h = dkMakeTextureHandle(slot, 0);
                 dkCmdBufBindTextures(R.cmd, DkStage_Fragment, 0, &h, 1);
@@ -202,6 +222,7 @@ void overlay_draw(ImDrawData* d, int ww, int wh) {
         vtxBase += l->VtxBuffer.Size;
         idxBase += l->IdxBuffer.Size;
     }
+    set_linear(false);
 }
 
 }  // namespace gfxdk

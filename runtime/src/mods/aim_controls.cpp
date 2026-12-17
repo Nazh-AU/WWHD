@@ -107,9 +107,6 @@ void aim_controls_after_input(Cpu*, uint32_t link) {
     g_released = false;
     if (is_link(link)) {
         const uint32_t p = ld32(link + kCurProc);
-        static uint32_t last_proc = 0xFFFFFFFF;  // (diagnostics, round 10: the arrow box's first frames)
-        if (p != last_proc && dpad_items_log_on()) LOG("[aim] diag proc %02X -> %02X", last_proc, p);
-        last_proc = p;
         g_bow_aim.store(g_on.load(std::memory_order_relaxed) && bow(p), std::memory_order_relaxed);
     }
     const bool l = g_l.load(std::memory_order_relaxed);

@@ -66,7 +66,8 @@ void convert_row(Convert c, const uint8_t* src, uint8_t* dst, uint32_t count);
 // the present pass: image 0 for the game's picture, image 64 for the GamePad screen, and samplers 1-2: linear
 // and nearest, clamped). The rest belong to this lane, which allocates and recycles them; nobody else writes
 // descriptors there.
-constexpr uint32_t kReservedImageIds = 65, kReservedSamplerIds = 16;
+// Images 65-127: the overlay's textures again as sRGB views (its linear-light pictures).
+constexpr uint32_t kReservedImageIds = 128, kReservedSamplerIds = 16;
 constexpr uint32_t kPresentImageId = 0, kPresentLinearSamplerId = 1, kPresentNearestSamplerId = 2;
 constexpr uint32_t kGamepadImageId = 64;
 // a free image descriptor slot; fatal() naming the count when the 8192 slots are used up

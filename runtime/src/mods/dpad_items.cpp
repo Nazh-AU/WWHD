@@ -142,19 +142,7 @@ int menu_tab_why(const char** why) {
 }
 int menu_tab() {
     const char* why = "";
-    const int tab = menu_tab_why(&why);
-    if (log_on()) {  // (diagnostics, round 6: in a bag the L + direction lost the Items screen one frame after the arm)
-        static int last = -2;
-        static const char* last_why = "";
-        if (tab != last || std::strcmp(why, last_why) != 0) {
-            const uint32_t ui = ld32(kIngameUi);
-            const uint32_t cur = guest(ui, kUiActiveTab + 4) ? ld32(ui + kUiCurrent) : 0;
-            LOG("[dpad-items] menu tab %d (%s; UI state %08X, pending %08X)", tab, why,
-                guest(cur, 12) ? ld32(cur + 8) : 0, guest(ui, kUiActiveTab + 4) ? ld32(ui + kUiPending) : 0);
-            last = tab, last_why = why;
-        }
-    }
-    return tab;
+    return menu_tab_why(&why);
 }
 bool items_page_open() { return menu_tab() == int(kTabItems); }
 
@@ -340,7 +328,6 @@ Seen g_yfloat, g_xfloat;  // (Round 9) Y's and X's (W_YDropSlideFloat_00, W_XDro
 std::atomic<uint32_t> g_arrow_part{0};
 Seen g_arrow_box;
 Seen g_item_mask;         // (Round 8) the shade over the Items page while an item's Info is open (MenuItem_00 P_ItemMask_00)
-Seen g_bag_mask;          //           and while a bag is open (P_BagItemMask_00); logged, see menu_boxes
 std::atomic<uint32_t> g_drag_cell{0};  // the grid cell being dragged (moveDragSelection's this)
 constexpr int kBoxOrder[kDirs] = {0, 2, 1};  // left to right: d-pad left, down, right (as the buttons sit)
 
@@ -438,14 +425,6 @@ void art_handles() {
             if (top < 64)
                 for (size_t i = 0; i + 3 < img.rgba.size(); i += 4) img.rgba[i] = img.rgba[i + 1] = img.rgba[i + 2] = 255;
             window(g_art.float_w, "the Float window");
-            if (log_on()) {
-                uint32_t mx[4] = {}, sum[4] = {};
-                for (size_t i = 0; i + 3 < img.rgba.size(); i += 4)
-                    for (int k = 0; k < 4; k++) mx[k] = std::max<uint32_t>(mx[k], img.rgba[i + k]), sum[k] += img.rgba[i + k];
-                const uint32_t n = std::max<uint32_t>(1, uint32_t(img.rgba.size() / 4));
-                LOG("[dpad-items] the Float window's end: %u x %u, max %u %u %u %u, mean %u %u %u %u", img.width, img.height,
-                    mx[0], mx[1], mx[2], mx[3], sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n);
-            }
         }
         // the bow's L plate: the HUD's R plate (CommandGuide_00 P_R_00, R^f) mirrored, as the Switch's L is R's mirror
         if (game_layouts::texture(with_material("CommandGuide_00/R^f"), img, error)) {
@@ -572,17 +551,10 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
     art_handles();
     const uint64_t now = step();
     const size_t first_cmd = o.cmds.size(), first_text = o.texts.size();
-    Seen rfloat, yfloat, xfloat, item_mask, bag_mask;
+    Seen rfloat, yfloat, xfloat, item_mask;
     {
         std::lock_guard lk(g_seen_mu);
-        rfloat = g_rfloat, yfloat = g_yfloat, xfloat = g_xfloat, item_mask = g_item_mask, bag_mask = g_bag_mask;
-    }
-    if (log_on() && g_drag_step + 1 >= now) {  // (diagnostics, round 9: the game's three Float windows during a drag)
-        static std::string last;
-        char line[160];
-        auto a = [](const Seen& v) { return fresh(v) ? int(v.own * v.fade * 255 + 0.5f) / 10 * 10 : -1; };
-        snprintf(line, sizeof line, "Y %d X %d R %d; finger (%.0f, %.0f)", a(yfloat), a(xfloat), a(rfloat), g_drag_x, g_drag_y);
-        if (last != line) last = line, LOG("[dpad-items] diag floats: %s", line);
+        rfloat = g_rfloat, yfloat = g_yfloat, xfloat = g_xfloat, item_mask = g_item_mask;
     }
     // Round 8 (the owner: "while I'm holding an item, Y / X / R show an animated glow anticipating the drop, then go solid
     // when I'm over them. The d-pad boxes should do exactly the same, in blue"): the game's Float window on its boxes
@@ -601,29 +573,39 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
     }
     const uint32_t drag_cell = g_drag_cell.load(std::memory_order_relaxed);
     const bool anticipate = fresh(rfloat) && rfloat.own > 0 && dpad_cell(drag_cell);
-    if (log_on() && g_drag_step + 1 >= now) {  // (diagnostics, round 8)
-        static std::string last;
-        char line[200];
-        snprintf(line, sizeof line, "R Float fresh %d own %.2f; cell %08X (+0xFC %d, key %02X): anticipate %d", fresh(rfloat),
-                 rfloat.own, drag_cell, guest(drag_cell, 0x100) ? ld8(drag_cell + 0xFC) : -1,
-                 guest(drag_cell, 0x100) ? ld32(drag_cell + 0xF4) & 0xFF : 0xFFu, anticipate);
-        if (last != line) last = line, LOG("[dpad-items] diag drag: %s", line);
-    }
     // The Float and Switch pictures are kept in use (an invisible draw: black added, which adds nothing; alpha 0 would be
     // skipped by ImGui and the texture never drawn) while the boxes show:
     // the overlay makes a picture's texture at its first use and retires it when unused (overlay/guest_hud.cpp frame()),
     // and a drag's first Float never showed (ZeldaSW2 17 Dec: r8d g1.png, r8f b3.png; the next drags' did, b4.png)
     for (const hud::Handle keep : {g_art.float_w.pic, g_art.glow.pic})
         if (keep) o.picture(keep, rbox.x, rbox.y, 1, 1, 0x000000FFu, 0, 1, hud::Blend::Additive);
+    // Round 12 (the owner: "the d-pad shadow boxes look lighter / a different colour from Y / X / R"): the game blends its
+    // boxes in linear light, ours were blended in display values: 133,134,129 against R's 130,132,123 on Items, 57,58,55
+    // against 55,55,51 under Info (r8_q1.png, r8_n_on1.png). Fitted on the Y and X boxes of r8_q1.png (paper 205,209,189)
+    // and r8_v1.png (a bag, paper 94,96,84), the same on both to 1 of 255: the box's texel times the pane's alpha (200),
+    // laid over the paper at that alpha. Our box is drawn the same way (hud::Blend::LinearLight)
+#ifdef __SWITCH__
+    constexpr bool kLinearBox = true;
+#else
+    constexpr bool kLinearBox = false;  // (the other renderers blend it in display values: the picture's own colour)
+#endif
+    // Info's shade (P_ItemMask_00, below) leaves 0.168 of the strip's linear light at its full alpha of 200 (the Y and X
+    // buttons, the R plate, the boxes: 0.165 - 0.172) but 0.183 of the paper's, which ours is laid over already shaded:
+    // 0.147 for the box's own light gives the same sum
+    const float mask = fresh(item_mask) ? std::clamp(item_mask.fade * item_mask.own, 0.f, 1.f) : 0.f;
+    const float box_light = std::clamp(1.f - mask * (1.f - 0.147f) * 255.f / 200.f, 0.f, 1.f);
     struct Flying { float x, y, w; uint8_t item; };
     std::vector<Flying> flights;  // drawn last, over every box
     for (int i = 0; i < kDirs; i++) {
         const int d = kBoxOrder[i];
         const BoxPlace b = box_place(rbox, d);
         const float s = b.s, w = b.w, h = b.h, cap = kBoxCap * s, cx = b.cx, cy = b.cy, x = cx - w / 2, y = cy - h / 2;
-        const uint32_t box = with_alpha(0xFFFFFF00u, kBoxAlpha / 255.f * rbox.fade);
-        if (g_art.box.pic) {
-            o.window(g_art.box, x, y, w, h, cap, box);
+        const float box_alpha = kBoxAlpha / 255.f * rbox.fade;
+        if (g_art.box.pic && kLinearBox) {
+            const uint32_t v = uint32_t(box_alpha * box_light * 255.f + 0.5f);
+            o.window(g_art.box, x, y, w, h, cap, with_alpha(v << 24 | v << 16 | v << 8, box_alpha), hud::Blend::LinearLight);
+        } else if (g_art.box.pic) {
+            o.window(g_art.box, x, y, w, h, cap, with_alpha(0xFFFFFF00u, box_alpha));
         } else {
             o.rect(x, y, w, h, with_alpha(0x80827C00u, kBoxAlpha / 255.f * rbox.fade));
         }
@@ -635,27 +617,11 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
         const bool held = g_drag_step + 1 >= now || (fresh(rfloat) && rfloat.own > 0);
         const bool hovered = held && on_box(b, g_drag_x, g_drag_y);
         const bool glowing = (flying || hovered) && g_art.glow.pic;
-        if (log_on()) {  // (diagnostics, round 8: the first drag's Float shown late)
-            static int last[kDirs] = {-1, -1, -1};
-            const int st = flying | hovered << 1 | glowing << 2 | anticipate << 3 | (g_art.float_w.pic != 0) << 4;
-            if (last[d] != st)
-                last[d] = st, LOG("[dpad-items] diag box %d: flying %d (land %llu, now %llu), hovered %d (%.0f, %.0f), glowing %d, "
-                                  "anticipate %d, float pic %d", d, flying, (unsigned long long)g_land[d], (unsigned long long)now,
-                                  hovered, g_drag_x, g_drag_y, glowing, anticipate, g_art.float_w.pic != 0);
-        }
         if (anticipate && !glowing && g_art.float_w.pic) {
             // the Float window over the box: 276 x 122 round 260 x 106, scale (1, 0.94), added in blue as the Switch's
             const float fw = 276 * s, fh = 122 * 0.94f * s;
-            const size_t before = o.cmds.size();
             o.window(g_art.float_w, cx - fw / 2, cy - fh / 2, fw, fh, g_art.float_w.cap * s,
                      with_alpha(kGlowBlue, 0.55f * rfloat.own * rbox.fade), hud::Blend::Additive);
-            static uint64_t logged = 0;
-            if (log_on() && i == 0 && now > logged + 60 && o.cmds.size() == before + 3) {
-                logged = now;
-                const hud::Command& m = o.cmds[before + 1];
-                LOG("[dpad-items] diag float: %.1f,%.1f %.1fx%.1f u %.3f-%.3f rgba %08X blend %d pic %u", m.x, m.y, m.w, m.h, m.u0,
-                    m.u1, m.rgba, int(m.blend), unsigned(o.pics[before + 1]));
-            }
         }
         // the Switch window over the box (its own size: 292 x 137 round 260 x 106, its ends 38 units), added in blue
         // as the game adds its cyan (kGlowBlue), under the label and the item. Round 7 (the owner): ours was a solid
@@ -712,12 +678,10 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
     // The mask's alpha reaches 200 (r8a_session.log 1271-1284) while the page shows 0.42 of its light, so it darkens by
     // 0.74 of its alpha (0.58 / 0.78; with its full alpha our opaque parts went to 0.21: i0.png, the label 134 -> 28)
     constexpr float kMaskShade = 0.74f;
-    float shade = fresh(item_mask) ? std::clamp(item_mask.fade * item_mask.own * kMaskShade, 0.f, 1.f) : 0.f;
-    // In a bag the page's shade (P_BagItemMask_00, alpha 200: r8f_session.log 1513-1519) lies under the strip, which the
-    // game dims a little itself: the Y box 0.73 of its light, ours 0.81 (their see-through over the darker paper only),
-    // ZeldaSW2 17 Dec b1.png against q1.png. 0.10 more at the mask's full alpha: 0.13 of it (0.10 / 0.78)
-    constexpr float kBagShade = 0.13f;
-    if (fresh(bag_mask)) shade = std::max(shade, std::clamp(bag_mask.fade * bag_mask.own * kBagShade, 0.f, 1.f));
+    const float shade = std::clamp(mask * kMaskShade, 0.f, 1.f);
+    // (In a bag the page's shade P_BagItemMask_00 lies under the strip, which the game does not dim: its Y button is
+    // 129,133,138 on Items and in a bag, r8_q1.png and r8_v1.png. Round 8 dimmed ours by 0.10 there, to make up for the
+    // box's blend above: gone in round 12)
     if (shade > 0) {
         const float k = 1.f - shade;
         auto darken = [k](uint32_t rgba) {
@@ -725,7 +689,8 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
                            b = uint32_t(((rgba >> 8) & 0xFF) * k);
             return r << 24 | g << 16 | b << 8 | (rgba & 0xFF);
         };
-        for (size_t i = first_cmd; i < o.cmds.size(); i++) o.cmds[i].rgba = darken(o.cmds[i].rgba);
+        for (size_t i = first_cmd; i < o.cmds.size(); i++)
+            if (o.cmds[i].blend != hud::Blend::LinearLight) o.cmds[i].rgba = darken(o.cmds[i].rgba);  // (the box: box_light)
         for (size_t i = first_text; i < o.texts.size(); i++) o.texts[i].rgba = darken(o.texts[i].rgba);
     }
 }
@@ -889,7 +854,6 @@ void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_pag
         usable[d] = ctxbtn::item_usable(ctx, items[d]) && !(g_blocked.load() & kDirBits[d]);
     }
     Seen cross, rbox;
-    const uint32_t menu_screen = story_notebook::menu_screen(input::pro_controller());
     shown_rbox(rbox);
     {
         std::lock_guard lk(g_seen_mu);
@@ -906,15 +870,6 @@ void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_pag
     const bool rolling = !items_page && menu_open && fresh(rbox) && rbox.fade > 0.f && rbox.fade < 0.999f;
     const bool show_menu = (items_page && fresh(rbox)) || rolling;
     const bool show_l = !items_page && aim_l_prompt();
-    if (log_on()) {  // (diagnostics) the decision, when it changes
-        static std::string last;
-        char line[300];
-        snprintf(line, sizeof line, "items page %d, menu screen %u (pro %d, single %d), R box fresh %d (TV %d, GamePad %d), "
-                 "cross fresh %d, show menu %d (rolling %d, R box at %.0f, %.0f, fade %.2f), play %d", items_page, menu_screen,
-                 input::pro_controller(), screen_mode::single_screen(), fresh(rbox), fresh(g_rbox[0]), fresh(g_rbox[1]), fresh(cross),
-                 show_menu, rolling, rbox.x, rbox.y, rbox.fade, show_play);
-        if (last != line) last = line, LOG("[dpad-items] diag draw: %s", line);
-    }
     // (only once our HUD draws: asked at the first passes, the game's font was not there yet and the page fell back to
     // the overlay font for good, ZeldaSW2 17 Dec r10es3.log "the game's menu font can't be read")
     if (show_play || show_l) measure_zr_word(c);
@@ -1189,75 +1144,32 @@ void dpad_items_quest_log_new(uint32_t log) {
 // The game draws its layouts for both screens (the TV and the GamePad, aspect.cpp root_on_tv): each copy is kept
 // apart. In single-screen play the TV picture shows (the HUD); the menu is the GamePad's picture
 // (story_notebook_page.h menu_screen), the TV's with the Pro Controller.
-// (diagnostics, 17 Dec round 3: the R box was never found) the panes of interest as each hook sees them, logged
-// when what is seen changes: name, screen, base position, size, the rectangle in TV units, visible
-bool diag_name(const char* n) {
-    return std::strstr(n, "DropSlide") || std::strstr(n, "IconSlide") || std::strstr(n, "CrossKey") ||
-           !std::strncmp(n, "N_All_00", 9);
-}
-void diag_pane(const char* where, uint32_t pane, int screen) {
-    if (!log_on()) return;
-    char n[25] = {};
-    std::memcpy(n, mem::ptr(pane + 0x80), 24);
-    if (!diag_name(n)) return;
-    Seen v;
-    const bool ok = pane_seen(pane, v);
-    char line[256];
-    snprintf(line, sizeof line, "%s %s screen %d pane %08X vt %08X flags %02X base %u size %.0fx%.0f rect %s %.0f,%.0f %.0fx%.0f",
-             where, n, screen, pane, ld32(pane + 8), ld8(pane + 0x44), ld8(pane + 0x47), (float)ldf32(pane + 0x3C),
-             (float)ldf32(pane + 0x40), ok ? "ok" : "no", v.x, v.y, v.w, v.h);
-    static std::mutex mu;
-    static std::map<std::string, std::string> last;
-    std::lock_guard lk(mu);
-    std::string key = std::string(where) + n + std::to_string(screen) + std::to_string(pane);
-    if (last[key] == line) return;
-    last[key] = line;
-    LOG("[dpad-items] diag %s", line);
-}
-
 bool dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
     if (!g_on.load(std::memory_order_relaxed)) return false;
     const char* n = (const char*)mem::ptr(pane + 0x80);
-    if (log_on()) {
-        uint32_t r = pane;
-        for (int i = 0; i < 32 && guest(ld32(r + 0x0C), 0x90); i++) r = ld32(r + 0x0C);
-        diag_pane("draw", pane, on_tv(r) ? 0 : 1);
-    }
     int kind = -1;
     // (Round 8) the page's shades and R's Float window: as drawn (TV), for our boxes to follow them
-    auto record = [&](Seen& out, bool log_change) {
+    auto record = [&](Seen& out) {
         uint32_t root = pane;
         for (int i = 0; i < 32 && guest(ld32(root + 0x0C), 0x90); i++) root = ld32(root + 0x0C);
         Seen v;
         if (!on_tv(root) || !pane_seen(pane, v)) return;
         v.pass = g_pass.load(std::memory_order_relaxed);
-        if (log_change && log_on()) {
-            static std::map<std::string, int> last;
-            const int a = int(v.fade * v.own * 255 + 0.5f);
-            if (last[n] != a) {
-                last[n] = a;
-                // its vertex colours (pic1: +0xA0.. on the console's panes is not settled; the four words after the
-                // pane's size are logged for the shade's colour)
-                LOG("[dpad-items] diag %s alpha %d (own %.2f, fade %.2f), words %08X %08X %08X %08X", n, a, v.own, v.fade,
-                    ld32(pane + 0xD4), ld32(pane + 0xD8), ld32(pane + 0xDC), ld32(pane + 0xE0));
-            }
-        }
         std::lock_guard lk(g_seen_mu);
         out = v;
     };
-    if (n[0] == 'P' && n[2] == 'I' && !std::strncmp(n, "P_ItemMask_00", 24)) return record(g_item_mask, true), false;
-    if (n[0] == 'P' && n[2] == 'B' && !std::strncmp(n, "P_BagItemMask_00", 24)) return record(g_bag_mask, true), false;
+    if (n[0] == 'P' && n[2] == 'I' && !std::strncmp(n, "P_ItemMask_00", 24)) return record(g_item_mask), false;
     if (n[0] == 'W' && n[2] == 'R' && !std::strncmp(n, "W_RDropSlideFloat_00", 24)) {
-        record(g_rfloat, false);
+        record(g_rfloat);
         return false;
     }
-    if (n[0] == 'W' && n[2] == 'Y' && !std::strncmp(n, "W_YDropSlideFloat_00", 24)) return record(g_yfloat, false), false;
+    if (n[0] == 'W' && n[2] == 'Y' && !std::strncmp(n, "W_YDropSlideFloat_00", 24)) return record(g_yfloat), false;
     if (n[0] == 'L' && n[2] == 'A' && !std::strncmp(n, "L_Arrow_00", 24) && ldf32(pane + 0x3C) == 168.f) {
         g_arrow_part.store(pane, std::memory_order_relaxed);
-        record(g_arrow_box, false);
+        record(g_arrow_box);
         return false;
     }
-    if (n[0] == 'W' && n[2] == 'X' && !std::strncmp(n, "W_XDropSlideFloat_00", 24)) return record(g_xfloat, false), false;
+    if (n[0] == 'W' && n[2] == 'X' && !std::strncmp(n, "W_XDropSlideFloat_00", 24)) return record(g_xfloat), false;
     if (n[0] == 'C') {
         if (!std::strncmp(n, "CrossKeyBtn_00", 24)) kind = 0;
     } else if (n[0] == 'P' && n[2] == 'B') {
@@ -1633,11 +1545,6 @@ void set_dpad_items_smooth(bool on) {
 void set_dpad_items_hud_layout(int layout) {
     g_hud_layout.store(layout == 1 ? 1 : 0, std::memory_order_relaxed);
     LOG("[dpad-items] HUD layout %s", layout == 1 ? "B (the d-pad lowered)" : "A (the items in, over their buttons)");
-}
-// (diagnostics) every pane's matrix calculation (aspect.cpp hook_028766CC), after it: the panes of interest
-void dpad_items_pane_calc(uint32_t pane) {
-    if (!g_on.load(std::memory_order_relaxed) || !log_on()) return;
-    diag_pane("calc", pane, -1);
 }
 
 // the menu's A / B prompts go to the bottom right on the Items and MAP tabs (button_glyphs.cpp calculate_parts),

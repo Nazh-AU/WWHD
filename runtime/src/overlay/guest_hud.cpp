@@ -33,7 +33,7 @@ void draw(const std::vector<std::shared_ptr<const List>>& lists,ImDrawList* outp
         auto point=[&](float x,float y){auto p=anchored(x,y,command.anchor,width,height,base_width,base_height);return ImVec2(origin_x+p.x,origin_y+p.y);};
         if(command.blend!=blend) {
             blend=command.blend;
-            output->AddCallback(blend_callback,blend==Blend::Additive?reinterpret_cast<void*>(uintptr_t(1)):nullptr);
+            output->AddCallback(blend_callback,reinterpret_cast<void*>(uintptr_t(blend)));
         }
         auto a=point(command.x,command.y),b=point(command.x+command.w,command.y+command.h);
         auto rgba=color(command.rgba);
