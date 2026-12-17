@@ -136,8 +136,13 @@ Image decode_bflim(const Bytes& d) {
     if (size > f) fail("truncated texture");
     // FLIM format codes (bflim.py): the channel meaning is the game's
     int bc = 0;  // 0: RGBA8
+    int small = 0;  // (this fork, 17 Dec 2026) 8 or 16: one of the small formats L8, A8, LA4, LA8 (the HUD's plates: LA8)
     enum { RGBA, ALPHA, LUMINANCE, LUMINANCE_ALPHA } use = RGBA;
     switch (code) {
+        case 0x00: small = 8, use = LUMINANCE; break;
+        case 0x01: small = 8, use = ALPHA; break;
+        case 0x02: small = 8, use = LUMINANCE_ALPHA; break;  // LA4: the high nibble L, the low A
+        case 0x03: small = 16, use = LUMINANCE_ALPHA; break;
         case 0x09: case 0x14: break;
         case 0x0C: case 0x15: bc = 1; break;
         case 0x0D: case 0x16: bc = 2; break;
@@ -147,13 +152,23 @@ Image decode_bflim(const Bytes& d) {
         case 0x11: bc = 5, use = LUMINANCE_ALPHA; break;
         default: fail("texture format " + std::to_string(code) + " is not supported");
     }
-    const uint32_t bpp = bc == 0 ? 32 : (bc == 1 || bc == 4) ? 64 : 128;
+    const uint32_t bpp = small ? uint32_t(small) : bc == 0 ? 32 : (bc == 1 || bc == 4) ? 64 : 128;
     const uint32_t ew = bc ? (w + 3) / 4 : w, eh = bc ? (h + 3) / 4 : h;
     const Bytes lin = lyt_build::untile(Bytes(d.begin(), d.begin() + size), ew, eh, bpp, int(tile & 15), uint32_t(tile >> 5));
     if (lin.empty()) fail("unsupported texture tiling");
     Image img;
     img.width = w, img.height = h;
-    img.rgba = bc ? decode_bc(bc, lin, w, h) : lin;
+    if (small) {  // spread to RGBA8 as the others: R the luminance (or the alpha), G the alpha, then the use below
+        img.rgba.assign(size_t(w) * h * 4, 0);
+        for (size_t i = 0; i < size_t(w) * h; i++) {
+            uint8_t* p = &img.rgba[i * 4];
+            if (small == 16) p[0] = lin[i * 2], p[1] = lin[i * 2 + 1];
+            else if (code == 0x02) p[0] = uint8_t((lin[i] >> 4) * 17), p[1] = uint8_t((lin[i] & 15) * 17);
+            else p[0] = lin[i];
+        }
+    } else {
+        img.rgba = bc ? decode_bc(bc, lin, w, h) : lin;
+    }
     img.srgb = code >= 0x14 && code <= 0x17;
     if (use != RGBA)
         for (size_t i = 0; i < img.rgba.size(); i += 4) {
@@ -518,6 +533,21 @@ bool pane(const std::string& spec, Pane& out) {
     if (!p) return false;
     out = *p;
     return true;
+}
+
+bool material_for(const std::string& spec, std::string& material) {
+    std::string layout, item, m, error;
+    if (!split_spec(spec, layout, item, m) || !m.empty()) return false;
+    std::lock_guard lock(g_mu);
+    Archive* a = archive(layout, error);
+    if (!a || !a->has_layout) return false;
+    for (const auto& [name, mat] : a->layout.materials)
+        for (const auto& t : mat.textures)
+            if (t == item || t == item + ".bflim") {
+                material = name;
+                return true;
+            }
+    return false;
 }
 
 bool file(const std::string& archive_name, const std::string& member, Bytes& out, std::string& error) {

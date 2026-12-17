@@ -8,12 +8,14 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "move_speed.h"  // MoveMode (the run/swim speed mod's public vocabulary)
 #include "fast_forward.h"
 
 struct Cpu;
 namespace input { struct PadState; }
+namespace shared_patch { struct Held; }
 
 namespace mods {
 
@@ -215,6 +217,58 @@ void set_quick_songs(bool on);
 void quick_songs_pad(input::PadState& p, bool repeat);
 void quick_songs_service();  // frame boundary (interp.cpp): the list drawn
 void quick_songs_reset();    // a state load
+// ---- (this fork, 2026-12-17) D-pad items (dpad_items.cpp; rules in dpad_items.h): d-pad left, right and down hold
+// items on foot through the game's own fourth item button; L + a direction on the Items screen sets them. On by default
+// (AGENTS.md).
+bool dpad_items();
+void set_dpad_items(bool on);
+// the active controller's pad read, after Quick songs: the Items screen's L + direction, the d-pad's presses
+void dpad_items_pad(input::PadState& p, bool repeat);
+void dpad_items_after_input(Cpu* c, uint32_t link);  // setStickData (quick_use.cpp's hook), after the game's read
+void dpad_items_boomerang_release(Cpu* c);           // site 023EB548 (quick_use.cpp's), before quick use's
+void dpad_items_service(Cpu* c);                     // frame boundary (interp.cpp): assignments, the HUD
+void dpad_items_reset();                             // a state load
+void dpad_items_quest_log_new(uint32_t log);         // initdata_to_card: Quest Log `log` (0..2) erased or new
+// Pane::Draw (aspect.cpp): where the HUD's d-pad and R's box are; true: the pane is not drawn
+// (round 8) the strip button's glow child to draw before the button (0: none)
+uint32_t dpad_items_glow_first(uint32_t pane);
+bool dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root));
+// Pane::Draw (aspect.cpp): the X / Y / R glow windows' colours held yellow for this draw (released by the caller)
+void dpad_items_recolour(uint32_t pane, std::vector<shared_patch::Held>& held);
+bool dpad_items_log_on();                  // (diagnostics) WWHD_DPAD_ITEMS_LOG  // Pane::Draw (aspect.cpp): the HUD's d-pad, R's box
+int dpad_items_menu_tab();                          // (button_glyphs.cpp) the menu's tab while the mod is on, else -1
+bool dpad_items_prompts_down();                      // the menu's A / B prompts low at the right (Items tab)
+bool dpad_items_switch_dpad();                       // the HUD's d-pad picture as the Switch's four buttons
+// (aspect.cpp hook_028766CC) the HUD's d-pad and its Wind Waker moved for the calculation (layout B; units, y down)
+bool dpad_items_hud_shift(uint32_t pane, float& right, float& down);
+void set_dpad_items_hud_layout(int layout);  // (debug server "dpadhud 0|1") A or B
+void set_dpad_items_slow(int ms);            // (debug server "dpadslow MS") a pause at each pass, to film animations
+void set_dpad_items_smooth(bool on);         // (debug server "dpadsmooth 0|1") the X / Y / R flights drawn as ours
+bool dpad_items_hide_pane(uint32_t pane);    // (aspect.cpp Pane::Draw) the game's floating icon during our flight
+void set_dpad_items_strip_down(float units);  // (debug server "dpadstrip U") the X / Y / R strip's move down (layout units)
+void set_dpad_items_l_line(float dx, float dy);  // (debug server "aiml DX DY") the bow's L line moved (TV units)
+void set_dpad_items_arrow(float dx, float dy);   // (debug server "aima DX DY") the bow's arrow box moved (layout units)
+// (aspect.cpp hook_028766CC) a pane drawn smaller for the calculation: the bow's arrow box while aimed (Round 9)
+bool dpad_items_hud_scale(uint32_t pane, float& scale);
+// (aspect.cpp, HUD particles) a picture in the bow's arrow box: true, the box's live place (its matrix, layout units,
+// y up), its move from the layout's place and its scale against the layout's
+bool dpad_items_arrow_part(uint32_t pane, float& gx, float& gy, float& mx, float& my, float& scale);
+bool aim_l_prompt();  // (aim_controls.cpp) the bow is aimed now: its L line ("Switch Arrow") shows
+bool dpad_items_blue_root(uint32_t root);    // (hook_02874D54) a grid cell whose highlight is for a d-pad item
+uint32_t item_root(uint32_t obj);            // an hdMenuItem_c's root pane
+bool key_on_dpad(uint8_t key);
+void note_blue(uint32_t root, bool blue);
+// ---- (this fork, 2026-12-17) Aim with ZR, put away with B (aim_controls.cpp): while Link aims an item, ZR fires it as
+// its own button does, L switches the bow's arrows, and B puts it away (as A "Back"). On by default (the owner, 17 Dec).
+bool aim_controls();
+void set_aim_controls(bool on);
+void aim_controls_pad(const input::PadState& p);       // pad_play_rules, before the play rules take L out (arrows)
+void aim_controls_after_input(Cpu* c, uint32_t link);  // setStickData (quick_use.cpp's hook), after D-pad items
+void aim_controls_boomerang_release(Cpu* c);           // site 023EB548 (quick_use.cpp's), last
+uint32_t g_b_back_link();                              // hook_023EACD4: Link, when B asked for the put-away this step
+void aim_b_back_done(bool put_away);
+void aim_hud_after_arrow(uint32_t link);               // hook_023EB208: on the boat, ZR's word "Fire" (round 10)
+void aim_hud_after_check(uint32_t link);               // hook_023EACD4, still aiming: only "B Back" on the HUD
 // ---- the context buttons on the touch controls (context_touch.cpp; rules in touch_play.h) ----
 // the active controller's pad read, after the item ring: items by tap, auto put-away, the ZL latch (touch play only)
 void context_touch_pad(input::PadState& p, bool repeat);

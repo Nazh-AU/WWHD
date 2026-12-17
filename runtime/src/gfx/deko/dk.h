@@ -199,7 +199,8 @@ void begin_commands();
 
 // ---- the settings overlay's renderer (overlay_dk.cpp), inside the present pass
 void overlay_renderer_init();
-void overlay_draw(ImDrawData* d, int ww, int wh);
+// target: the image bound as the render target, with depth its depth view (bound again for the linear-light pictures)
+void overlay_draw(ImDrawData* d, int ww, int wh, const DkImage& target, const DkImageView& depth);
 
 // ---- the renderer's own shaders (embedded DKSH, backend.cpp)
 // kDepthOnlyFs: an empty pixel shader for the game's depth-only draws (draw.cpp, WWHD_DK_DEPTH_ONLY)

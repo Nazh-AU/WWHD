@@ -26,6 +26,7 @@
 #include "savestate.h"
 #include "gfx/stereo.h"
 #include "button_glyphs.h"
+#include "shared_patch.h"
 #include "aspect_panes.h"
 #include "aspect_picto.h"
 #include "mods/cemu_pack.h"
@@ -572,18 +573,44 @@ static void calculate_aspect_pane(Cpu* c) {
 }
 
 extern "C" void hook_028766CC(Cpu* c) {
+    const uint32_t pane = c->r[3];
+    // (this fork, D-pad items) panes moved for the calculation only (layout units, y down here): the menu's prompt
+    // cluster on the Items and MAP tabs, the HUD's d-pad and the Wind Waker on it (dpad_items_hud_shift)
+    float right = 0, down = 0;
+    const bool moved = button_glyphs::guide_shift(pane, right, down) || mods::dpad_items_hud_shift(pane, right, down);
+    std::vector<shared_patch::Held> held;
+    if (moved) {
+        st8(pane + 0x44, ld8(pane + 0x44) | 0x10);  // (made again every frame while moved)
+        shared_patch::hold_offset(held, pane + 0x1C, right);
+        shared_patch::hold_offset(held, pane + 0x20, -down);
+    }
+    float scale = 1;  // (this fork, D-pad items round 9) the bow's arrow box smaller while aimed; put back after
+    const bool scaled = mods::dpad_items_hud_scale(pane, scale);
+    float sx0 = 0, sy0 = 0;
+    if (scaled) {
+        st8(pane + 0x44, ld8(pane + 0x44) | 0x10);
+        sx0 = float(ldf32(pane + 0x34)), sy0 = float(ldf32(pane + 0x38));
+        stf32(pane + 0x34, sx0 * scale), stf32(pane + 0x38, sy0 * scale);
+    }
     // HUD fades (mods/hud_fade.h): the hearts, rupees and magic bar fade by their own alpha (+0x45), which
     // the calculation passes on to the children that inherit alpha; set only for the call
-    const uint32_t pane = c->r[3];
     const float fade = mods::hud_fade_alpha_of(pane);
     if (fade < 1.f) {
         const uint8_t a0 = ld8(pane + 0x45);
         st8(pane + 0x45, uint8_t(a0 * fade));
         button_glyphs::calculate_pane(c, calculate_aspect_pane);
         st8(pane + 0x45, a0);
-        return;
+    } else {
+        button_glyphs::calculate_pane(c, calculate_aspect_pane);
     }
-    button_glyphs::calculate_pane(c, calculate_aspect_pane);
+    if (moved) {
+        shared_patch::release(held);
+        st8(pane + 0x44, ld8(pane + 0x44) | 0x10);
+    }
+    if (scaled) {
+        stf32(pane + 0x34, sx0), stf32(pane + 0x38, sy0);
+        st8(pane + 0x44, ld8(pane + 0x44) | 0x10);
+    }
 }
 
 // Pane::Draw(this, DrawInfo&): the render thread reports where each layout root is drawn. The
@@ -593,6 +620,18 @@ extern "C" void hook_02877100(Cpu* c) {
     using namespace aspect;
     uint32_t pane = c->r[3];
     if (screen_mode::hidden_pane(pane)) return;  // (with its children)
+    if (mods::dpad_items_hide_pane(pane)) return;  // (this fork) the floating icon while ours flies (dpad_items.cpp)
+    // (this fork, D-pad items round 8) the Y / X / R buttons' glow (P_?Glow_00, the button's child: drawn after it, over
+    // it) drawn just before its button instead, and skipped where it comes as the child (dpad_items_glow_first)
+    static thread_local uint32_t glow_drawn = 0;
+    if (pane == glow_drawn) { glow_drawn = 0; return; }
+    if (const uint32_t glow = mods::dpad_items_glow_first(pane)) {
+        glow_drawn = 0;  // (a glow left from a frame where its button drew no children)
+        Cpu early = *c;
+        early.r[3] = glow;
+        hook_02877100(&early);
+        glow_drawn = glow;
+    }
     if(guestmods::maphud::hide_pane(pane))return;
     static const uint64_t trace_frame = getenv("WWHD_ASPECT_TRACE_FRAME") ? strtoull(getenv("WWHD_ASPECT_TRACE_FRAME"), nullptr, 10) : 0;
     if (trace_frame && game_frame() == trace_frame) {
@@ -628,6 +667,12 @@ extern "C" void hook_02877100(Cpu* c) {
             if (root != pane && root_on_tv(root)) return;
         }
     }
+    if (mods::dpad_items_pane(pane, [](uint32_t root) { return root_on_tv(root); })) return;  // (this fork) D-pad items: where the HUD's d-pad and the Items screen's R box are; true: not drawn
+    // (this fork, D-pad items round 7) the X / Y / R boxes' glow windows drawn yellow: their vertex colours held for this
+    // draw only (released when the hook returns, after the draw below)
+    std::vector<shared_patch::Held> recoloured;
+    mods::dpad_items_recolour(pane, recoloured);
+    struct Release { std::vector<shared_patch::Held>& held; ~Release() { shared_patch::release(held); } } release{recoloured};
     if (original()) {
         // (issue #58) a layout's root: the game begins its HUD / 2D layer in the target bound now, where deko3d's
         // edge smoothing runs (OP_LAYOUT_ROOT below says the same at other aspects). Only for a renderer that wants
@@ -773,6 +818,8 @@ bool particle_pane_follows_aspect(uint32_t pane) {
 std::mutex particle_mu;
 constexpr size_t kMaxParticlePanes=16384;
 std::unordered_map<uint64_t, ParticlePane> particle_panes;
+// (dpad-items round 10) places read from the bow's arrow box's pictures: true when read with the box unmoved
+std::unordered_map<uint64_t,bool> arrow_reads;
 struct ParticleBinding { uint64_t position; ParticlePane source; };
 std::unordered_map<uint32_t,ParticleBinding> particle_bindings;
 uint64_t particle_key(float x, float y) {
@@ -786,6 +833,14 @@ extern "C" void f_02704D2C_orig(Cpu*);
 extern "C" void hook_02704D2C(Cpu* c) {
     const uint32_t out=c->r[3], pane=c->r[4];
     f_02704D2C_orig(c);
+    if (pane) {  // (dpad-items round 10) a place read from a picture in the bow's arrow box: was the box moved then?
+        float gx,gy,mx,my,scale;
+        if (mods::dpad_items_arrow_part(pane,gx,gy,mx,my,scale)) {
+            const float x=ldf32(out), y=ldf32(out+4);
+            std::lock_guard<std::mutex> lock(particle_mu);
+            if (arrow_reads.size()<64 || arrow_reads.count(particle_key(x,-y))) arrow_reads[particle_key(x,-y)]=(mx==0 && my==0 && scale==1);
+        }
+    }
     if (!pane || !particle_pane_follows_aspect(pane)) return;
     const float x=ldf32(out), y=ldf32(out+4);
     if(!std::isfinite(x)||!std::isfinite(y))return;
@@ -832,7 +887,7 @@ extern "C" void hook_0282D9C0(Cpu* c) {
     const uint32_t group=ld8(emitter+0x262);
     if (group<7 || group>10) { f_0282D9C0_orig(c); return; }
     const float x=ldf32(emitter+0x22c), y=ldf32(emitter+0x230);
-    float dx=0,dy=0,fade=1.f;
+    float dx=0,dy=0,fade=1.f,box=1.f;
     {
         std::lock_guard<std::mutex> lock(particle_mu);
         const auto key=particle_key(x,y);
@@ -850,6 +905,21 @@ extern "C" void hook_0282D9C0(Cpu* c) {
                 const auto offset=particle_pane_offset(source.pane);
                 dx=offset.first-source.dx;
                 dy=source.dy-offset.second;
+                // (dpad-items round 10) the bow's arrow box moved and made smaller: an emitter placed from a place read
+                // while the box was unmoved goes where the moved box puts that point (particles have y down); every
+                // emitter of the box at its scale
+                float gx,gy,mx,my;
+                if (mods::dpad_items_arrow_part(source.pane,gx,gy,mx,my,box)) {
+                    const auto read=arrow_reads.find(bound->second.position);
+                    // (a place not noted was read before the box was known, at the HUD's setup, so unmoved:
+                    // r10flame4.log "P_Arrow_00 (read unknown)" at the re-aim)
+                    if (read==arrow_reads.end() || read->second) {
+                        const float bx=gx-mx, by=gy-my;  // the box's unmoved place
+                        const float tx=gx+box*(x-bx), ty=gy+box*(-y-by);
+                        dx=tx-x, dy=-ty-y;
+                    }
+                    else dx=dy=0;
+                }
             }
         }
     }
@@ -863,11 +933,21 @@ extern "C" void hook_0282D9C0(Cpu* c) {
         if(fade<1.f)st8(emitter+0x247,alpha);
     };
     float kx,ky; aspect::factors(aspect::game(),kx,ky);
-    if (kx==1 && ky==1 && dx==0 && dy==0) { draw(); return; }
+    if (kx==1 && ky==1 && dx==0 && dy==0 && box==1) { draw(); return; }
     uint32_t saved[8];
     for (unsigned i=0;i<8;++i) saved[i]=ld32(projection+4*i);
     stf32(projection+12,float(ldf32(projection+12))+float(ldf32(projection))*dx);
     stf32(projection+28,float(ldf32(projection+28))+float(ldf32(projection+20))*dy);
+    if (box!=1) {  // (after the shift, which uses the unscaled rows) scaled about the emitter's centre: p' = P + box * (p - P), so the rows' x, y, z parts times box
+        const float z=ldf32(emitter+0x234);
+        for (unsigned r=0;r<2;++r) {
+            const uint32_t row=projection+16*r;
+            float t=ldf32(row+12);
+            t+=(1-box)*(float(ldf32(row))*x+float(ldf32(row+4))*y+float(ldf32(row+8))*z);
+            stf32(row+12,t);
+            for (unsigned i=0;i<3;++i) stf32(row+4*i,float(ldf32(row+4*i))*box);
+        }
+    }
     for (unsigned i=0;i<4;++i) {
         stf32(projection+4*i,float(ldf32(projection+4*i))/kx);
         stf32(projection+16+4*i,float(ldf32(projection+16+4*i))/ky);

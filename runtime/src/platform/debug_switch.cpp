@@ -27,6 +27,7 @@ namespace gx2 { extern uint32_t g_render_thread_handle; }  // (gx2_core.cpp: rtc
 #include "../runtime.h"
 #include "../overlay/hostui.h"
 #include "debug_server.h"
+#include "input_switch.h"
 #include "cores_switch.h"
 #include "prepare_graphics_switch.h"
 #include "shader_scan_switch.h"
@@ -516,6 +517,73 @@ debugsrv::Reply heaps_cmd(const debugsrv::Args& a) {
 }
 // (9 Dec 2026, read-only) the in-game menu's MAP tab: the screens' states (is a sea chart tile zoomed?)
 debugsrv::Reply mapstate_cmd(const debugsrv::Args&) { return debugsrv::ok("mapstate: " + minus_map::map_state()); }
+// (this fork, D-pad items) the HUD d-pad's layout, A (0) or B (1), for comparing on the screen; not saved
+debugsrv::Reply dpadhud_cmd(const debugsrv::Args& a) {
+    const int layout = !a.empty() && a[0] == "1" ? 1 : 0;
+    mods::set_dpad_items_hud_layout(layout);
+    return debugsrv::ok(layout ? "dpadhud: B (the d-pad lowered)" : "dpadhud: A (the items in)");
+}
+// (this fork, D-pad items) slow motion for filming the menu's animations (a pause at each pass), and the X / Y / R
+// flights drawn as the d-pad's or the game's own; neither saved
+debugsrv::Reply dpadslow_cmd(const debugsrv::Args& a) {
+    const int ms = a.empty() ? 0 : atoi(a[0].c_str());
+    mods::set_dpad_items_slow(ms);
+    return debugsrv::ok("dpadslow: " + std::to_string(ms) + " ms a pass");
+}
+// (this fork, D-pad items round 8) the mod off / on without saving, to compare with the game's own menu (slow motion
+// works with it off too)
+debugsrv::Reply dpadon_cmd(const debugsrv::Args& a) {
+    const bool on = a.empty() || a[0] != "0";
+    mods::set_dpad_items(on);
+    return debugsrv::ok(on ? "dpadon: D-pad items on (not saved)" : "dpadon: D-pad items off (not saved)");
+}
+debugsrv::Reply dpadsmooth_cmd(const debugsrv::Args& a) {
+    const bool on = a.empty() || a[0] != "0";
+    mods::set_dpad_items_smooth(on);
+    return debugsrv::ok(on ? "dpadsmooth: X / Y / R flights drawn as the d-pad's" : "dpadsmooth: the game's own X / Y / R flights");
+}
+// (17 Dec 2026, D-pad items round 7) live tuning and a scripted finger, not saved
+debugsrv::Reply dpadstrip_cmd(const debugsrv::Args& a) {
+    const float u = a.empty() ? 17.f : float(atof(a[0].c_str()));
+    mods::set_dpad_items_strip_down(u);
+    return debugsrv::ok("dpadstrip: the Y / X / R strip " + std::to_string(u) + " units lower");
+}
+debugsrv::Reply aiml_cmd(const debugsrv::Args& a) {
+    const float dx = a.size() > 0 ? float(atof(a[0].c_str())) : 0.f, dy = a.size() > 1 ? float(atof(a[1].c_str())) : 0.f;
+    mods::set_dpad_items_l_line(dx, dy);
+    return debugsrv::ok("aiml: the bow's L line moved by " + std::to_string(dx) + ", " + std::to_string(dy));
+}
+// (Round 9) the bow's arrow box nudged (layout units) and Aim with ZR off / on for a look at the game's own bow HUD
+debugsrv::Reply aima_cmd(const debugsrv::Args& a) {
+    const float dx = a.size() > 0 ? float(atof(a[0].c_str())) : 0.f, dy = a.size() > 1 ? float(atof(a[1].c_str())) : 0.f;
+    mods::set_dpad_items_arrow(dx, dy);
+    return debugsrv::ok("aima: the bow's arrow box moved by " + std::to_string(dx) + ", " + std::to_string(dy));
+}
+debugsrv::Reply aimon_cmd(const debugsrv::Args& a) {
+    const bool on = a.empty() || a[0] != "0";
+    mods::set_aim_controls(on);
+    return debugsrv::ok(on ? "aimon: Aim with ZR on (not saved)" : "aimon: Aim with ZR off (not saved)");
+}
+debugsrv::Reply touch_cmd(const debugsrv::Args& a) {
+    if (!a.empty() && a[0] == "up") {
+        input::debug_touch_up();
+        return debugsrv::ok("touch: lifted");
+    }
+    if (a.size() < 2) return debugsrv::err("touch X Y [MS] | touch up (screen pixels 1280 x 720)");
+    const float x = float(atof(a[0].c_str())), y = float(atof(a[1].c_str()));
+    const int ms = a.size() > 2 ? atoi(a[2].c_str()) : 150;
+    input::debug_touch(x, y, x, y, ms, 0, 0);
+    return debugsrv::ok("touch: down at " + a[0] + ", " + a[1] + " for " + std::to_string(ms) + " ms");
+}
+debugsrv::Reply drag_cmd(const debugsrv::Args& a) {
+    if (a.size() < 4) return debugsrv::err("drag X0 Y0 X1 Y1 [MOVE_MS [HOLD_MS [END_MS]]] (screen pixels 1280 x 720)");
+    const float x0 = float(atof(a[0].c_str())), y0 = float(atof(a[1].c_str()));
+    const float x1 = float(atof(a[2].c_str())), y1 = float(atof(a[3].c_str()));
+    const int move = a.size() > 4 ? atoi(a[4].c_str()) : 800, hold = a.size() > 5 ? atoi(a[5].c_str()) : 300,
+              end = a.size() > 6 ? atoi(a[6].c_str()) : 200;
+    input::debug_touch(x0, y0, x1, y1, hold, move, end);
+    return debugsrv::ok("drag: " + a[0] + "," + a[1] + " -> " + a[2] + "," + a[3] + " over " + std::to_string(move) + " ms");
+}
 // (9 Dec 2026) shadow flicker triage, all live and not saved (interp.cpp shadow_debug, interp_fx.cpp)
 debugsrv::Reply rsync_cmd(const debugsrv::Args& a) {
     std::string add, del;
@@ -751,6 +819,18 @@ void start() {
                           heaps_cmd);
     debugsrv::add_command("mapstate", "mapstate               (read-only) the menu's MAP tab: UI, map screen, sea chart and its pages' states",
                           mapstate_cmd);
+    debugsrv::add_command("dpadhud", "dpadhud 0|1            (D-pad items) the HUD d-pad's layout: 0 items in, 1 d-pad lowered (not saved)",
+                          dpadhud_cmd);
+    debugsrv::add_command("dpadslow", "dpadslow MS            (D-pad items) slow motion: MS ms a pass (0 off; not saved)", dpadslow_cmd);
+    debugsrv::add_command("dpadon", "dpadon 0|1             (D-pad items) the mod off / on for a comparison (not saved)", dpadon_cmd);
+    debugsrv::add_command("dpadsmooth", "dpadsmooth 0|1         (D-pad items) X / Y / R flights: 1 drawn as the d-pad's, 0 the game's own",
+                          dpadsmooth_cmd);
+    debugsrv::add_command("dpadstrip", "dpadstrip U            (D-pad items) the Items screen's Y / X / R strip U units lower (17; not saved)", dpadstrip_cmd);
+    debugsrv::add_command("aima", "aima DX DY             (D-pad items) the bow's arrow box moved by DX, DY units (not saved)", aima_cmd);
+    debugsrv::add_command("aimon", "aimon 0|1              (Aim with ZR) the mod off / on for a comparison (not saved)", aimon_cmd);
+    debugsrv::add_command("aiml", "aiml DX DY             (D-pad items) the bow's L line moved by DX, DY units (not saved)", aiml_cmd);
+    debugsrv::add_command("touch", "touch X Y [MS] | up    (test) a finger on the touch screen at X, Y (1280 x 720 pixels) for MS ms", touch_cmd);
+    debugsrv::add_command("drag", "drag X0 Y0 X1 Y1 [MOVE [HOLD [END]]]  (test) a finger dragged across the touch screen (pixels, ms)", drag_cmd);
     debugsrv::add_command("rsync", "rsync [0|1|2] | add NAME | del NAME  the shadow fence live: off, every stage, the stage list (not saved)", rsync_cmd);
     debugsrv::add_command("framehash", "framehash [N]          (read-only) flicker detector: tiles that flicker in the next N frames (600)", framehash_cmd);
     debugsrv::add_command("shadowstat", "shadowstat             (read-only) shadow sync and fence counters since the last shadowstat; stage, switches", shadowstat_cmd);

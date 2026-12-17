@@ -19,7 +19,9 @@ inline constexpr size_t kMaxPixels=16*1024*1024, kMaxText=64*1024;
 inline constexpr size_t kMaxPortPixels=48*1024*1024;  // the port's own pages at most (Store::raise_pixel_quota)
 struct Image { uint32_t width,height; std::vector<uint8_t> rgba; };
 enum class Anchor : uint32_t { Center,TopLeft,Top,TopRight,Left,Right,BottomLeft,Bottom,BottomRight };
-enum class Blend : uint32_t { Alpha,Additive };
+// LinearLight (this fork, 18 Dec 2026): alpha over the picture in linear light, the colour a linear multiplier, as the
+// game draws its own 2D (deko3d; the other renderers draw it as Alpha)
+enum class Blend : uint32_t { Alpha,Additive,LinearLight };
 struct Point {float x,y;};
 // Preserve height-based game coordinates, extending the horizontal virtual canvas.
 // Anchors shift the authored 16:9 edge to the corresponding displayed edge.
@@ -103,7 +105,7 @@ class Store {
                std::isfinite(c.rotation)&&std::abs(c.rotation)<=65536&&
                std::isfinite(c.u0)&&std::isfinite(c.v0)&&std::isfinite(c.u1)&&std::isfinite(c.v1)&&
                c.u0>=0&&c.v0>=0&&c.u1<=1&&c.v1<=1&&c.u1>=c.u0&&c.v1>=c.v0&&
-               uint32_t(c.anchor)<=uint32_t(Anchor::BottomRight)&&uint32_t(c.blend)<=uint32_t(Blend::Additive);
+               uint32_t(c.anchor)<=uint32_t(Anchor::BottomRight)&&uint32_t(c.blend)<=uint32_t(Blend::LinearLight);
     }
     static bool utf8(const std::string& text) {
         for(size_t i=0;i<text.size();) {

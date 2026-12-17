@@ -39,6 +39,21 @@ bool host_key_down(uint16_t) { return false; }
 }
 namespace input {
 namespace {
+// (debug server "touch" / "drag") the scripted finger: its path and when it started (ns, 0 none)
+std::mutex g_finger_mu;
+struct Finger { float x0 = 0, y0 = 0, x1 = 0, y1 = 0; u64 start = 0, hold = 0, move = 0, end = 0; } g_finger;
+bool debug_finger(float& x, float& y) {
+    std::lock_guard lk(g_finger_mu);
+    if (!g_finger.start) return false;
+    const u64 now = armTicksToNs(armGetSystemTick()), t = now - g_finger.start;
+    if (t >= g_finger.hold + g_finger.move + g_finger.end) {
+        g_finger.start = 0;
+        return false;
+    }
+    const float k = t <= g_finger.hold ? 0.f : g_finger.move ? std::min(1.f, float(t - g_finger.hold) / float(g_finger.move)) : 1.f;
+    x = g_finger.x0 + (g_finger.x1 - g_finger.x0) * k, y = g_finger.y0 + (g_finger.y1 - g_finger.y0) * k;
+    return true;
+}
 std::mutex g_mu;
 PadState g_pad;
 std::atomic<bool> g_pro{false};  // the GamePad (2026-10-09; was the Pro Controller)
@@ -401,6 +416,17 @@ void reset() { g = State{}; }
 }  // namespace quit_hold
 }  // namespace
 
+void debug_touch(float x0, float y0, float x1, float y1, int hold_ms, int move_ms, int end_ms) {
+    std::lock_guard lk(g_finger_mu);
+    g_finger = {x0, y0, x1, y1, armTicksToNs(armGetSystemTick()), u64(std::max(hold_ms, 0)) * 1000000,
+                u64(std::max(move_ms, 0)) * 1000000, u64(std::max(end_ms, 0)) * 1000000};
+    if (!g_finger.start) g_finger.start = 1;
+}
+void debug_touch_up() {
+    std::lock_guard lk(g_finger_mu);
+    g_finger.start = 0;
+}
+
 void stop_rumble() {
     if (g_rumble.sent > 0) rumble_send(g_rumble.current, 0);
     g_rumble.sent = 0;
@@ -547,7 +573,10 @@ void update() {
     // the console's touch screen (1280x720 panel) is the GamePad's while the window shows the GamePad picture
     if (gfxsw::gamepad_view()) {
         HidTouchScreenState ts = {};
-        if (hidGetTouchScreenStates(&ts, 1) && ts.count > 0)
+        float fx = 0, fy = 0;
+        if (debug_finger(fx, fy))
+            s.touch = gfxsw::gamepad_touch(fx / 1280.0f, fy / 720.0f, s.tx, s.ty);
+        else if (hidGetTouchScreenStates(&ts, 1) && ts.count > 0)
             s.touch = gfxsw::gamepad_touch(ts.touches[0].x / 1280.0f, ts.touches[0].y / 720.0f, s.tx, s.ty);
     }
     // (this fork) nor behind a loading card: the first start's (B there is read by background_shaders itself) and

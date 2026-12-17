@@ -134,13 +134,19 @@ inline game_glyph::Bitmap button_picture(const game_glyph::Glyph* icon, int face
 // A line that starts with kMessage is drawn in the game's message font (CKingMsg, the font of its
 // talks and of the item menu's Info box) instead of its menu font.
 inline const std::string kBold = "\xEE\x83\xB1", kMessage = "\xEE\x83\xB2";  // U+E0F1, U+E0F2
+// (this fork, D-pad items round 7) with kBold: the border in the HUD's blue (the game's action words, CommandGuide_00
+// T_Command*_00: white letters, black colour 0032E6), not the menu labels' dark green
+inline const std::string kBlueEdge = "\xEE\x83\xB3";  // U+E0F3
+inline bool style_prefix(const std::string& text, size_t i) {
+    return text.compare(i, 3, kBold) == 0 || text.compare(i, 3, kMessage) == 0 || text.compare(i, 3, kBlueEdge) == 0;
+}
 inline bool style_code(uint32_t cp) { return cp >= 0xE0F0 && cp <= 0xE0FF; }
 inline std::string plain_text(std::string text) {
-    while (text.size() >= 3 && (text.rfind(kBold, 0) == 0 || text.rfind(kMessage, 0) == 0)) text = text.substr(3);
+    while (text.size() >= 3 && style_prefix(text, 0)) text = text.substr(3);
     return text;
 }
 inline bool has_style(const std::string& text, const std::string& code) {
-    for (size_t i = 0; i + 3 <= text.size() && (text.compare(i, 3, kBold) == 0 || text.compare(i, 3, kMessage) == 0); i += 3)
+    for (size_t i = 0; i + 3 <= text.size() && style_prefix(text, i); i += 3)
         if (text.compare(i, 3, code) == 0) return true;
     return false;
 }
@@ -413,7 +419,9 @@ private:
         const Face* second = message ? &main : fallback;
         const float fill[3] = {float(rgb >> 16 & 255), float(rgb >> 8 & 255), float(rgb & 255)};
         const bool light = fill[0] * 0.3f + fill[1] * 0.59f + fill[2] * 0.11f > 140.0f;
-        const float border[3] = {light ? 44.0f : 255.0f, light ? 58.0f : 255.0f, light ? 46.0f : 255.0f};
+        const bool blue = has_style(text, kBlueEdge);
+        const float border[3] = {blue ? 0.0f : light ? 44.0f : 255.0f, blue ? 50.0f : light ? 58.0f : 255.0f,
+                                 blue ? 230.0f : light ? 46.0f : 255.0f};
         // plain text keeps the letters, bold text draws the border in the border colour around them
         const int margin = 2, stride = w + 2 * margin + 2;
         std::vector<float> letters(size_t(stride) * h, 0.0f), edge(letters.size(), 0.0f);

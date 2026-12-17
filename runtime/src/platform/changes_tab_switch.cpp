@@ -130,6 +130,7 @@ std::vector<Line> lines() {
     for (const auto& e : manager::entries()) {
         const std::string_view id = e.id;
         const Group g = id == "soft-chest-light" ? kPicture  // (2026-12-09) a picture change
+                        : id == "dpad-items" || id == "aim-controls" ? kControls  // (2026-12-17) controls changes
                         : std::strcmp(e.category, "Camera") == 0 ? kCamera : kGameplay;
         if (id == "finishing-blow-pause" || id == "port-wording") continue;  // above
         if (id == "target-letterbox") {

@@ -32,6 +32,8 @@
 #include <string>
 
 #include "guest_addr.h"
+#include "../input.h"
+#include "../screen_mode.h"
 #include "../runtime.h"
 
 namespace minus_map {
@@ -45,6 +47,10 @@ uint32_t g_saved = ~0u;  // the tab the game had, until it is put back
 int g_frames = 0;
 bool g_opened = false;
 bool g_switched = false;  // the tab switch was tried on the opening's first frame
+// the menu has been fully open (its Menu state) since the tap: MAP is no longer held. (17 Dec 2026, the owner round 7: an
+// item's Info closed goes back through the opening state, 1049EC84, read on ZeldaSW2 r7a_session.log; MAP was written
+// to +0x228 again there and the menu jumped from Items back to MAP, its tabs appearing again)
+bool g_settled = false;
 // (9 Dec 2026) the tab to make current again after the menu closed: + opened on MAP after a Minus tap. Closed, the
 // game keeps MAP current (+0x224), and on the next opening its tab buttons still have MAP selected, so the switch
 // to +0x228 at the opening goes to MAP again (changeActiveScreen copies a selected button into +0x228). Made
@@ -261,6 +267,36 @@ std::string state_name(uint32_t desc) {
 }
 }  // namespace
 
+// (diagnostics, 17 Dec) the sea chart's zoom and open square: the grid (MAP screen +0x28 -> +0x11C sea chart menu ->
+// +0x14C), its bytes +0x110..+0x13F, its cells at +0x114 / +0x118 / +0x120 / +0x128 (state +0x88, requests
+// +0x90..+0x94), the zoom balloon (+0x150, its mode +0x144 and state)
+std::string chart_zoom_state(uint32_t ui) {
+    const uint32_t coord = ld32(ui + 0x218);
+    if (!object(coord, 0x70)) return "no MAP screen";
+    const uint32_t mm = ld32(coord + 0x28);
+    const uint32_t sm = object(mm, 0x120) ? ld32(mm + 0x11C) : 0;
+    const uint32_t grid = object(sm, 0x154) ? ld32(sm + 0x14C) : 0, bal = object(sm, 0x154) ? ld32(sm + 0x150) : 0;
+    char buf[200];
+    snprintf(buf, sizeof buf, "kind %u, chart menu %08X %s", ld32(coord + 0x60), sm, object(sm, 0x40) ? any_state(sm).c_str() : "-");
+    std::string out = buf;
+    if (!object(grid, 0x140)) return out + ", no grid";
+    snprintf(buf, sizeof buf, "; grid %08X:", grid);
+    out += buf;
+    for (uint32_t off = 0x110; off < 0x140; off += 4) snprintf(buf, sizeof buf, " %08X", ld32(grid + off)), out += buf;
+    for (uint32_t off : {0x114u, 0x118u, 0x120u, 0x128u}) {
+        const uint32_t cell = ld32(grid + off);
+        if (!object(cell, 0x98)) continue;
+        snprintf(buf, sizeof buf, "; cell +0x%X %08X state %u req %08X %08X %s", off, cell, ld32(cell + 0x88), ld32(cell + 0x90),
+                 ld32(cell + 0x94), any_state(cell).c_str());
+        out += buf;
+    }
+    if (object(bal, 0x148)) {
+        snprintf(buf, sizeof buf, "; balloon %08X mode %u %s", bal, ld32(bal + 0x144), any_state(bal).c_str());
+        out += buf;
+    }
+    return out;
+}
+
 std::string map_state() {
     static const uint32_t kIngameUi = GD(0x101F8344);
     const uint32_t ui = ld32(kIngameUi);
@@ -296,6 +332,7 @@ std::string map_state() {
             out += buf;
         }
     }
+    out += "; ZOOM " + chart_zoom_state(ui);
     if (object(dungeon, 0x930)) {
         snprintf(buf, sizeof buf, "; dungeon map %08X %s", dungeon, any_state(dungeon).c_str());
         out += buf;
@@ -306,6 +343,168 @@ std::string map_state() {
         }
     }
     return out;
+}
+
+// (17 Dec 2026, the owner) the sea chart zoomed out when the menu closes, so it never opens zoomed in. The game's own
+// call for that: hdMapDisplayCoordinator_c 02688FF0 (the MAP screen at ui+0x218; only for the sea chart, its +0x60
+// 0) -> the chart grid 02683808 (needs the zoom balloon, not in its map mode 3): the zoomed cells asked to zoom out
+// and the grid's "zoomed" byte +0x13F cleared. The game calls it only before the Wind's Requiem, warps and its own
+// cutscenes (0270F7BC: then ToPlay), never on a plain close. Not 026E83C4: that is the Telescope screen's
+// DemoEndWait state, not the chart's. 02688FF0 follows coord+0x28 -> +0x11C -> +0x14C without checks: checked here.
+// The sea chart back to the full chart when the menu closes (the owner, 17 Dec: a square opened in its window must not be
+// open again at the next opening). The square's window (the balloon at chart+0x150, layout BtnMapBalloon_00) stays
+// shown while a grid cell has +0x93 set: every grid update (026829B4 -> 02682950) makes the first such cell grid+0x118,
+// and the chart's step 0267852C hides the balloon only once +0x118 is 0. The game's only close with buttons is A on a
+// square in the window's mode 3 or without a detailed chart: 0267A034 calls 02680364(cell) at 0267A140 (state 5, +0x93
+// and +0x94 cleared). Its L (action 6 = the coordinator's 02688FF0) clears only the zoom (+0x92, grid +0x13F), so the
+// window stayed with it too (ZeldaSW2 17 Dec). Here: the zoom-out as before, then the game's close of the square, then
+// the balloon's own instant hide 0263A3AC (as 0267857C does), so the next opening finds the full chart.
+// (17 Dec 2026, the owner, round 4 item 13) The sea chart's cursor remembered when the menu closes and put back the next time
+// the MAP tab shows (the square stays closed). The cursor is three things (read in the translated code): the cell's
+// highlight cell+0x92 (requested by 02680340 -> +0x90, made +0x92 by 0268046C; 02680358 clears it; grid+0x120 is the
+// first highlighted cell, every frame by 02682A54), the grid's focus byte grid+0x13F, and the UI's focused button
+// *(0x101F4FF0)+0x70 (02615154 sets it; on the grid it is the cell's button cell+0x9C). The close above clears the
+// first two (02688FF0 -> 02683808), and showing the tab focuses the tab (0269C5C0 / 0269DC7C). Put back as the game's
+// own 0269A51C moves the cursor to a cell, without its window open (0268034C) and balloon: 02680358(old), 02680340(new),
+// 0267FF00(new), grid+0x13F = 1, 02615154(event manager, new+0x9C). Done once, after the game has focused the tab.
+int g_cursor_cell = -1;   // the cell's index in the grid (0..48) when the menu closed with the cursor on the grid
+int g_cursor_step = 0;    // 0 waiting for the MAP tab, 1 MAP shown (waiting for the gates), 2 put back (watching), 3 done
+int g_cursor_frames = 0;
+uint32_t g_cursor_put = 0;
+uint32_t g_cursor_focus = 0;  // the focused button at the last frame, and for how many frames it has stayed
+int g_cursor_still = 0;
+constexpr int kGridCells = 49;
+
+uint32_t chart_grid(uint32_t ui, uint32_t* menu_map_out = nullptr, uint32_t* chart_out = nullptr) {
+    const uint32_t coord = ld32(ui + 0x218);
+    if (!object(coord, 0x70) || ld32(coord + 0x60) != 0) return 0;
+    const uint32_t menu_map = ld32(coord + 0x28);
+    const uint32_t chart = object(menu_map, 0x120) ? ld32(menu_map + 0x11C) : 0;
+    const uint32_t grid = object(chart, 0x15C) ? ld32(chart + 0x14C) : 0;
+    if (!object(grid, 0x148)) return 0;
+    if (menu_map_out) *menu_map_out = menu_map;
+    if (chart_out) *chart_out = chart;
+    return grid;
+}
+
+void remember_chart_cursor(uint32_t grid) {
+    g_cursor_cell = -1;
+    if (!ld8(grid + 0x13F)) return;  // the cursor on the tab: the next opening is the game's own
+    uint32_t cell = ld32(grid + 0x120);
+    if (!object(cell, 0xA0)) cell = ld32(grid + 0x118);
+    if (!object(cell, 0xA0)) return;
+    for (int i = 0; i < kGridCells; i++)
+        if (ld32(grid + 4 * i) == cell) g_cursor_cell = i;
+    LOG("[minus] chart cursor remembered: cell %d (%08X, focus %08X, its button %08X)", g_cursor_cell, cell,
+        ld32(ld32(GD(0x101F4FF0)) + 0x70), ld32(cell + 0x9C));
+}
+
+void chart_cursor_frame(Cpu* c, uint32_t ui) {
+    static const uint32_t kEvtMgr = GD(0x101F4FF0);
+    static const uint32_t kUnhighlight = GC(0x02680358), kHighlight = GC(0x02680340), kRefresh = GC(0x0267FF00),
+                          kFocus = GC(0x02615154);
+    const bool on_map = menu(descriptor(ui)) && ld32(ui + kUiActiveTab) == kTabMap;
+    if (!on_map) {
+        g_cursor_step = 0;
+        return;
+    }
+    if (g_cursor_step == 0) g_cursor_step = 1, g_cursor_frames = 0, g_cursor_focus = 0, g_cursor_still = 0;
+    if (g_cursor_step == 3) return;
+    uint32_t menu_map = 0, chart = 0;
+    const uint32_t grid = chart_grid(ui, &menu_map, &chart);
+    const uint32_t evt = ld32(kEvtMgr);
+    if (!grid || !object(evt, 0x80)) return;
+    const uint32_t focus = ld32(evt + 0x70);
+    if (g_cursor_step == 2) {  // the game focused the tab after us: the highlight taken off again, no half cursor
+        const uint32_t cell = g_cursor_put;
+        if (object(cell, 0xA0) && focus != ld32(cell + 0x9C)) {
+            guest_call(c, kUnhighlight, {cell});
+            st8(grid + 0x13F, 0);
+            LOG("[minus] chart cursor: the focus went to %08X after the put-back; undone (the cursor on the tab)", focus);
+            g_cursor_step = 3;
+        } else if (++g_cursor_frames >= 10) {
+            g_cursor_step = 3;
+        }
+        return;
+    }
+    if (g_cursor_cell < 0) {
+        g_cursor_step = 3;
+        return;
+    }
+    // the gates (the game's own conditions): the focus settled (the same button 8 frames running, not a grid cell: the
+    // game has put it on the tab; ZeldaSW2 17 Dec: the tab button worked out from 0269C5C0, tabs[2]+0x50 1985B450, was
+    // not the focused one, 19701AFC), no square open, the grid in its normal mode (+0x144 0), the balloon not in its
+    // map mode 3, the chart not busy (+0x158), not the dungeon switch
+    const uint32_t coord = ld32(ui + 0x218);
+    const uint32_t balloon = ld32(chart + 0x150);
+    g_cursor_still = focus == g_cursor_focus ? g_cursor_still + 1 : 0;
+    g_cursor_focus = focus;
+    bool on_cell = false;
+    for (int i = 0; i < kGridCells && !on_cell; i++) {
+        const uint32_t cell = ld32(grid + 4 * i);
+        on_cell = object(cell, 0xA0) && ld32(cell + 0x9C) == focus;
+    }
+    const bool ready = focus && !on_cell && g_cursor_still >= 8 && !ld32(grid + 0x118) && !ld32(grid + 0x144) &&
+                       !ld32(chart + 0x158) && object(balloon, 0x148) && ld32(balloon + 0x144) != 3 &&
+                       ld32(coord + 0x10) != GD(0x10496538);
+    if (!ready) {
+        if (++g_cursor_frames > 240) {  // never ready (2 to 4 s): left as the game has it
+            LOG("[minus] chart cursor: not put back (focus %08X still %d on a cell %d, square %08X, grid mode %08X, "
+                "chart busy %08X, balloon mode %08X, coordinator %08X)", focus, g_cursor_still, on_cell,
+                ld32(grid + 0x118), ld32(grid + 0x144), ld32(chart + 0x158),
+                object(balloon, 0x148) ? ld32(balloon + 0x144) : 0xFFFFFFFFu, ld32(coord + 0x10));
+            g_cursor_cell = -1, g_cursor_step = 3;
+        }
+        return;
+    }
+    const uint32_t cell = ld32(grid + 4 * g_cursor_cell);
+    g_cursor_cell = -1;
+    if (!object(cell, 0xA0) || !ld8(cell + 0x9A) || !ld32(cell + 0x9C)) {
+        LOG("[minus] chart cursor: the remembered cell is not active: left on the tab");
+        g_cursor_step = 3;
+        return;
+    }
+    const uint32_t old = ld32(grid + 0x120);
+    if (object(old, 0xA0) && old != cell) guest_call(c, kUnhighlight, {old});
+    guest_call(c, kHighlight, {cell});
+    st8(cell + 0x92, 1);  // (what 0268046C makes of +0x90, in case this step's request was already taken)
+    guest_call(c, kRefresh, {cell});
+    st8(grid + 0x13F, 1);
+    guest_call(c, kFocus, {evt, ld32(cell + 0x9C)});
+    LOG("[minus] chart cursor put back on cell %08X (frame %d of the MAP tab; focus now %08X)", cell, g_cursor_frames,
+        ld32(evt + 0x70));
+    g_cursor_put = cell, g_cursor_step = 2, g_cursor_frames = 0;
+}
+
+void reset_chart_zoom(Cpu* c, uint32_t ui) {
+    static const uint32_t kCoordinatorZoomOut = GC(0x02688FF0), kCloseSquare = GC(0x02680364), kHideBalloon = GC(0x0263A3AC);
+    g_cursor_cell = -1;  // (remembered below only for this close)
+    const uint32_t coord = ld32(ui + 0x218);
+    if (!object(coord, 0x70) || ld32(coord + 0x60) != 0) return;  // (the dungeon map: the game's own reset)
+    const uint32_t menu_map = ld32(coord + 0x28);
+    const uint32_t chart = object(menu_map, 0x120) ? ld32(menu_map + 0x11C) : 0;
+    const uint32_t grid = object(chart, 0x15C) ? ld32(chart + 0x14C) : 0;
+    const uint32_t balloon = object(chart, 0x15C) ? ld32(chart + 0x150) : 0;
+    if (!object(grid, 0x140) || !object(balloon, 0x148)) return;
+    if (ld32(chart + 0x158) != 0) {  // (the chart's other path: 026793B4 and 0267A034 take the normal one only at 0)
+        LOG("[minus] the menu closed with the sea chart busy (+0x158 %08X): left as it is", ld32(chart + 0x158));
+        g_cursor_cell = -1;
+        return;
+    }
+    if (object(grid, 0x148)) remember_chart_cursor(grid);  // (before the zoom-out, which takes the highlight off)
+    const bool zoomed = ld8(grid + 0x13F) && ld32(balloon + 0x144) != 3;
+    const uint32_t square = ld32(grid + 0x118);
+    if (!zoomed && !object(square, 0x98)) return;  // the full chart already
+    LOG("[minus] chart before the reset: %s", chart_zoom_state(ui).c_str());
+    if (zoomed) guest_call(c, kCoordinatorZoomOut, {coord});
+    if (object(square, 0x98)) {
+        guest_call(c, kCloseSquare, {square});
+        guest_call(c, kHideBalloon, {balloon});
+    }
+    LOG("[minus] chart after the reset: %s", chart_zoom_state(ui).c_str());
+    LOG("[minus] the menu closed with the sea chart %s%s: back to the full chart (zoomed byte %u, cell +0x93 %u)",
+        zoomed ? "zoomed in" : "", object(square, 0x98) ? (zoomed ? " and a square open" : "a square open") : "",
+        ld8(grid + 0x13F), object(square, 0x98) ? ld8(square + 0x93) : 0);
 }
 
 void request() { g_request.store(true, std::memory_order_relaxed); }
@@ -321,12 +520,17 @@ void frame(Cpu* c) {
     else g_tab_step.store(0, std::memory_order_relaxed);
     if (ok) restore_frame(c, ui);
     else g_restore = ~0u;
+    if (ok) chart_cursor_frame(c, ui);
     // (9 Dec 2026) the menu has just closed (ToPlay -> Play) on another tab than Items: Items made current again, so
     // + opens on it. Only right after a close (a tab the game sets in play to open the menu on it is left alone).
     {
         static uint32_t last = 0;
         static const uint32_t kToPlay = GD(0x1049EBD4), kPlayState = GD(0x1049EC00);
         const uint32_t d = ok ? descriptor(ui) : 0;
+        if (ok && d == kToPlay && menu(last)) {
+            LOG("[minus] menu closing, chart: %s", chart_zoom_state(ui).c_str());
+            reset_chart_zoom(c, ui);
+        }  // (17 Dec 2026) the chart back to its normal zoom
         if (ok && d == kPlayState && (last == kToPlay || menu(last)) && g_saved == ~0u && g_restore == ~0u) {
             if (ld32(ui + kUiActiveTab) != kTabItems) {
                 LOG("[minus] the menu closed on tab %u: Items made current again (+ opens on Items)", ld32(ui + kUiActiveTab));
@@ -340,7 +544,7 @@ void frame(Cpu* c) {
     }
     if (g_request.exchange(false, std::memory_order_relaxed) && ok && g_saved == ~0u && !menu(descriptor(ui))) {
         // (9 Dec 2026) put back Items, whatever the game's tab was: + opens on Items
-        g_saved = kTabItems, g_frames = 0, g_opened = false, g_switched = false;
+        g_saved = kTabItems, g_frames = 0, g_opened = false, g_switched = false, g_settled = false;
         g_restore = ~0u;
         LOG("[minus] map: the menu opens on its MAP tab (the game's tab was %u)", ld32(ui + kUiActiveTab));
         if (ld32(ui + kUiActiveTab) != kTabMap) {
@@ -356,12 +560,15 @@ void frame(Cpu* c) {
     }
     const uint32_t d = descriptor(ui);
     if (menu(d)) g_opened = true;
+    static const uint32_t kInMenuState = GD(0x1049ECB0);
+    if (d == kInMenuState) g_settled = true;
     if (trace()) {
         LOG("[minus] frame %d: state %08X, tab %u, now %u, items %08X, bottles %08X", g_frames, d, ld32(ui + kUiTransitionTab),
             ld32(ui + kUiActiveTab), screen_state(ld32(ui + kUiItems)), screen_state(ld32(ui + kUiBottles)));
     }
-    // written until the menu is open, in case its opening sets the tab itself
-    if (!g_opened || d == kToMenu) st32(ui + kUiTransitionTab, kTabMap);
+    // written until the menu is open, in case its opening sets the tab itself (only the first opening: not when a
+    // window over the menu closes, g_settled)
+    if (!g_settled && (!g_opened || d == kToMenu)) st32(ui + kUiTransitionTab, kTabMap);
     g_frames++;
     // put back once the menu is fully closed (Play): the game's execute switches to the tab at +0x228 whenever it
     // differs (changeActiveScreen, every frame), so during its closing (ToPlay) the old tab would slide in
@@ -402,4 +609,17 @@ extern "C" void hook_02714000(Cpu* c) {
         }
     }
     f_02714000_orig(c);
+}
+
+// (17 Dec 2026, the owner) L no longer turns the menu's tabs (Items <-> MAP): ZL and ZR do that here (input_switch.cpp),
+// and L is the D-pad items' assign button on the Items screen (hold L, press a direction). The menu buttons' update
+// (0268D150) asks 0263C69C whether L's UI event came (event 0xD code 13; hd_input_eventmgr.cpp sendButtonD) and
+// then picks the other tab (0268D2B4..0268D348: mSelected +0x60). Here that answer becomes "no": nothing else of
+// that function uses it, and the sea chart's own L (02682F0C, its zoom out) asks 0263C69C itself and keeps it.
+// Only where ZL / ZR turn the tabs instead (single screen, not the Pro Controller mode, as input_switch.cpp).
+extern "C" void site_0268D29C(Cpu* c) {
+    if (!c->r[3] || !screen_mode::single_screen() || input::pro_controller()) return;
+    c->r[3] = 0;
+    static int logged = 0;
+    if (logged++ < 3) LOG("[menu] L in the menu: no tab change (ZL / ZR turn the tabs)");
 }

@@ -24,6 +24,8 @@
 #include "input_map.h"
 #include "runtime.h"
 #include "guest_addr.h"
+#include "mods/dpad_art.h"
+#include "mods/game_look.h"
 #include "mods/mods.h"
 #include "shared_patch.h"
 
@@ -635,13 +637,38 @@ Point button_centre(uint32_t group, uint32_t picture) {
     return p;
 }
 
+std::atomic<uint32_t> g_guide_all[2] = {};  // (D-pad items) the guides' N_All_00 to move down now (0: none)
+// layout units (y up). Moved down 520 the cluster lay on the Items page's last grid item (ZeldaSW2 17 Dec, e_items3.png:
+// prompts x 1675-1805, y 830-960 of 1920 x 1080; that item x 1600-1735, y 800-970); 400 down and 50 right put it right
+// of the grid under the page arrow (x 1745-1882, y 640-778). Round 4 (the owner): further right and all the way down, just
+// above the light blue line at the paper's bottom (from y 1000 there), beside the bottom item, on MAP the same: 147
+// further down and 9 further right (220 and 13 px at 1.5 px a unit)
+// MAP the same (round 6, the owner: the same spot as on Items; it keeps clear of the compass).
+constexpr float kGuideDown = 547, kGuideRight = 59;
+// the sea chart's guide has a third button (X, over A and B): the same move put its A and B 47 px lower than the Items
+// screen's in 960 x 540 shots (ZeldaSW2 17 Dec round 6, r6_items1.png A at y 445, r6_map2.png A at y 492; "Back" was cut
+// at the screen's bottom): lifted that much (94 px at 1080 lines, 63 units at 1.5 px a unit) so A and B sit in one spot
+constexpr float kGuideLiftThree = 63;
+std::atomic<bool> g_guide_three[2] = {};
+
 struct GuideLayout {
     bool known = false;
     bool menu_pair = false;
+    bool ab_only = false;  // (this fork) either guide (TV 100EE5F8, GamePad 100EE378) showing A and B only
     int single_face = -1;
 };
 thread_local GuideLayout guide_layout;
 
+}  // namespace
+
+// The guide's place at rest, learned per guide (0 TV, 1 GamePad) for the tab it is on: see guide_shift. Forgotten when
+// the tab changes or the menu closes (calculate_parts), as the rest itself changes with the guide's buttons.
+namespace {
+float g_guide_rest[2] = {NAN, NAN}, g_guide_seen[2] = {NAN, NAN};
+int g_guide_still[2] = {};
+int g_guide_tab[2] = {-1, -1};
+constexpr float kGuideSlidOut = 466;  // every Out animation's end (CommandGuide_00_Out2 / Out5 / Out6 / OutPictograph)
+void forget_guide_rest(int i) { g_guide_rest[i] = g_guide_seen[i] = NAN, g_guide_still[i] = 0; }
 }  // namespace
 
 void button_glyphs::calculate_parts(Cpu* c, PpcFunc calculate) {
@@ -654,8 +681,36 @@ void button_glyphs::calculate_parts(Cpu* c, PpcFunc calculate) {
         // Retained buttons describe the outgoing layout until its animation finishes.
         const uint8_t buttons = ld8(parts + 0xDD);
         guide_layout.menu_pair = vtable == GD(0x100EE5F8) && (buttons & 0x1F) == 3;
+        guide_layout.ab_only = (buttons & 0x1F) == 3;
         for (int i = 0; i < 4; ++i)
             if (buttons == (1u << i)) guide_layout.single_face = i;
+    }
+    // (this fork, 17 Dec 2026) D-pad items: the menu's prompts (A / B, and X on MAP's sea chart) at the bottom right on
+    // the Items tab, out of the top-right band where the d-pad's boxes are. Each guide's cluster (N_All_00)
+    // is moved by the matrix calculation itself (guide_shift, aspect.cpp hook_028766CC): the guide's own calculation
+    // here only animates it, its matrices are made later (seen on ZeldaSW2 17 Dec: a move held only for this call
+    // never showed). The guide shown in the menu is the TV's (ui+0x18C, vtable 100EE5F8: its buttons 03 there) in
+    // single-screen play; the GamePad's moves too (shown in the two-screen mode).
+    if (guide_layout.known) {
+        const bool down = mods::dpad_items_prompts_down();
+        const uint32_t all = game_look::find_pane(game_look::layout_root(parts), "N_All_00");
+        const int i = vtable == GD(0x100EE5F8) ? 0 : 1;
+        // (round 11) the learned rest forgotten when the tab changes or the menu closes (guide_shift)
+        if (const int tab = down ? mods::dpad_items_menu_tab() : -1; tab != g_guide_tab[i]) {
+            if (mods::dpad_items_log_on()) LOG("[dpad-items] the guide %d's rest forgotten (tab %d -> %d)", i, g_guide_tab[i], tab);
+            g_guide_tab[i] = tab;
+            forget_guide_rest(i);
+        }
+        const uint32_t want = down ? all : 0;
+        // the sea chart's X shown (bit 2; bits 0..3 A, B, X, Y as face_group): only then the lift. Round 8 (the owner): during
+        // a drag the guide shows other buttons than A and B (not X), and "anything but A and B" lifted the prompts 63 units
+        const bool three = (ld8(parts + 0xDD) & 0x04) != 0;
+        if (g_guide_three[i].exchange(three, std::memory_order_relaxed) != three && want) st8(want + 0x44, ld8(want + 0x44) | 0x10);
+        const uint32_t was = g_guide_all[i].exchange(want, std::memory_order_relaxed);
+        if (was != want) {  // its matrix again, with the move or without it once more
+            if (was) st8(was + 0x44, ld8(was + 0x44) | 0x10);
+            if (want) st8(want + 0x44, ld8(want + 0x44) | 0x10);
+        }
     }
     calculate(c);
     guide_layout = previous;
@@ -663,6 +718,42 @@ void button_glyphs::calculate_parts(Cpu* c, PpcFunc calculate) {
 
 extern "C" void hook_026F8CD0(Cpu* c) {
     button_glyphs::calculate_parts(c, f_026F8CD0_orig);
+}
+
+bool button_glyphs::guide_shift(uint32_t pane, float& right, float& down) {
+    if (!pane || (pane != g_guide_all[0].load(std::memory_order_relaxed) && pane != g_guide_all[1].load(std::memory_order_relaxed)))
+        return false;
+    const int i = pane == g_guide_all[0].load(std::memory_order_relaxed) ? 0 : 1;
+    right = kGuideRight, down = kGuideDown - (g_guide_three[i].load(std::memory_order_relaxed) ? kGuideLiftThree : 0);
+    // Round 8 (the owner: "while dragging bait from the Bait Bag, the A / B prompts move up"; also the prompts "flicker from
+    // their old top position down to the bottom" as the menu opens): the guide's own slides move N_All_00 up by 128
+    // units as a drag starts (out) and back as it ends or the menu opens (in): ZeldaSW2 17 Dec r8j_session.log, its drawn
+    // top y 569 at rest, 517 / 465 / 441 into a drag, 493 / 545 / 569 after. At the game's top right the slide leaves the
+    // screen at the top; at the bottom it crossed the page. The slide is mirrored there: the same distance down, off the
+    // screen's bottom. Its rest is the lowest translation it holds for 10 calculations (the layout's own).
+    // Round 11 (the owner: after a drag, ZR to MAP moved the prompts down, and they stayed down after the menu closed): the
+    // rest is not one place. Each In animation of the guide ends at its own (CommandGuide_00_In2 338 for A / B, In5 276
+    // with MAP's X, In6 238, InPictograph 220; each Out ends at 466). The lowest place held, kept for the whole game,
+    // became 276 on MAP, and back on Items the guide's 338 read as 62 units slid out: the prompts 62 units down for good.
+    // Now the rest is the last place held for 10 calculations other than the slid-out 466, forgotten at a tab change
+    // and when the menu closes (calculate_parts); until it is known nothing is cancelled (the game's own slide).
+    float* const rest = g_guide_rest;
+    float* const seen = g_guide_seen;
+    int* const still = g_guide_still;
+    const float ty = float(ldf32(pane + 0x20));
+    if (ty == seen[i]) {
+        if (++still[i] == 10 && ty != kGuideSlidOut && rest[i] != ty) {
+            rest[i] = ty;
+            if (mods::dpad_items_log_on()) LOG("[dpad-items] the guide %d's rest: translation y %.1f", i, ty);
+        }
+    } else {
+        seen[i] = ty, still[i] = 0;
+    }
+    // Round 10 (the owner: "when I pick up an item the A/B prompts drop off the bottom ... Keep them visible in place during
+    // a drag"): the slide is cancelled instead of mirrored; the guide keeps A and B during a drag (buttons 03 in the
+    // round 8 and 9 logs), so they stay where they rest
+    if (!std::isnan(rest[i])) down += ty - rest[i];
+    return true;
 }
 
 void button_glyphs::calculate_pane(Cpu* c, PpcFunc calculate) {
@@ -958,6 +1049,56 @@ void button_glyphs::draw_text_box(Cpu* c, PpcFunc draw) {
     hud_action = previous_action;
 }
 
+// (this fork, 17 Dec 2026, D-pad items round 7, the owner: "the d-pad shown inside help texts is the Wii U style '+'
+// d-pad; replace it with our Switch-style d-pad, wherever the game shows it in text") The text's d-pad, U+E041 of the
+// icon font ("{3.34:}": "Y, X, R, or [d-pad]", "press up on [d-pad]"), drawn from a sheet of its own with the HUD's
+// picture of the Switch's four buttons (mods/dpad_art.h, drawn in code; dark with the Dark look), made once per font
+// page as keycap_sheet makes its sheets (the page's 16-byte header, a linear RGBA8 texture at +0x10). The quad becomes
+// an RGBA picture (not a coverage glyph) in white, over the whole sheet.
+constexpr uint32_t kTextDpad = 0xE041;
+uint32_t dpad_text_sheet(uint32_t source_sheet, bool dark) {
+    struct Entry { uint32_t source; bool dark; uint32_t sheet; };
+    static std::mutex mutex;
+    static std::vector<Entry> cache;
+    std::lock_guard lock(mutex);
+    for (const auto& e : cache) if (e.source == source_sheet && e.dark == dark) return e.sheet;
+    constexpr uint32_t kSize = 128;
+    const std::vector<uint8_t> px = dpad_art::draw(int(kSize), dark ? dpad_art::Look::kHudDark : dpad_art::Look::kHud);
+    const uint32_t object = mem::host_alloc(0x100, 256), image = mem::host_alloc(kSize * kSize * 4, 256);
+    if (!object || !image) return 0;
+    std::memset(mem::ptr(object), 0, 0x100);
+    std::memcpy(mem::ptr(object), mem::ptr(source_sheet), 16);
+    st8(object + 0x0E, 0);
+    std::memcpy(mem::ptr(image), px.data(), px.size());
+    const uint32_t texture = object + 0x10;
+    st32(texture, 5); st32(texture + 4, kSize); st32(texture + 8, kSize); st32(texture + 12, 1);
+    st32(texture + 16, 1); st32(texture + 20, 0x1A); st32(texture + 28, 1);
+    st32(texture + 32, kSize * kSize * 4); st32(texture + 36, image); st32(texture + 48, 1);
+    st32(texture + 56, kSize); st32(texture + 60, kSize);
+    st32(texture + 0x78, 1); st32(texture + 0x80, 1); st32(texture + 0x84, 0x00010203);
+    Cpu init{}; init.r[3] = texture;
+    imp_gx2_GX2InitTextureRegs(&init);
+    cache.push_back({source_sheet, dark, object});
+    LOG("[dpad-items] the d-pad in texts: the Switch's four buttons (%ux%u, %s; font page %08X)", kSize, kSize,
+        dark ? "dark" : "light", source_sheet);
+    return object;
+}
+bool dpad_text_quad(std::vector<Held>& saved, uint32_t quad, bool dark) {
+    const uint32_t source = ld32(quad + 0x28);
+    if ((source & 3) || source < mem::kMem2Start || source > mem::kMem2End - 0x10) return false;
+    const uint32_t sheet = dpad_text_sheet(source, dark);
+    if (!sheet) return false;
+    patch(saved, quad + 0x28, sheet);
+    patch_float(saved, quad + 0x18, 0.f);
+    patch_float(saved, quad + 0x1C, 0.f);
+    patch_float(saved, quad + 0x20, 1.f);
+    patch_float(saved, quad + 0x24, 1.f);
+    shared_patch::hold(saved, quad + 0x2C, 4, [](uint32_t word) { return word & ~0xFF01u; });
+    for (uint32_t corner : {0x10u, 0x14u})
+        shared_patch::hold(saved, quad + corner, 4, [](uint32_t rgba) { return rgba | 0xFFFFFF00u; });
+    return true;
+}
+
 // Group-3 tags print U+E000..E003 for A/B/X/Y and U+E083..E086 for L/R/ZL/ZR. The
 // existing RTL PrintGlyph hook still runs inside the original. Once by label has been used
 // (or is live), mark even in by-position mode: switching the setting must also affect text
@@ -966,7 +1107,10 @@ extern "C" void hook_0286E9F0(Cpu* c) {
     const int face = button_glyphs::face_character(c->r[4]);
     const int shoulder = button_glyphs::shoulder_character(c->r[4]);
     // (local) Dark marks the other input icons too (sticks, D-pad, + and -), to recolour them in dialogue
-    const int extra = style().face == FaceStyle::kKeyboard || style().dark ? button_glyphs::input_character(c->r[4]) : -1;
+    // (this fork, D-pad items) the d-pad (U+E041, "{3.34:}") always while D-pad items is on: drawn as the Switch's four
+    // buttons (dpad_text_quad)
+    const bool dpad_mark = c->r[4] == kTextDpad && mods::dpad_items_switch_dpad();
+    const int extra = style().face == FaceStyle::kKeyboard || style().dark || dpad_mark ? button_glyphs::input_character(c->r[4]) : -1;
     if (style().dark && c->r[4] >= 0xE000 && c->r[4] < 0xE100) {  // WWHD_DARK_TRACE=1: each icon character once
         static const bool trace = getenv("WWHD_DARK_TRACE") && *getenv("WWHD_DARK_TRACE") == '1';
         if (trace) {
@@ -992,7 +1136,7 @@ extern "C" void hook_0286E9F0(Cpu* c) {
         c->r[4] = face >= 0 ? 0xE000 + look.buttons[identity] : letters[look.buttons[identity]];
     }
     f_0286E9F0_orig(c);
-    if (list && ld16(list + 4) == count + 1 && marking()) {
+    if (list && ld16(list + 4) == count + 1 && (marking() || dpad_mark)) {
         const uint32_t flags = list + 0xA4 + count * 0x30 + 0x2F;
         st8(flags, face >= 0 ? button_glyphs::mark(ld8(flags), face)
                  : shoulder >= 0 ? button_glyphs::mark_shoulder(ld8(flags), shoulder)
@@ -1183,6 +1327,10 @@ extern "C" void hook_028F7C7C(Cpu* c) {
         const int shoulder = button_glyphs::marked_shoulder(ld8(quad + 0x2F));
         const bool cstick = button_glyphs::marked_cstick(ld8(quad + 0x2F));
         const bool start = button_glyphs::marked_start(ld8(quad + 0x2F));
+        // (this fork, D-pad items) the d-pad in a text: the Switch's four buttons (dpad_text_quad)
+        if (hud_face < 0 && hud_shoulder < 0 && button_glyphs::marked_input(ld8(quad + 0x2F)) == 0 &&
+            mods::dpad_items_switch_dpad() && dpad_text_quad(saved, quad, look.dark))
+            continue;
         // (local) Dark: a button icon in a dialogue (not a HUD letter or caption) comes from the dark copy of its page
         if (look.dark && hud_face < 0 && hud_shoulder < 0 &&
             (face >= 0 || shoulder >= 0 || cstick || button_glyphs::marked_input(ld8(quad + 0x2F)) >= 0)) {
@@ -1248,11 +1396,97 @@ extern "C" void hook_028F7C7C(Cpu* c) {
     restore(saved);  // also the glyph count, if the label merge changed it
 }
 
+// (this fork, 17 Dec 2026) D-pad items: the HUD's d-pad (Shortcut_00's CrossKeyBtn_00, a 58 x 58 Wii U "+") drawn
+// as the Switch's four direction buttons: the port's own picture (mods/dpad_art.h, drawn in code), a linear RGBA8
+// 2D texture in host memory made once (as the shoulder atlas), put in the picture's material for its DrawSelf only
+// (through shared_patch, as the tints here). The Wind Waker's picture on up is the cross's child: drawn as before.
+// Two sets: light (the game's own look) and dark (the port's Dark button look, PromptStyle::dark).
+uint32_t switch_dpad_texture(bool dark) {
+    static std::once_flag once[2];
+    static uint32_t textures[2] = {};
+    std::call_once(once[dark], [dark] {
+        uint32_t& texture = textures[dark];
+        constexpr uint32_t kSize = 128;
+        const std::vector<uint8_t> px = dpad_art::draw(int(kSize), dark ? dpad_art::Look::kHudDark : dpad_art::Look::kHud);
+        const uint32_t t = mem::host_alloc(0x100, 256), image = mem::host_alloc(kSize * kSize * 4, 256);
+        if (!t || !image) return;
+        std::memset(mem::ptr(t), 0, 0x100);
+        std::memcpy(mem::ptr(image), px.data(), px.size());
+        st32(t, 1); st32(t + 4, kSize); st32(t + 8, kSize); st32(t + 12, 1);  // 2D, one layer
+        st32(t + 0x10, 1); st32(t + 0x14, 0x1A);                               // one mip, RGBA8
+        st32(t + 0x1C, 1); st32(t + 0x20, kSize * kSize * 4); st32(t + 0x24, image);
+        st32(t + 0x30, 1); st32(t + 0x38, kSize); st32(t + 0x3C, kSize);       // linear-aligned
+        st32(t + 0x78, 1); st32(t + 0x80, 1); st32(t + 0x84, 0x00010203);
+        Cpu init{}; init.r[3] = t;
+        imp_gx2_GX2InitTextureRegs(&init);
+        texture = t;
+        LOG("[dpad-items] the HUD's d-pad: the Switch's four buttons (%ux%u, the port's own picture, %s)", kSize, kSize,
+            dark ? "dark" : "light");
+    });
+    return textures[dark];
+}
+bool draw_switch_dpad(Cpu* c, uint32_t picture) {
+    if (!mods::dpad_items_switch_dpad() || pane_name(picture) != "CrossKeyBtn_00") return false;
+    const uint32_t material = ld32(picture + 0xF4);
+    if ((material & 3) || material < mem::kMem2Start || material > mem::kMem2End - 0x30) return false;
+    const uint32_t game = ld32(material + 0x28);  // its first texture: the game's 58 x 58 cross
+    if ((game & 3) || game < mem::kMem2Start || game > mem::kMem2End - 0x90 || ld32(game + 4) != 58 || ld32(game + 8) != 58)
+        return false;
+    const uint32_t ours = switch_dpad_texture(style().dark);
+    if (!ours) return false;
+    std::vector<shared_patch::Held> held;
+    shared_patch::hold_value(held, material + 0x28, 4, ours);
+    f_02874D54_orig(c);
+    shared_patch::release(held);
+    return true;
+}
+
 // CommandGuide, the floating CommandA prompt and IconSlideArea use the same ABXY background
 // texture, with separate text panes for the letters. Style the picture's four vertex colours
 // instead of swapping that shared texture (which cannot distinguish A from B/X/Y).
+// (this fork, D-pad items) a grid cell's highlight for a d-pad item in the ITEMS tab's blue: its material's white colour
+// (the game's yellow FFE100FF, BtnItemIcon_00.bflyt) found in the material and held for this draw only (two threads draw)
+bool draw_blue_highlight(Cpu* c, uint32_t picture) {
+    if (!mods::dpad_items() || pane_name(picture) != "P_ItemNow_00") return false;
+    // the cell's own root is an ancestor, not the top one (the cells are parts of MenuItem_00): each one checked
+    bool blue = false;
+    uint32_t p = picture;
+    for (int i = 0; i < 8 && !blue; i++) {
+        p = ld32(p + 0x0C);
+        if ((p & 3) || p < mem::kMem2Start || p > mem::kMem2End - 0x90) break;
+        blue = mods::dpad_items_blue_root(p);
+    }
+    if (!blue) return false;
+    // Where the yellow is (ZeldaSW2 17 Dec, read with the debug server): not in the object at picture + 0xF4 (its
+    // texture at +0x28) but in the block before it with the material's colours and name: black 00000000, white FFE100FF
+    // at 0x3C before it, the name "P_ItemNow_00" 0x14 after the white. Looked for up to 0x80 back and taken only with
+    // that name after it.
+    const uint32_t material = ld32(picture + 0xF4);
+    if ((material & 3) || material < mem::kMem2Start + 0x80 || material > mem::kMem2End - 0x80) return false;
+    // ITEMS tab blue: (0, 198, 250) on the screen (e_items4.png, 17 Dec); material colours are linear light
+    // (game_layouts.h apply_material), so (0, 144, 243) here (calculated: sRGB 198 -> linear 0.565, 250 -> 0.955)
+    constexpr uint32_t kYellow = 0xFFE100FFu, kBlue = 0x0090F3FFu;
+    static std::atomic<int> logged{0};
+    for (uint32_t back = 0; back <= 0x80; back += 4) {
+        const uint32_t at = material - back;
+        if (ld32(at) != kYellow || std::memcmp(mem::ptr(at + 0x14), "P_ItemNow_00", 13) != 0) continue;
+        if (!logged.exchange(1) && mods::dpad_items_log_on())
+            LOG("[dpad-items] the grid's highlight colour 0x%X before its material: blue for d-pad items", back);
+        std::vector<Held> held;
+        shared_patch::hold_value(held, at, 4, kBlue);
+        f_02874D54_orig(c);
+        shared_patch::release(held);
+        return true;
+    }
+    if (!logged.exchange(2) && mods::dpad_items_log_on())
+        LOG("[dpad-items] the grid's highlight colour (FFE100FF) not found by its material: left yellow");
+    return false;
+}
+
 extern "C" void hook_02874D54(Cpu* c) {
     const uint32_t picture = c->r[3];
+    if (draw_switch_dpad(c, picture)) return;
+    if (draw_blue_highlight(c, picture)) return;
     const int face = button_glyphs::face_picture(pane_name(picture));
     const PromptStyle look = style();
     if (face >= 0 && look.face == FaceStyle::kKeyboard && keycap_sheet(c,input_map::kA+face)) {
