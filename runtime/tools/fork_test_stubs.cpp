@@ -24,6 +24,7 @@ extern "C" __attribute__((weak)) void f_02618094_orig(Cpu*) {}
 namespace shared_patch { struct Held; }
 namespace button_glyphs { __attribute__((weak)) bool guide_shift(uint32_t, float&, float&) { return false; } }
 namespace mods {
+__attribute__((weak)) bool aim_controls_pane(uint32_t, bool (*)(uint32_t)) { return false; }  // Use items with R (aim_controls.cpp)
 __attribute__((weak)) bool dpad_items_arrow_part(uint32_t, float&, float&, float&, float&, float&) { return false; }
 __attribute__((weak)) uint32_t dpad_items_glow_first(uint32_t) { return 0; }
 __attribute__((weak)) bool dpad_items_hide_pane(uint32_t) { return false; }

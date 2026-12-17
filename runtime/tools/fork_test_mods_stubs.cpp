@@ -48,6 +48,9 @@ WEAK void aim_controls_restore_input(int) {}
 WEAK void aim_controls_after_input(Cpu*, uint32_t) {}
 WEAK void aim_controls_hud(uint32_t) {}
 WEAK void aim_controls_boomerang_release(Cpu*) {}
+WEAK void aim_controls_pad(input::PadState&) {}
+WEAK void aim_controls_service(Cpu*) {}
+WEAK void aim_controls_reset() {}
 WEAK void dpad_items_after_input(Cpu*, uint32_t) {}
 WEAK void dpad_items_boomerang_release(Cpu*) {}
 WEAK void dpad_items_pad(input::PadState&, bool) {}
