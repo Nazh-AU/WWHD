@@ -769,21 +769,29 @@ const std::string& l_word() {
     int expected = 0;
     if (g_l_word_state.compare_exchange_strong(expected, 1))
         std::thread([] {
-            game_layouts::Bytes msbt;
+            // (round 10) asked from the HUD's first passes now (measure_zr_word), while the game may still be opening
+            // its 2D pack ("not open yet", then "can't read the game's 2D pack" once on ZeldaSW2 17 Dec r10es2.log):
+            // tried again every second for up to 5 minutes, as the message font (port_wording.cpp message_font)
             std::string error;
-            if (game_layouts::file("CommandGuide_00_msbt", "CommandGuide_00.msbt", msbt, error)) {
+            for (int tries = 0; tries < 300; tries++) {
+                if (tries) std::this_thread::sleep_for(std::chrono::seconds(1));
+                game_layouts::Bytes msbt;
+                error.clear();
+                if (!game_layouts::file("CommandGuide_00_msbt", "CommandGuide_00.msbt", msbt, error)) continue;
                 const auto texts = msbt::texts(msbt);
                 if (const auto it = texts.find("T_ACT_Command_24"); it != texts.end() && !it->second.empty()) {
                     if (const auto f = texts.find("T_ACT_Command_43"); f != texts.end()) g_fire_word = f->second;
                     g_l_word = it->second;
-                    LOG("[dpad-items] the bow's L line: \"%s\" (CommandGuide_00.msbt T_ACT_Command_24)", g_l_word.c_str());
+                    LOG("[dpad-items] the bow's L line: \"%s\" (CommandGuide_00.msbt T_ACT_Command_24), after %d tries", g_l_word.c_str(),
+                        tries + 1);
                     g_l_word_state.store(2);
                     return;
                 }
                 error = "no T_ACT_Command_24";
+                break;
             }
-            LOG("[dpad-items] the bow's L line: the word could not be read (%s); retried later", error.c_str());
-            g_l_word_state.store(error.find("not open yet") != std::string::npos ? 0 : 3);
+            LOG("[dpad-items] the bow's L line: the word could not be read (%s)", error.c_str());
+            g_l_word_state.store(3);
         }).detach();
     static const std::string none;
     return g_l_word_state.load() == 2 ? g_l_word : none;
