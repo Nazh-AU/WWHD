@@ -580,11 +580,12 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
                  guest(drag_cell, 0x100) ? ld32(drag_cell + 0xF4) & 0xFF : 0xFFu, anticipate);
         if (last != line) last = line, LOG("[dpad-items] diag drag: %s", line);
     }
-    // The Float and Switch pictures are kept in use (an invisible draw: alpha 0, which ImGui skips) while the boxes show:
+    // The Float and Switch pictures are kept in use (an invisible draw: black added, which adds nothing; alpha 0 would be
+    // skipped by ImGui and the texture never drawn) while the boxes show:
     // the overlay makes a picture's texture at its first use and retires it when unused (overlay/guest_hud.cpp frame()),
     // and a drag's first Float never showed (ZeldaSW2 17 Dec: r8d g1.png, r8f b3.png; the next drags' did, b4.png)
     for (const hud::Handle keep : {g_art.float_w.pic, g_art.glow.pic})
-        if (keep) o.picture(keep, rbox.x, rbox.y, 1, 1, 0);
+        if (keep) o.picture(keep, rbox.x, rbox.y, 1, 1, 0x000000FFu, 0, 1, hud::Blend::Additive);
     struct Flying { float x, y, w; uint8_t item; };
     std::vector<Flying> flights;  // drawn last, over every box
     for (int i = 0; i < kDirs; i++) {
