@@ -880,7 +880,7 @@ void l_line(Cpu* c, Out& o) {
     }
 }
 
-void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_page) {
+void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_page, bool menu_open) {
     uint8_t items[kDirs];
     bool any = false, usable[kDirs];
     for (int d = 0; d < kDirs; d++) {
@@ -897,14 +897,22 @@ void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_pag
     }
     cross.fade *= cross.own;  // (the HUD fades the cross itself too)
     const bool show_play = any && on_foot(ctx) && !playctx::first_person(ctx) && fresh(cross) && cross.fade > 0;
-    const bool show_menu = items_page && fresh(rbox);
+    // Round 11 (the owner: switching between MAP and Items, the d-pad boxes just vanish / appear while Y / X / R roll over and
+    // fade): the page change is MenuItem_00's OutAll / InAll, 5 frames each: N_All_01 (over the Y / X / R strip) y 0 ->
+    // -100 and alpha 255 -> 0, and back (MenuItem_00.bflan; N_All_01 and L_IconSlideArea_00 hand their alpha down, flags
+    // 03). The boxes follow R's box's place and its parents' alpha already (pane_seen); they were drawn only while the
+    // menu's tab is Items, which it is not during the roll (r8m / r9a logs: the tab goes 1 -> 0 with the menu's state
+    // unchanged). Now also on the other tab while R's box is drawn part faded; a settled MAP page shows none.
+    const bool rolling = !items_page && menu_open && fresh(rbox) && rbox.fade > 0.f && rbox.fade < 0.999f;
+    const bool show_menu = (items_page && fresh(rbox)) || rolling;
     const bool show_l = !items_page && aim_l_prompt();
     if (log_on()) {  // (diagnostics) the decision, when it changes
         static std::string last;
-        char line[200];
+        char line[300];
         snprintf(line, sizeof line, "items page %d, menu screen %u (pro %d, single %d), R box fresh %d (TV %d, GamePad %d), "
-                 "cross fresh %d, show menu %d, play %d", items_page, menu_screen, input::pro_controller(),
-                 screen_mode::single_screen(), fresh(rbox), fresh(g_rbox[0]), fresh(g_rbox[1]), fresh(cross), show_menu, show_play);
+                 "cross fresh %d, show menu %d (rolling %d, R box at %.0f, %.0f, fade %.2f), play %d", items_page, menu_screen,
+                 input::pro_controller(), screen_mode::single_screen(), fresh(rbox), fresh(g_rbox[0]), fresh(g_rbox[1]), fresh(cross),
+                 show_menu, rolling, rbox.x, rbox.y, rbox.fade, show_play);
         if (last != line) last = line, LOG("[dpad-items] diag draw: %s", line);
     }
     // (only once our HUD draws: asked at the first passes, the game's font was not there yet and the page fell back to
@@ -1156,7 +1164,7 @@ void dpad_items_service(Cpu* c) {
     if (g_pending.dir >= 0) apply_pending(c);
     if (g_frames++ % 300 == 0) refresh_blocked();
     g_pass.fetch_add(1, std::memory_order_relaxed);
-    draw(c, ctx, info, log >= 0 && items_page_open());
+    draw(c, ctx, info, log >= 0 && items_page_open(), log >= 0 && menu_tab() >= 0);
 }
 
 // a Quest Log's initial data was built (dSv_info_c::initdata_to_card 025BAC50: an erased Quest Log, a new
