@@ -584,6 +584,14 @@ extern "C" void hook_028766CC(Cpu* c) {
         shared_patch::hold_offset(held, pane + 0x1C, right);
         shared_patch::hold_offset(held, pane + 0x20, -down);
     }
+    float scale = 1;  // (this fork, D-pad items round 9) the bow's arrow box smaller while aimed; put back after
+    const bool scaled = mods::dpad_items_hud_scale(pane, scale);
+    float sx0 = 0, sy0 = 0;
+    if (scaled) {
+        st8(pane + 0x44, ld8(pane + 0x44) | 0x10);
+        sx0 = float(ldf32(pane + 0x34)), sy0 = float(ldf32(pane + 0x38));
+        stf32(pane + 0x34, sx0 * scale), stf32(pane + 0x38, sy0 * scale);
+    }
     // HUD fades (mods/hud_fade.h): the hearts, rupees and magic bar fade by their own alpha (+0x45), which
     // the calculation passes on to the children that inherit alpha; set only for the call
     const float fade = mods::hud_fade_alpha_of(pane);
@@ -597,6 +605,10 @@ extern "C" void hook_028766CC(Cpu* c) {
     }
     if (moved) {
         shared_patch::release(held);
+        st8(pane + 0x44, ld8(pane + 0x44) | 0x10);
+    }
+    if (scaled) {
+        stf32(pane + 0x34, sx0), stf32(pane + 0x38, sy0);
         st8(pane + 0x44, ld8(pane + 0x44) | 0x10);
     }
     mods::dpad_items_pane_calc(pane);

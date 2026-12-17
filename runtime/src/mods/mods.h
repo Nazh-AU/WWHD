@@ -247,6 +247,9 @@ void set_dpad_items_smooth(bool on);         // (debug server "dpadsmooth 0|1") 
 bool dpad_items_hide_pane(uint32_t pane);    // (aspect.cpp Pane::Draw) the game's floating icon during our flight
 void set_dpad_items_strip_down(float units);  // (debug server "dpadstrip U") the X / Y / R strip's move down (layout units)
 void set_dpad_items_l_line(float dx, float dy);  // (debug server "aiml DX DY") the bow's L line moved (TV units)
+void set_dpad_items_arrow(float dx, float dy);   // (debug server "aima DX DY") the bow's arrow box moved (layout units)
+// (aspect.cpp hook_028766CC) a pane drawn smaller for the calculation: the bow's arrow box while aimed (Round 9)
+bool dpad_items_hud_scale(uint32_t pane, float& scale);
 bool aim_l_prompt();  // (aim_controls.cpp) the bow is aimed now: its L line ("Switch Arrow") shows
 bool dpad_items_blue_root(uint32_t root);    // (hook_02874D54) a grid cell whose highlight is for a d-pad item
 uint32_t item_root(uint32_t obj);            // an hdMenuItem_c's root pane

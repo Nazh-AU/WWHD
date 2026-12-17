@@ -332,6 +332,10 @@ std::atomic<float> g_strip_down{17};
 std::atomic<uint32_t> g_strip_pane[2] = {};
 Seen g_rfloat;            // (Round 8) R's Float window (W_RDropSlideFloat_00): shown and pulsing while an item is held
 Seen g_yfloat, g_xfloat;  // (Round 9) Y's and X's (W_YDropSlideFloat_00, W_XDropSlideFloat_00)
+// (Round 9) the bow's arrow box in the play HUD: Main_00's part L_Arrow_00 (168 x 67; CrawlingDirection_00's parts of
+// that name are 80 x 54) and its shown arrow P_Arrow_00 (68 x 67) as drawn, for the L line to sit beside it
+std::atomic<uint32_t> g_arrow_part{0};
+Seen g_arrow_icon;
 Seen g_item_mask;         // (Round 8) the shade over the Items page while an item's Info is open (MenuItem_00 P_ItemMask_00)
 Seen g_bag_mask;          //           and while a bag is open (P_BagItemMask_00); logged, see menu_boxes
 std::atomic<uint32_t> g_drag_cell{0};  // the grid cell being dragged (moveDragSelection's this)
@@ -793,20 +797,29 @@ void l_line(Cpu* c, Out& o) {
     // sizes from the ZR plate (43 units high as drawn, ZeldaSW2 17 Dec r7c log): the L plate 0.7 of it (R^f is 68 x 38),
     // its letter 0.8 of the L plate, the word 0.5 of the ZR plate (the HUD's "Fire": about 20 units, m2.png). At the
     // first try (the plate as high, the word 0.62) the line was 232 units wide and reached X's item (m2.png)
-    const float ph = plate.h * 0.7f, pw = ph * 68.f / 38.f, ls = ph * 0.8f, ws = plate.h * 0.5f, gap = ph * 0.2f;
+    const float ph = plate.h * 0.7f, pw = ph * 68.f / 38.f, ls = ph * 0.8f, ws = plate.h * 0.5f;
     const std::string letter = "L", text = font::kBold + font::kBlueEdge + w;
     g_look.ui = &story_notebook::game_ui();
     g_look.load_glyphs(c, {letter, text});
     const float lw = g_look.measure(letter, ls), tw = g_look.measure(font::plain_text(text), ws);
-    // under the bow's arrow box (the arrow it shoots, which L changes): measured on ZeldaSW2 17 Dec (k19.png, m2.png,
-    // 1080 lines, 1.5 px a unit) the box's centre 178 units left of the ZR plate's and its bottom 47 units under the
-    // plate's centre; the line 22 units under that, 20 units left of the box's centre to stay clear of X's item
-    const float cx = plate.x - 198 + g_l_dx.load(), cy = plate.y + 69 + g_l_dy.load();
-    const float left = cx - (pw + gap + tw) / 2;
+    // Round 9: beside the arrow box (moved and made smaller while the bow is aimed, dpad_items_hud_shift): the L plate's
+    // top level with the arrow icon's, its right edge 6 units left of the icon; the word under the plate as the game
+    // writes a plate's word ("Fire" over the ZR plate's lower half), right-aligned with the plate so it stays clear of
+    // the icon. Without the icon seen: where the icon is placed (the plate's centre 54 units left of ZR's)
+    Seen icon;
+    {
+        std::lock_guard lk(g_seen_mu);
+        icon = g_arrow_icon;
+    }
+    const bool have_icon = fresh(icon) && icon.w > 0;
+    const float icon_left = have_icon ? icon.x - icon.w / 2 : plate.x - plate.w / 2 - 6 - 51;
+    const float icon_top = have_icon ? icon.y - icon.h / 2 : plate.y - 25;
+    const float right = icon_left - 6 + g_l_dx.load(), top = icon_top + g_l_dy.load();
+    const float left = right - pw, cy = top + ph / 2;
     const float fade = plate.fade * plate.own;
     // grey as the HUD's ZR plate (measured on ZeldaSW2 17 Dec, n2.png: about 134, 138, 144 over the temple's dark wall;
     // ours white was 238): the picture tinted 150, 154, 160 at 0.92
-    if (g_art.l_plate) o.picture(g_art.l_plate, left, cy - ph / 2, pw, ph, with_alpha(0x969AA000u, 0.92f * fade));
+    if (g_art.l_plate) o.picture(g_art.l_plate, left, top, pw, ph, with_alpha(0x969AA000u, 0.92f * fade));
     hud::Command t;
     t.kind = hud::Command::Text;
     t.anchor = hud::Anchor::Center;
@@ -815,15 +828,17 @@ void l_line(Cpu* c, Out& o) {
     // letters about 84, ours 30), as the d-pad labels' arrows and the Y / X discs' letters
     t.rgba = with_alpha(0x54545400u, fade);
     o.texts.push_back(t);
-    t.text = text, t.size = ws, t.x = left + pw + gap, t.y = cy - ws / 2;
+    t.text = text, t.size = ws, t.x = right - tw, t.y = top + ph * 0.55f;
     t.rgba = with_alpha(0xFFFFFF00u, fade);
     o.texts.push_back(t);
     if (log_on()) {
         static float last = -1;
         if (last != plate.x + plate.y) {
             last = plate.x + plate.y;
-            LOG("[dpad-items] the bow's L line: ZR plate (%.0f, %.0f) %.0f x %.0f, word (%.0f, %.0f) %.0f x %.0f; line at (%.0f, %.0f)",
-                plate.x, plate.y, plate.w, plate.h, word.x, word.y, word.w, word.h, cx, cy);
+            LOG("[dpad-items] the bow's L line: ZR plate (%.0f, %.0f) %.0f x %.0f, word (%.0f, %.0f) %.0f x %.0f; arrow icon %s (%.0f, %.0f) "
+                "%.0f x %.0f; L plate right %.0f top %.0f",
+                plate.x, plate.y, plate.w, plate.h, word.x, word.y, word.w, word.h, have_icon ? "seen" : "not seen", icon.x, icon.y,
+                icon.w, icon.h, right, top);
         }
     }
 }
@@ -1189,6 +1204,12 @@ bool dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
         return false;
     }
     if (n[0] == 'W' && n[2] == 'Y' && !std::strncmp(n, "W_YDropSlideFloat_00", 24)) return record(g_yfloat, false), false;
+    if (n[0] == 'L' && n[2] == 'A' && !std::strncmp(n, "L_Arrow_00", 24) && ldf32(pane + 0x3C) == 168.f) {
+        g_arrow_part.store(pane, std::memory_order_relaxed);
+        return false;
+    }
+    if (n[0] == 'P' && n[2] == 'A' && !std::strncmp(n, "P_Arrow_00", 24) && ld32(pane + 0x0C) == g_arrow_part.load(std::memory_order_relaxed))
+        return record(g_arrow_icon, false), false;
     if (n[0] == 'W' && n[2] == 'X' && !std::strncmp(n, "W_XDropSlideFloat_00", 24)) return record(g_xfloat, false), false;
     if (n[0] == 'C') {
         if (!std::strncmp(n, "CrossKeyBtn_00", 24)) kind = 0;
@@ -1472,8 +1493,25 @@ bool touch_drop(Cpu* c) {
 }
 
 bool dpad_items_strip_shift(uint32_t pane, float& right, float& down);
+// Round 9 (the owner: "the L Switch Arrow line feels out of place and a bit in your face. Make it compact: the arrow icon
+// about 25% smaller, sitting just to the left of ZR; the L plate aligned with the top of that icon; Switch Arrow
+// underneath"): while the bow is aimed, the arrow box (Main_00 L_Arrow_00 at layout (382, 300), its icon 68 x 67) is
+// drawn at 0.75 (51 x 50) with its right edge 6 units left of the ZR plate (TV (1202, 45), 45 x 43: ZeldaSW2 17 Dec r7
+// log "the bow's L line: ZR plate"), centred on the plate: its centre at TV (1148, 45) = layout (508, 315), so 126
+// right and 15 up (calculated: 1202 - 22.5 - 6 - 25.5 = 1148; 1148 - 640 = 508; 360 - 45 = 315)
+constexpr float kArrowRight = 126, kArrowUp = 15, kArrowScale = 0.75f;
+std::atomic<float> g_arrow_dx{0}, g_arrow_dy{0};  // (debug server "aima DX DY") tuning, layout units
+bool arrow_moved(uint32_t pane) {
+    return pane && g_on.load(std::memory_order_relaxed) && pane == g_arrow_part.load(std::memory_order_relaxed) && aim_l_prompt();
+}
+bool dpad_items_hud_scale(uint32_t pane, float& scale) {
+    if (!arrow_moved(pane)) return false;
+    scale = kArrowScale;
+    return true;
+}
 bool dpad_items_hud_shift(uint32_t pane, float& right, float& down) {
     if (dpad_items_strip_shift(pane, right, down)) return true;
+    if (arrow_moved(pane)) return right = kArrowRight + g_arrow_dx.load(), down = -kArrowUp + g_arrow_dy.load(), true;
     if (!pane || g_hud_layout.load(std::memory_order_relaxed) != 1 || !g_on.load(std::memory_order_relaxed)) return false;
     if (pane == g_cross_pane.load(std::memory_order_relaxed)) return right = 0, down = kLower, true;
     if (pane == g_baton_pane.load(std::memory_order_relaxed)) return right = 0, down = -kLower, true;
@@ -1489,6 +1527,10 @@ bool dpad_items_strip_shift(uint32_t pane, float& right, float& down) {
 void set_dpad_items_l_line(float dx, float dy) {
     g_l_dx.store(dx), g_l_dy.store(dy);
     LOG("[dpad-items] the bow's L line moved by (%.1f, %.1f)", dx, dy);
+}
+void set_dpad_items_arrow(float dx, float dy) {
+    g_arrow_dx.store(dx), g_arrow_dy.store(dy);
+    LOG("[dpad-items] the bow's arrow box moved by (%.1f, %.1f)", dx, dy);
 }
 void set_dpad_items_strip_down(float units) {
     g_strip_down.store(std::clamp(units, -60.f, 60.f), std::memory_order_relaxed);
