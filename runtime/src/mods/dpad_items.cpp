@@ -1208,8 +1208,14 @@ bool dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
         g_arrow_part.store(pane, std::memory_order_relaxed);
         return false;
     }
-    if (n[0] == 'P' && n[2] == 'A' && !std::strncmp(n, "P_Arrow_00", 24) && ld32(pane + 0x0C) == g_arrow_part.load(std::memory_order_relaxed))
-        return record(g_arrow_icon, false), false;
+    if (n[0] == 'P' && n[2] == 'A' && !std::strncmp(n, "P_Arrow_00", 24)) {
+        // under the part (through the part's own root pane)
+        const uint32_t part = g_arrow_part.load(std::memory_order_relaxed);
+        uint32_t up = ld32(pane + 0x0C);
+        for (int i = 0; i < 3 && up && up != part; i++) up = guest(ld32(up + 0x0C), 0x90) ? ld32(up + 0x0C) : 0;
+        if (part && up == part) record(g_arrow_icon, false);
+        return false;
+    }
     if (n[0] == 'W' && n[2] == 'X' && !std::strncmp(n, "W_XDropSlideFloat_00", 24)) return record(g_xfloat, false), false;
     if (n[0] == 'C') {
         if (!std::strncmp(n, "CrossKeyBtn_00", 24)) kind = 0;
