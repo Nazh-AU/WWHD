@@ -403,9 +403,22 @@ void art_handles() {
         if (game_layouts::texture(with_material("IconSlideArea_00/DropSlideSwichL_00^t"), img, error)) both(g_art.glow, g_art.glow_right);
         // the box's anticipation while an item is held (the game's Float window, W_*DropSlideFloat_00)
         if (game_layouts::texture(with_material("IconSlideArea_00/DropSlideFloatL_00^t"), img, error)) {
+            // (its colour is the material's, set by the game as it draws: dpad_items_recolour logs "drawn yellow"; a
+            // picture with no colour of its own adds nothing, so its shape (alpha) is taken in white)
+            uint32_t top = 0;
+            for (size_t i = 0; i + 3 < img.rgba.size(); i += 4) top = std::max<uint32_t>({top, img.rgba[i], img.rgba[i + 1], img.rgba[i + 2]});
+            if (top < 64)
+                for (size_t i = 0; i + 3 < img.rgba.size(); i += 4) img.rgba[i] = img.rgba[i + 1] = img.rgba[i + 2] = 255;
             both(g_art.float_l, g_art.float_r);
             g_art.float_cap = float(img.width);
-            if (log_on()) LOG("[dpad-items] the Float window's end: %u x %u", img.width, img.height);
+            if (log_on()) {
+                uint32_t mx[4] = {}, sum[4] = {};
+                for (size_t i = 0; i + 3 < img.rgba.size(); i += 4)
+                    for (int k = 0; k < 4; k++) mx[k] = std::max<uint32_t>(mx[k], img.rgba[i + k]), sum[k] += img.rgba[i + k];
+                const uint32_t n = std::max<uint32_t>(1, uint32_t(img.rgba.size() / 4));
+                LOG("[dpad-items] the Float window's end: %u x %u, max %u %u %u %u, mean %u %u %u %u", img.width, img.height,
+                    mx[0], mx[1], mx[2], mx[3], sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n);
+            }
         }
         // the bow's L plate: the HUD's R plate (CommandGuide_00 P_R_00, R^f) mirrored, as the Switch's L is R's mirror
         if (game_layouts::texture(with_material("CommandGuide_00/R^f"), img, error)) both(g_art.unused, g_art.l_plate);
