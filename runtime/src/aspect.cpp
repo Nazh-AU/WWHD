@@ -918,10 +918,16 @@ extern "C" void hook_0282D9C0(Cpu* c) {
                 if (mods::dpad_items_arrow_pane(source.pane,box)) {
                     dx=float(ldf32(source.pane+aspect::kPaneGlobal+12))-x;
                     dy=-float(ldf32(source.pane+aspect::kPaneGlobal+28))-y;
-                    static uint32_t logged=0;
-                    if (logged!=emitter && getenv("WWHD_DPAD_ITEMS_LOG")) {
-                        logged=emitter;
-                        LOG("[dpad-items] diag the arrow box's emitter %08X at %.1f/%.1f drawn %.1f/%.1f further, at scale %.2f",emitter,x,y,dx,dy,box);
+                    static std::string logged;
+                    static int lines=0;
+                    if (lines<60 && getenv("WWHD_DPAD_ITEMS_LOG")) {
+                        char line[200];
+                        snprintf(line,sizeof line,"emitter %08X at %.1f/%.1f/%.1f, pane %s live %.1f/%.1f, drawn %.1f/%.1f further, at scale %.2f",
+                                 emitter,x,y,float(ldf32(emitter+0x234)),source.name.c_str(),float(ldf32(source.pane+aspect::kPaneGlobal+12)),
+                                 float(ldf32(source.pane+aspect::kPaneGlobal+28)),dx,dy,box);
+                        if (logged!=line) logged=line,lines++,LOG("[dpad-items] diag the arrow box's %s, frame %llu, proj %.4f %.4f %.4f %.4f / %.4f %.4f %.4f %.4f",line,
+                            (unsigned long long)aspect::game_frame(),float(ldf32(projection)),float(ldf32(projection+4)),float(ldf32(projection+8)),float(ldf32(projection+12)),
+                            float(ldf32(projection+16)),float(ldf32(projection+20)),float(ldf32(projection+24)),float(ldf32(projection+28)));
                     }
                 }
             }
