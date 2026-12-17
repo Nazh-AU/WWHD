@@ -579,21 +579,19 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
     // and a drag's first Float never showed (ZeldaSW2 17 Dec: r8d g1.png, r8f b3.png; the next drags' did, b4.png)
     for (const hud::Handle keep : {g_art.float_w.pic, g_art.glow.pic})
         if (keep) o.picture(keep, rbox.x, rbox.y, 1, 1, 0x000000FFu, 0, 1, hud::Blend::Additive);
-    // Round 12 (the owner: "the d-pad shadow boxes look lighter / a different colour from Y / X / R"): the game blends its
-    // boxes in linear light, ours were blended in display values: 133,134,129 against R's 130,132,123 on Items, 57,58,55
-    // against 55,55,51 under Info (r8_q1.png, r8_n_on1.png). Fitted on the Y and X boxes of r8_q1.png (paper 205,209,189)
-    // and r8_v1.png (a bag, paper 94,96,84), the same on both to 1 of 255: the box's texel times the pane's alpha (200),
-    // laid over the paper at that alpha. Our box is drawn the same way (hud::Blend::LinearLight)
+    // Round 12 (the owner: "the d-pad shadow boxes look lighter / a different colour from Y / X / R"): the game's picture is
+    // linear light, made sRGB as it goes out, and the player's picture adjustments and Night mode go over it. Ours were
+    // blended in display values, over the adjusted picture. Now the overlay draws them into the picture before the
+    // adjustments (gfx/deko/backend.cpp graded_present), in linear light (hud::Blend::LinearLight). Measured on ZeldaSW2
+    // 18 Dec with the adjustments undone: the Y box's own light is 0.160 - 0.162 on Items and in a bag, the art's 41 / 255
+    // (0.161), over the paper at the pane's alpha of 200; that predicts 132,112,80 where Y shows 132,112,80
 #ifdef __SWITCH__
-    constexpr bool kLinearBox = true;
+    constexpr bool kLinear = true;
 #else
-    constexpr bool kLinearBox = false;  // (the other renderers blend it in display values: the picture's own colour)
+    constexpr bool kLinear = false;  // (the other renderers blend in display values)
 #endif
-    // Info's shade (P_ItemMask_00, below) leaves 0.168 of the strip's linear light at its full alpha of 200 (the Y and X
-    // buttons, the R plate, the boxes: 0.165 - 0.172) but 0.183 of the paper's, which ours is laid over already shaded:
-    // 0.147 for the box's own light gives the same sum
+    // Info's shade (P_ItemMask_00, below) leaves 0.212 - 0.219 of everything's light at its full alpha of 200: 1 - alpha
     const float mask = fresh(item_mask) ? std::clamp(item_mask.fade * item_mask.own, 0.f, 1.f) : 0.f;
-    const float box_light = std::clamp(1.f - mask * (1.f - 0.147f) * 255.f / 200.f, 0.f, 1.f);
     struct Flying { float x, y, w; uint8_t item; };
     std::vector<Flying> flights;  // drawn last, over every box
     for (int i = 0; i < kDirs; i++) {
@@ -601,10 +599,7 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
         const BoxPlace b = box_place(rbox, d);
         const float s = b.s, w = b.w, h = b.h, cap = kBoxCap * s, cx = b.cx, cy = b.cy, x = cx - w / 2, y = cy - h / 2;
         const float box_alpha = kBoxAlpha / 255.f * rbox.fade;
-        if (g_art.box.pic && kLinearBox) {
-            const uint32_t v = uint32_t(box_alpha * box_light * 255.f + 0.5f);
-            o.window(g_art.box, x, y, w, h, cap, with_alpha(v << 24 | v << 16 | v << 8, box_alpha), hud::Blend::LinearLight);
-        } else if (g_art.box.pic) {
+        if (g_art.box.pic) {
             o.window(g_art.box, x, y, w, h, cap, with_alpha(0xFFFFFF00u, box_alpha));
         } else {
             o.rect(x, y, w, h, with_alpha(0x80827C00u, kBoxAlpha / 255.f * rbox.fade));
@@ -673,26 +668,22 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
                   with_alpha(0xFFFFFF00u, rbox.fade));
     // Round 8 (the owner: "while Info is open, the rest of the screen is shaded out, but the d-pad boxes aren't"): the game
     // shades the page with MenuItem_00's P_ItemMask_00 (1290 x 730, alpha animated) drawn over the strip; our boxes,
-    // drawn after the game's picture, are darkened by its alpha as if under it (measured on ZeldaSW2 17 Dec: the owner's
-    // 15463600.jpg, the Y box 133 -> 56, 0.42 of its light)
-    // The mask's alpha reaches 200 (r8a_session.log 1271-1284) while the page shows 0.42 of its light, so it darkens by
-    // 0.74 of its alpha (0.58 / 0.78; with its full alpha our opaque parts went to 0.21: i0.png, the label 134 -> 28)
-    constexpr float kMaskShade = 0.74f;
-    const float shade = std::clamp(mask * kMaskShade, 0.f, 1.f);
-    // (In a bag the page's shade P_BagItemMask_00 lies under the strip, which the game does not dim: its Y button is
-    // 129,133,138 on Items and in a bag, r8_q1.png and r8_v1.png. Round 8 dimmed ours by 0.10 there, to make up for the
-    // box's blend above: gone in round 12)
-    if (shade > 0) {
-        const float k = 1.f - shade;
-        auto darken = [k](uint32_t rgba) {
-            const uint32_t r = uint32_t(((rgba >> 24) & 0xFF) * k), g = uint32_t(((rgba >> 16) & 0xFF) * k),
-                           b = uint32_t(((rgba >> 8) & 0xFF) * k);
-            return r << 24 | g << 16 | b << 8 | (rgba & 0xFF);
-        };
-        for (size_t i = first_cmd; i < o.cmds.size(); i++)
-            if (o.cmds[i].blend != hud::Blend::LinearLight) o.cmds[i].rgba = darken(o.cmds[i].rgba);  // (the box: box_light)
-        for (size_t i = first_text; i < o.texts.size(); i++) o.texts[i].rgba = darken(o.texts[i].rgba);
+    // drawn after the game's picture, are darkened by its alpha as if under it: their light times 1 - alpha, or that as
+    // a display value for what is not blended in linear light (the counts, the glow). In a bag the page's shade
+    // (P_BagItemMask_00) lies under the strip: nothing to do
+    const float light = 1.f - mask;
+    const float shown = light <= 0.0031308f ? light * 12.92f : 1.055f * std::pow(light, 1 / 2.4f) - 0.055f;
+    auto darken = [](uint32_t rgba, float k) {
+        const auto part = [&](int shift) { return uint32_t(float((rgba >> shift) & 0xFF) * k + 0.5f) << shift; };
+        return part(24) | part(16) | part(8) | (rgba & 0xFF);
+    };
+    for (size_t i = first_cmd; i < o.cmds.size(); i++) {
+        auto& cmd = o.cmds[i];
+        if (kLinear && cmd.kind == hud::Command::Picture && cmd.blend == hud::Blend::Alpha) cmd.blend = hud::Blend::LinearLight;
+        if (mask > 0) cmd.rgba = darken(cmd.rgba, cmd.blend == hud::Blend::LinearLight ? light : shown);
     }
+    if (mask > 0)
+        for (size_t i = first_text; i < o.texts.size(); i++) o.texts[i].rgba = darken(o.texts[i].rgba, shown);
 }
 
 void publish(Out& o, uint32_t screen) {
