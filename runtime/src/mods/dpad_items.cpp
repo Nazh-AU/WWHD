@@ -633,7 +633,9 @@ void l_line(Cpu* c, Out& o) {
     const float cx = plate.x - 198 + g_l_dx.load(), cy = plate.y + 69 + g_l_dy.load();
     const float left = cx - (pw + gap + tw) / 2;
     const float fade = plate.fade * plate.own;
-    if (g_art.l_plate) o.picture(g_art.l_plate, left, cy - ph / 2, pw, ph, with_alpha(0xFFFFFF00u, fade));
+    // grey as the HUD's ZR plate (measured on ZeldaSW2 17 Dec, n2.png: about 134, 138, 144 over the temple's dark wall;
+    // ours white was 238): the picture tinted 150, 154, 160 at 0.92
+    if (g_art.l_plate) o.picture(g_art.l_plate, left, cy - ph / 2, pw, ph, with_alpha(0x969AA000u, 0.92f * fade));
     hud::Command t;
     t.kind = hud::Command::Text;
     t.anchor = hud::Anchor::Center;
