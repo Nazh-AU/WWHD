@@ -610,7 +610,17 @@ extern "C" void hook_02877100(Cpu* c) {
     uint32_t pane = c->r[3];
     if (screen_mode::hidden_pane(pane)) return;  // (with its children)
     if (mods::dpad_items_hide_pane(pane)) return;  // (this fork) the floating icon while ours flies (dpad_items.cpp)
-    if (button_glyphs::hide_guide_x(pane)) return;  // (this fork) the sea chart guide's greyed X (D-pad items, round 7)
+    // (this fork, D-pad items round 8) the Y / X / R buttons' glow (P_?Glow_00, the button's child: drawn after it, over
+    // it) drawn just before its button instead, and skipped where it comes as the child (dpad_items_glow_first)
+    static thread_local uint32_t glow_drawn = 0;
+    if (pane == glow_drawn) { glow_drawn = 0; return; }
+    if (const uint32_t glow = mods::dpad_items_glow_first(pane)) {
+        glow_drawn = 0;  // (a glow left from a frame where its button drew no children)
+        Cpu early = *c;
+        early.r[3] = glow;
+        hook_02877100(&early);
+        glow_drawn = glow;
+    }
     if(guestmods::maphud::hide_pane(pane))return;
     static const uint64_t trace_frame = getenv("WWHD_ASPECT_TRACE_FRAME") ? strtoull(getenv("WWHD_ASPECT_TRACE_FRAME"), nullptr, 10) : 0;
     if (trace_frame && game_frame() == trace_frame) {

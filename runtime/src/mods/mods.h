@@ -230,6 +230,8 @@ void dpad_items_service(Cpu* c);                     // frame boundary (interp.c
 void dpad_items_reset();                             // a state load
 void dpad_items_quest_log_new(uint32_t log);         // initdata_to_card: Quest Log `log` (0..2) erased or new
 // Pane::Draw (aspect.cpp): where the HUD's d-pad and R's box are; true: the pane is not drawn
+// (round 8) the strip button's glow child to draw before the button (0: none)
+uint32_t dpad_items_glow_first(uint32_t pane);
 bool dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root));
 // Pane::Draw (aspect.cpp): the X / Y / R glow windows' colours held yellow for this draw (released by the caller)
 void dpad_items_recolour(uint32_t pane, std::vector<shared_patch::Held>& held);

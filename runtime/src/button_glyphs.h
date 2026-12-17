@@ -141,8 +141,6 @@ void calculate_parts(Cpu* c, PpcFunc calculate);
 // (this fork, D-pad items) how far right and down the pane's matrix calculation moves it (layout units): the menu's
 // prompt cluster (a guide's N_All_00) on the Items tab; false for every other pane (aspect.cpp hook_028766CC)
 bool guide_shift(uint32_t pane, float& right, float& down);
-// (D-pad items) the sea chart guide's greyed X, not drawn while the menu's prompts are moved (aspect.cpp hook_02877100)
-bool hide_guide_x(uint32_t pane);
 
 // a save state was loaded: forget which text boxes were rebuilt for by label (savestate.cpp)
 void ss_reset();

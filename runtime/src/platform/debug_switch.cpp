@@ -530,6 +530,13 @@ debugsrv::Reply dpadslow_cmd(const debugsrv::Args& a) {
     mods::set_dpad_items_slow(ms);
     return debugsrv::ok("dpadslow: " + std::to_string(ms) + " ms a pass");
 }
+// (this fork, D-pad items round 8) the mod off / on without saving, to compare with the game's own menu (slow motion
+// works with it off too)
+debugsrv::Reply dpadon_cmd(const debugsrv::Args& a) {
+    const bool on = a.empty() || a[0] != "0";
+    mods::set_dpad_items(on);
+    return debugsrv::ok(on ? "dpadon: D-pad items on (not saved)" : "dpadon: D-pad items off (not saved)");
+}
 debugsrv::Reply dpadsmooth_cmd(const debugsrv::Args& a) {
     const bool on = a.empty() || a[0] != "0";
     mods::set_dpad_items_smooth(on);
@@ -804,6 +811,7 @@ void start() {
     debugsrv::add_command("dpadhud", "dpadhud 0|1            (D-pad items) the HUD d-pad's layout: 0 items in, 1 d-pad lowered (not saved)",
                           dpadhud_cmd);
     debugsrv::add_command("dpadslow", "dpadslow MS            (D-pad items) slow motion: MS ms a pass (0 off; not saved)", dpadslow_cmd);
+    debugsrv::add_command("dpadon", "dpadon 0|1             (D-pad items) the mod off / on for a comparison (not saved)", dpadon_cmd);
     debugsrv::add_command("dpadsmooth", "dpadsmooth 0|1         (D-pad items) X / Y / R flights: 1 drawn as the d-pad's, 0 the game's own",
                           dpadsmooth_cmd);
     debugsrv::add_command("dpadstrip", "dpadstrip U            (D-pad items) the Items screen's Y / X / R strip U units lower (17; not saved)", dpadstrip_cmd);

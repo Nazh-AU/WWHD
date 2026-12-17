@@ -686,7 +686,9 @@ void button_glyphs::calculate_parts(Cpu* c, PpcFunc calculate) {
         const uint32_t all = game_look::find_pane(game_look::layout_root(parts), "N_All_00");
         const int i = vtable == GD(0x100EE5F8) ? 0 : 1;
         const uint32_t want = down ? all : 0;
-        const bool three = (ld8(parts + 0xDD) & 0x1F) != 3;
+        // the sea chart's X shown (bit 2; bits 0..3 A, B, X, Y as face_group): only then the lift. Round 8 (the owner): during
+        // a drag the guide shows other buttons than A and B (not X), and "anything but A and B" lifted the prompts 63 units
+        const bool three = (ld8(parts + 0xDD) & 0x04) != 0;
         if (g_guide_three[i].exchange(three, std::memory_order_relaxed) != three && want) st8(want + 0x44, ld8(want + 0x44) | 0x10);
         const uint32_t was = g_guide_all[i].exchange(want, std::memory_order_relaxed);
         if (was != want) {  // its matrix again, with the move or without it once more
@@ -708,23 +710,6 @@ bool button_glyphs::guide_shift(uint32_t pane, float& right, float& down) {
     const int i = pane == g_guide_all[0].load(std::memory_order_relaxed) ? 0 : 1;
     right = kGuideRight, down = kGuideDown - (g_guide_three[i].load(std::memory_order_relaxed) ? kGuideLiftThree : 0);
     return true;
-}
-
-// (this fork, D-pad items round 7, the owner: "a very faint X there, MAP only; remove it") The sea chart's guide shows a
-// third button, X, greyed (its zoom, not usable there), just right of the compass: not drawn while the menu's prompts
-// are moved (guide_shift) and the guide shows more than A and B. Its N_X_00 under the moved N_All_00.
-bool button_glyphs::hide_guide_x(uint32_t pane) {
-    const uint32_t all0 = g_guide_all[0].load(std::memory_order_relaxed), all1 = g_guide_all[1].load(std::memory_order_relaxed);
-    if (!all0 && !all1) return false;
-    const char* n = (const char*)mem::ptr(pane + 0x80);
-    if (n[0] != 'N' || n[2] != 'X' || std::strncmp(n, "N_X_00", 24) != 0) return false;
-    uint32_t p = ld32(pane + 0x0C);
-    for (int i = 0; i < 4 && p; i++, p = ld32(p + 0x0C)) {
-        if (p == all0) return g_guide_three[0].load(std::memory_order_relaxed);
-        if (p == all1) return g_guide_three[1].load(std::memory_order_relaxed);
-        if ((p & 3) || p < mem::kMem2Start || p > mem::kMem2End - 0x90) return false;
-    }
-    return false;
 }
 
 void button_glyphs::calculate_pane(Cpu* c, PpcFunc calculate) {
