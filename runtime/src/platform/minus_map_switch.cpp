@@ -367,6 +367,8 @@ int g_cursor_cell = -1;   // the cell's index in the grid (0..48) when the menu 
 int g_cursor_step = 0;    // 0 waiting for the MAP tab, 1 MAP shown (waiting for the gates), 2 put back (watching), 3 done
 int g_cursor_frames = 0;
 uint32_t g_cursor_put = 0;
+uint32_t g_cursor_focus = 0;  // the focused button at the last frame, and for how many frames it has stayed
+int g_cursor_still = 0;
 constexpr int kGridCells = 49;
 
 uint32_t chart_grid(uint32_t ui, uint32_t* menu_map_out = nullptr, uint32_t* chart_out = nullptr) {
@@ -402,7 +404,7 @@ void chart_cursor_frame(Cpu* c, uint32_t ui) {
         g_cursor_step = 0;
         return;
     }
-    if (g_cursor_step == 0) g_cursor_step = 1, g_cursor_frames = 0;
+    if (g_cursor_step == 0) g_cursor_step = 1, g_cursor_frames = 0, g_cursor_focus = 0, g_cursor_still = 0;
     if (g_cursor_step == 3) return;
     uint32_t menu_map = 0, chart = 0;
     const uint32_t grid = chart_grid(ui, &menu_map, &chart);
@@ -425,21 +427,32 @@ void chart_cursor_frame(Cpu* c, uint32_t ui) {
         g_cursor_step = 3;
         return;
     }
-    if (++g_cursor_frames > 120) {  // the gates never held (2 s): left as the game has it
-        LOG("[minus] chart cursor: not put back (the chart was never ready)");
-        g_cursor_cell = -1, g_cursor_step = 3;
+    // the gates (the game's own conditions): the focus settled (the same button 8 frames running, not a grid cell: the
+    // game has put it on the tab; ZeldaSW2 17 Dec: the tab button worked out from 0269C5C0, tabs[2]+0x50 1985B450, was
+    // not the focused one, 19701AFC), no square open, the grid in its normal mode (+0x144 0), the balloon not in its
+    // map mode 3, the chart not busy (+0x158), not the dungeon switch
+    const uint32_t coord = ld32(ui + 0x218);
+    const uint32_t balloon = ld32(chart + 0x150);
+    g_cursor_still = focus == g_cursor_focus ? g_cursor_still + 1 : 0;
+    g_cursor_focus = focus;
+    bool on_cell = false;
+    for (int i = 0; i < kGridCells && !on_cell; i++) {
+        const uint32_t cell = ld32(grid + 4 * i);
+        on_cell = object(cell, 0xA0) && ld32(cell + 0x9C) == focus;
+    }
+    const bool ready = focus && !on_cell && g_cursor_still >= 8 && !ld32(grid + 0x118) && !ld32(grid + 0x144) &&
+                       !ld32(chart + 0x158) && object(balloon, 0x148) && ld32(balloon + 0x144) != 3 &&
+                       ld32(coord + 0x10) != GD(0x10496538);
+    if (!ready) {
+        if (++g_cursor_frames > 240) {  // never ready (2 to 4 s): left as the game has it
+            LOG("[minus] chart cursor: not put back (focus %08X still %d on a cell %d, square %08X, grid mode %08X, "
+                "chart busy %08X, balloon mode %08X, coordinator %08X)", focus, g_cursor_still, on_cell,
+                ld32(grid + 0x118), ld32(grid + 0x144), ld32(chart + 0x158),
+                object(balloon, 0x148) ? ld32(balloon + 0x144) : 0xFFFFFFFFu, ld32(coord + 0x10));
+            g_cursor_cell = -1, g_cursor_step = 3;
+        }
         return;
     }
-    // the gates (the game's own conditions): the MAP tab focused (0269C5C0's button), no square open, the grid in its
-    // normal mode (+0x144 0), the balloon not in its map mode 3, the chart not busy (+0x158), not the dungeon switch
-    const uint32_t coord = ld32(ui + 0x218);
-    const uint32_t tabs = ld32(menu_map + 0x4C);
-    const uint32_t holder = object(tabs, 0x10) ? ld32(tabs + (ld32(menu_map + 0x48) > 2 ? 8 : 0)) : 0;
-    const uint32_t tab = object(holder, 0x54) ? ld32(holder + 0x50) : 0;
-    const uint32_t balloon = ld32(chart + 0x150);
-    if (!tab || focus != tab || ld32(grid + 0x118) || ld32(grid + 0x144) || ld32(chart + 0x158) ||
-        !object(balloon, 0x148) || ld32(balloon + 0x144) == 3 || ld32(coord + 0x10) == GD(0x10496538))
-        return;
     const uint32_t cell = ld32(grid + 4 * g_cursor_cell);
     g_cursor_cell = -1;
     if (!object(cell, 0xA0) || !ld8(cell + 0x9A) || !ld32(cell + 0x9C)) {
