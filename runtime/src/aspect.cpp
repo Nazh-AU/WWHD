@@ -912,7 +912,9 @@ extern "C" void hook_0282D9C0(Cpu* c) {
                 float gx,gy,mx,my;
                 if (mods::dpad_items_arrow_part(source.pane,gx,gy,mx,my,box)) {
                     const auto read=arrow_reads.find(bound->second.position);
-                    if (read!=arrow_reads.end() && read->second) {
+                    // (a place not noted was read before the box was known, at the HUD's setup, so unmoved:
+                    // r10flame4.log "P_Arrow_00 (read unknown)" at the re-aim)
+                    if (read==arrow_reads.end() || read->second) {
                         const float bx=gx-mx, by=gy-my;  // the box's unmoved place
                         const float tx=gx+box*(x-bx), ty=gy+box*(-y-by);
                         dx=tx-x, dy=-ty-y;
