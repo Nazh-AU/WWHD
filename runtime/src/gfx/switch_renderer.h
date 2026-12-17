@@ -65,7 +65,7 @@ void set_bloom(bool on);
 int hd2d();
 void set_hd2d(int scale);
 int hd2d_pack_files(int scale);
-// (v0.5.2) the pack in that folder was made by an older setup (its pack.json's format is older than this build's; a
+// (v0.6.0) the pack in that folder was made by an older setup (its pack.json's format is older than this build's; a
 // pack without pack.json is not): the Video tab asks for setup to be run again
 bool hd2d_pack_older(int scale);
 std::string hd2d_status();  // the "[hd2d]" status line's text

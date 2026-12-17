@@ -438,7 +438,7 @@ void tab_picture() {
                 hostui::post([sc = q.scale] { hostui::set(kKeyHd2d, sc == 4 ? "4" : sc == 2 ? "2" : "0"); });
             }
         }
-        // (v0.5.2) a pack made by an older setup (pack.json) is still used; the help line asks for setup again. No pack:
+        // (v0.6.0) a pack made by an older setup (pack.json) is still used; the help line asks for setup again. No pack:
         // the line names setup's HD textures step (setup.bat -HdOnly)
         const bool older = (files2 > 0 && gfxsw::hd2d_pack_older(2)) || (files4 > 0 && gfxsw::hd2d_pack_older(4));
         if ((files2 > 0 || files4 > 0) && older)

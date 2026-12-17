@@ -54,7 +54,7 @@ BAD_NAME = [
     (re.compile(r"(^|/)build/gen"), "recompiler output"),
     (re.compile(r"(^|/)(lib)?gamecode\.(a|lib)$"), "compiled game code"),
     (re.compile(r"(^|/)common\.key$", re.I), "Wii U common key"),
-    # (this fork, v0.5.1) setup's HD textures step: tools/hdpack holds code only (packs are made on the player's PC)
+    # (this fork, v0.6.0) setup's HD textures step: tools/hdpack holds code only (packs are made on the player's PC)
     (re.compile(r"(^|/)tools/hdpack/.*\.(png|dds|jpe?g|bmp|tga|webp|bin|param|pth|safetensors|onnx|bflim|bfres|bffnt"
                 r"|szs|sarc|pack|csv|tsv)$", re.I), "HD pack, game data or model (tools/hdpack holds code only)"),
     (re.compile(r"(^|/)hd2d/"), "HD texture pack folder"),

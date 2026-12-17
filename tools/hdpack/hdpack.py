@@ -47,7 +47,7 @@ import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 
 FORMAT = 1           # pack.json's format version (the runtime may read it later)
-SCALE = 2            # v0.5.1: 2x only
+SCALE = 2            # v0.6.0: 2x only
 SETTINGS = "s1"      # change when a stage's output would change: every stamp is then stale
 BATCH = 150          # textures per upscaler run (an interrupted run loses at most one batch)
 # The 2D set's upscaler work in megapixels at 2x input (padded images, alpha apart): what the estimate scales by.

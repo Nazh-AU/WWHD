@@ -1641,7 +1641,7 @@ add_executable(quick_songs_test runtime/tools/quick_songs_test.cpp)  # (this for
 target_include_directories(quick_songs_test PRIVATE runtime/src)
 target_compile_options(quick_songs_test PRIVATE -UNDEBUG)
 add_test(NAME quick_songs COMMAND quick_songs_test)
-add_executable(hd2d_pack_test runtime/tools/hd2d_pack_test.cpp)  # (this fork, v0.5.2) HD packs' pack.json
+add_executable(hd2d_pack_test runtime/tools/hd2d_pack_test.cpp)  # (this fork, v0.6.0) HD packs' pack.json
 target_include_directories(hd2d_pack_test PRIVATE runtime/src)
 target_compile_options(hd2d_pack_test PRIVATE -UNDEBUG)
 add_test(NAME hd2d_pack COMMAND hd2d_pack_test)

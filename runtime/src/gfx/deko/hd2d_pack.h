@@ -1,4 +1,4 @@
-// (v0.5.2) HD packs: pack.json, the file setup's HD textures step (tools/hdpack/hdpack.py) writes next to a pack's
+// (v0.6.0) HD packs: pack.json, the file setup's HD textures step (tools/hdpack/hdpack.py) writes next to a pack's
 // textures. The runtime reads it when it first looks at a pack folder (hd2d.cpp scan): the [hd2d] log names the pack's
 // tool commit and model, and a pack whose format is older than this build's (kPackFormat) is still used, but the Video
 // tab's help line asks for setup to be run again. A pack without pack.json (made by hand, or by the tools before setup

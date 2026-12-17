@@ -56,7 +56,7 @@ struct Pack {
     std::once_flag scanned;
     std::unordered_map<uint64_t, uint8_t> files;  // key -> kDds | k3d (written once by scan, read-only after)
     size_t files3d = 0;
-    PackInfo info;  // (v0.5.2) its pack.json (written once by scan, read-only after)
+    PackInfo info;  // (v0.6.0) its pack.json (written once by scan, read-only after)
 } g_packs[2]{{2, "sdmc:/switch/wwhd/hd2d/2x"}, {4, "sdmc:/switch/wwhd/hd2d/4x"}};
 
 Pack& pack_of(int scale) { return g_packs[scale == 4 ? 1 : 0]; }
@@ -69,7 +69,7 @@ bool scan_dir(Pack& pk, const std::string& dir, uint8_t flag, size_t& png, size_
         const char* n = e->d_name;
         const size_t len = strlen(n);
         if (!strcmp(n, ".") || !strcmp(n, "..") || !strcmp(n, "3d")) continue;
-        if (!flag && (!strcmp(n, "pack.json") || !strcmp(n, "crc.txt"))) continue;  // (v0.5.2) setup's two files
+        if (!flag && (!strcmp(n, "pack.json") || !strcmp(n, "crc.txt"))) continue;  // (v0.6.0) setup's two files
         uint64_t key = 0;
         bool ok = len == 20 && n[16] == '.';
         for (size_t i = 0; ok && i < 16; i++) {
@@ -98,7 +98,7 @@ bool scan_dir(Pack& pk, const std::string& dir, uint8_t flag, size_t& png, size_
 
 bool read_file(const std::string& path, std::vector<uint8_t>& out);
 
-// (v0.5.2) the pack's pack.json, if any (hd2d_pack.h)
+// (v0.6.0) the pack's pack.json, if any (hd2d_pack.h)
 PackInfo read_info(const std::string& dir) {
     std::vector<uint8_t> f;
     if (!read_file(dir + "/pack.json", f)) return PackInfo{};
@@ -123,7 +123,7 @@ void scan(Pack& pk) {
         LOG("[hd2d] %dx pack %s: %zu replacements (%zu PNG, %zu DDS; %zu other files ignored); 3d folder (world "
             "textures): %s", pk.scale, pk.dir.c_str(), pk.files.size(), png, dds, other,
             sub ? (std::to_string(pk.files3d) + " of them").c_str() : "none");
-        // (v0.5.2) the pack's tool commit and model, from its pack.json
+        // (v0.6.0) the pack's tool commit and model, from its pack.json
         LOG("[hd2d] %dx pack info: %s", pk.scale, describe(pk.info).c_str());
         if (pk.info.valid && pk.info.scale && pk.info.scale != pk.scale)
             LOG("[hd2d] %dx pack: its pack.json says %dx (used as the %dx pack, the folder it is in)", pk.scale,

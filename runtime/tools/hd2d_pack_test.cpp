@@ -1,4 +1,4 @@
-// (v0.5.2) HD packs' pack.json (gfx/deko/hd2d_pack.h): setup's file as tools/hdpack/hdpack.py writes it, older and
+// (v0.6.0) HD packs' pack.json (gfx/deko/hd2d_pack.h): setup's file as tools/hdpack/hdpack.py writes it, older and
 // newer formats, broken files, and the log line. No game files.
 #include "gfx/deko/hd2d_pack.h"
 
