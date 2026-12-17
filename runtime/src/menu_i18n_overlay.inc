@@ -510,7 +510,7 @@
  "Tutte le melodie",
  "Alle Lieder",
  "Toutes les mélodies"},
-{"All Triforce shards", "Todos los fragmentos de la Trifuerza", "Todos os fragmentos da Triforce",
+{"All Triforce shards", "Los 8 fragmentos de Trifuerza", "Todos os fragmentos da Triforce",
  "Tutti i frammenti della Triforza",
  "Alle Triforce-Fragmente",
  "Les 8 fragments de Triforce"},
