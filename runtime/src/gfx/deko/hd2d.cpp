@@ -2,6 +2,7 @@
 // log (hd2d.h).
 // surfaces.cpp upload_surface asks lookup() with each 2D texture's level-0 key and uploads a Ready image instead.
 #include "hd2d.h"
+#include "hd2d_pack.h"
 
 #include <dirent.h>
 
@@ -55,6 +56,7 @@ struct Pack {
     std::once_flag scanned;
     std::unordered_map<uint64_t, uint8_t> files;  // key -> kDds | k3d (written once by scan, read-only after)
     size_t files3d = 0;
+    PackInfo info;  // (v0.5.2) its pack.json (written once by scan, read-only after)
 } g_packs[2]{{2, "sdmc:/switch/wwhd/hd2d/2x"}, {4, "sdmc:/switch/wwhd/hd2d/4x"}};
 
 Pack& pack_of(int scale) { return g_packs[scale == 4 ? 1 : 0]; }
@@ -67,6 +69,7 @@ bool scan_dir(Pack& pk, const std::string& dir, uint8_t flag, size_t& png, size_
         const char* n = e->d_name;
         const size_t len = strlen(n);
         if (!strcmp(n, ".") || !strcmp(n, "..") || !strcmp(n, "3d")) continue;
+        if (!flag && (!strcmp(n, "pack.json") || !strcmp(n, "crc.txt"))) continue;  // (v0.5.2) setup's two files
         uint64_t key = 0;
         bool ok = len == 20 && n[16] == '.';
         for (size_t i = 0; ok && i < 16; i++) {
@@ -93,6 +96,21 @@ bool scan_dir(Pack& pk, const std::string& dir, uint8_t flag, size_t& png, size_
     return true;
 }
 
+bool read_file(const std::string& path, std::vector<uint8_t>& out);
+
+// (v0.5.2) the pack's pack.json, if any (hd2d_pack.h)
+PackInfo read_info(const std::string& dir) {
+    std::vector<uint8_t> f;
+    if (!read_file(dir + "/pack.json", f)) return PackInfo{};
+    if (f.size() > 64 * 1024) {  // (setup's is under 1 KiB)
+        PackInfo p;
+        p.present = true;
+        p.why = "larger than 64 KiB";
+        return p;
+    }
+    return parse_pack_info(std::string(f.begin(), f.end()));
+}
+
 void scan(Pack& pk) {
     std::call_once(pk.scanned, [&pk] {
         size_t png = 0, dds = 0, other = 0;
@@ -101,9 +119,15 @@ void scan(Pack& pk) {
             return;
         }
         const bool sub = scan_dir(pk, pk.dir + "/3d", k3d, png, dds, other);
+        pk.info = read_info(pk.dir);
         LOG("[hd2d] %dx pack %s: %zu replacements (%zu PNG, %zu DDS; %zu other files ignored); 3d folder (world "
             "textures): %s", pk.scale, pk.dir.c_str(), pk.files.size(), png, dds, other,
             sub ? (std::to_string(pk.files3d) + " of them").c_str() : "none");
+        // (v0.5.2) the pack's tool commit and model, from its pack.json
+        LOG("[hd2d] %dx pack info: %s", pk.scale, describe(pk.info).c_str());
+        if (pk.info.valid && pk.info.scale && pk.info.scale != pk.scale)
+            LOG("[hd2d] %dx pack: its pack.json says %dx (used as the %dx pack, the folder it is in)", pk.scale,
+                pk.info.scale, pk.scale);
     });
 }
 
@@ -552,6 +576,7 @@ void set_hd2d(int scale) {
     log_flush();
 }
 int hd2d_pack_files(int scale) { return int(scanned(scale == 4 ? 4 : 2).files.size()); }
+bool hd2d_pack_older(int scale) { return scanned(scale == 4 ? 4 : 2).info.older(); }
 std::string hd2d_status() { return gfxdk::hd2d::status(); }
 // (v0.5.0 trial) HD world textures (the packs' 3d subfolders), apart from the 2D art: 0 off, 2 or 4; live, every
 // texture is checked again (a world texture on screen goes to the new pack's image, or back to the original)

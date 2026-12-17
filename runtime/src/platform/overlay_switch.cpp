@@ -438,12 +438,18 @@ void tab_picture() {
                 hostui::post([sc = q.scale] { hostui::set(kKeyHd2d, sc == 4 ? "4" : sc == 2 ? "2" : "0"); });
             }
         }
-        if (files2 > 0 || files4 > 0)
+        // (v0.5.2) a pack made by an older setup (pack.json) is still used; the help line asks for setup again. No pack:
+        // the line names setup's HD textures step (setup.bat -HdOnly)
+        const bool older = (files2 > 0 && gfxsw::hd2d_pack_older(2)) || (files4 > 0 && gfxsw::hd2d_pack_older(4));
+        if ((files2 > 0 || files4 > 0) && older)
+            help("Sharper HUD, menus, map and text. This pack was made by an older setup: run setup.bat -HdOnly on your "
+                 "PC again and copy the pack over.");
+        else if (files2 > 0 || files4 > 0)
             help("Sharper HUD, menus, map and text: the upscaled pictures in switch/wwhd/hd2d on the SD card replace the "
                  "game's own as they are loaded.");
         else
-            help("Needs an HD 2D art pack in switch/wwhd/hd2d/2x or 4x on the SD card (none found). Packs are not "
-                 "included: a future update's setup can make one from your own game files.");
+            help("No pack on the SD card (switch/wwhd/hd2d/2x). Make one on your PC from your own game files with "
+                 "setup.bat -HdOnly, then copy it over.");
     }
     {
         // (v0.5.0 trial) HD world textures: upscaled 3D world textures (ground, buildings, characters, props) from the

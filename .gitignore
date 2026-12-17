@@ -57,6 +57,10 @@ headstart.bin
 # local working files (patches, drafts, prebuilt zips)
 /docs/Claude outputs/
 
+# setup's HD textures step (tools/hdpack): code only; its work folder, tools and the pack are under build/
+/tools/hdpack/**/*.png
+/tools/hdpack/**/*.csv
+
 # HD art upscaling: the tooling lives in a private repo, its work folder outside this one (..\upscale\).
 # Never in git, in case anything lands here: the folder, texture dumps, upscaled images, models, packs,
 # review pages, and the game's own texture and archive formats.
