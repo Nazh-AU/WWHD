@@ -718,6 +718,25 @@ bool button_glyphs::guide_shift(uint32_t pane, float& right, float& down) {
         return false;
     const int i = pane == g_guide_all[0].load(std::memory_order_relaxed) ? 0 : 1;
     right = kGuideRight, down = kGuideDown - (g_guide_three[i].load(std::memory_order_relaxed) ? kGuideLiftThree : 0);
+    // Round 8 (the owner: "while dragging bait from the Bait Bag, the A / B prompts move up"; also the prompts "flicker from
+    // their old top position down to the bottom" as the menu opens): the guide's own slides move N_All_00 up by 128
+    // units as a drag starts (out) and back as it ends or the menu opens (in): ZeldaSW2 17 Dec r8j_session.log, its drawn
+    // top y 569 at rest, 517 / 465 / 441 into a drag, 493 / 545 / 569 after. At the game's top right the slide leaves the
+    // screen at the top; at the bottom it crossed the page. The slide is mirrored there: the same distance down, off the
+    // screen's bottom. Its rest is the lowest translation it holds for 10 calculations (the layout's own).
+    static float rest[2] = {NAN, NAN}, seen[2] = {NAN, NAN};
+    static int still[2] = {};
+    const float ty = float(ldf32(pane + 0x20));
+    if (ty == seen[i]) {
+        // (the lowest place it holds: a long drag holds it slid out, 128 up)
+        if (++still[i] >= 10 && (std::isnan(rest[i]) || ty < rest[i])) {
+            rest[i] = ty;
+            if (mods::dpad_items_log_on()) LOG("[dpad-items] the guide %d's rest: translation y %.1f", i, ty);
+        }
+    } else {
+        seen[i] = ty, still[i] = 0;
+    }
+    if (!std::isnan(rest[i])) down += 2 * (ty - rest[i]);
     return true;
 }
 
