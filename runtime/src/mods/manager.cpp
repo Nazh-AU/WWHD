@@ -106,9 +106,9 @@ const Entry catalogue[] = {
      "works where it works by hand. Conduct by hand closes the list.",
      "WWHD_MOD_QUICK_SONGS", quick_songs, set_quick_songs, false, true},
     {"dpad-items", "D-pad items", "Controls",  // (this fork, 2026-12-17) dpad_items.cpp
-     "D-pad left, right and down hold items on foot, as X, Y and R do. On the Items screen, hold L and press the "
-     "direction to put the item under the cursor there. Up is still the Wind Waker, and on the boat the d-pad works as "
-     "in the game.",
+     "D-pad left, right and down hold items on foot, as X, Y and R do. On the Items screen, hold L and press a "
+     "direction (also inside a bag), or drag an item onto a d-pad box. An item is on one button at a time. Up is still "
+     "the Wind Waker, and on the boat the d-pad works as in the game.",
      "WWHD_MOD_DPAD_ITEMS", dpad_items, set_dpad_items, false, true},
     {"aim-controls", "Aim with ZR", "Controls",  // (this fork, 2026-12-17) aim_controls.cpp
      "While you aim the bow, boomerang, hookshot or grappling hook, ZR fires it as its own button does, L switches the "
