@@ -580,6 +580,11 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
                  guest(drag_cell, 0x100) ? ld32(drag_cell + 0xF4) & 0xFF : 0xFFu, anticipate);
         if (last != line) last = line, LOG("[dpad-items] diag drag: %s", line);
     }
+    // The Float and Switch pictures are kept in use (an invisible draw: alpha 0, which ImGui skips) while the boxes show:
+    // the overlay makes a picture's texture at its first use and retires it when unused (overlay/guest_hud.cpp frame()),
+    // and a drag's first Float never showed (ZeldaSW2 17 Dec: r8d g1.png, r8f b3.png; the next drags' did, b4.png)
+    for (const hud::Handle keep : {g_art.float_w.pic, g_art.glow.pic})
+        if (keep) o.picture(keep, rbox.x, rbox.y, 1, 1, 0);
     struct Flying { float x, y, w; uint8_t item; };
     std::vector<Flying> flights;  // drawn last, over every box
     for (int i = 0; i < kDirs; i++) {
@@ -670,7 +675,11 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
     // 0.74 of its alpha (0.58 / 0.78; with its full alpha our opaque parts went to 0.21: i0.png, the label 134 -> 28)
     constexpr float kMaskShade = 0.74f;
     float shade = fresh(item_mask) ? std::clamp(item_mask.fade * item_mask.own * kMaskShade, 0.f, 1.f) : 0.f;
-    (void)bag_mask;
+    // In a bag the page's shade (P_BagItemMask_00, alpha 200: r8f_session.log 1513-1519) lies under the strip, which the
+    // game dims a little itself: the Y box 0.73 of its light, ours 0.81 (their see-through over the darker paper only),
+    // ZeldaSW2 17 Dec b1.png against q1.png. 0.10 more at the mask's full alpha: 0.13 of it (0.10 / 0.78)
+    constexpr float kBagShade = 0.13f;
+    if (fresh(bag_mask)) shade = std::max(shade, std::clamp(bag_mask.fade * bag_mask.own * kBagShade, 0.f, 1.f));
     if (shade > 0) {
         const float k = 1.f - shade;
         auto darken = [k](uint32_t rgba) {

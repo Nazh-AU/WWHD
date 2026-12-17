@@ -689,6 +689,15 @@ void button_glyphs::calculate_parts(Cpu* c, PpcFunc calculate) {
         // the sea chart's X shown (bit 2; bits 0..3 A, B, X, Y as face_group): only then the lift. Round 8 (the owner): during
         // a drag the guide shows other buttons than A and B (not X), and "anything but A and B" lifted the prompts 63 units
         const bool three = (ld8(parts + 0xDD) & 0x04) != 0;
+        if (mods::dpad_items_log_on()) {  // (diagnostics, round 8: the prompts lifted during a drag in a bag)
+            static uint32_t last[2] = {0xFFFFFFFF, 0xFFFFFFFF};
+            const uint32_t now = uint32_t(ld8(parts + 0xDD)) | (down ? 0x100u : 0) | (all ? 0x200u : 0);
+            if (last[i] != now) {
+                last[i] = now;
+                LOG("[dpad-items] diag guide %d: buttons %02X, down %d, N_All_00 %08X (t %.1f, %.1f)", i, ld8(parts + 0xDD), down,
+                    all, all ? double(ldf32(all + 0x2C)) : 0.0, all ? double(ldf32(all + 0x30)) : 0.0);
+            }
+        }
         if (g_guide_three[i].exchange(three, std::memory_order_relaxed) != three && want) st8(want + 0x44, ld8(want + 0x44) | 0x10);
         const uint32_t was = g_guide_all[i].exchange(want, std::memory_order_relaxed);
         if (was != want) {  // its matrix again, with the move or without it once more
