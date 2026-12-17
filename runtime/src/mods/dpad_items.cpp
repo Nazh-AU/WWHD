@@ -1210,6 +1210,12 @@ bool dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
     if (n[0] == 'W' && n[2] == 'Y' && !std::strncmp(n, "W_YDropSlideFloat_00", 24)) return record(g_yfloat, false), false;
     if (n[0] == 'L' && n[2] == 'A' && !std::strncmp(n, "L_Arrow_00", 24) && ldf32(pane + 0x3C) == 168.f) {
         g_arrow_part.store(pane, std::memory_order_relaxed);
+        if (log_on()) {  // (diagnostics, round 10) the box's first frame after an absence, and whether it is moved
+            static uint64_t last = 0;
+            const uint64_t now = g_pass.load(std::memory_order_relaxed);
+            if (now > last + 2) LOG("[dpad-items] diag arrow box shown: bow aim %d, alpha %u", aim_l_prompt(), ld8(pane + 0x45));
+            last = now;
+        }
         record(g_arrow_box, false);
         return false;
     }
