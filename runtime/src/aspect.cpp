@@ -895,7 +895,7 @@ extern "C" void hook_0282D9C0(Cpu* c) {
     const uint32_t group=ld8(emitter+0x262);
     if (group<7 || group>10) { f_0282D9C0_orig(c); return; }
     const float x=ldf32(emitter+0x22c), y=ldf32(emitter+0x230);
-    float dx=0,dy=0,fade=1.f;
+    float dx=0,dy=0,fade=1.f,box=1.f;
     {
         std::lock_guard<std::mutex> lock(particle_mu);
         const auto key=particle_key(x,y);
@@ -913,6 +913,17 @@ extern "C" void hook_0282D9C0(Cpu* c) {
                 const auto offset=particle_pane_offset(source.pane);
                 dx=offset.first-source.dx;
                 dy=source.dy-offset.second;
+                // (dpad-items round 10) the bow's arrow box moved and made smaller: the flames at its picture's live
+                // place (the matrix's translation, as f_02704D2C reads it; particles have y down) and scale
+                if (mods::dpad_items_arrow_pane(source.pane,box)) {
+                    dx=float(ldf32(source.pane+aspect::kPaneGlobal+12))-x;
+                    dy=-float(ldf32(source.pane+aspect::kPaneGlobal+28))-y;
+                    static uint32_t logged=0;
+                    if (logged!=emitter && getenv("WWHD_DPAD_ITEMS_LOG")) {
+                        logged=emitter;
+                        LOG("[dpad-items] diag the arrow box's emitter %08X at %.1f/%.1f drawn %.1f/%.1f further, at scale %.2f",emitter,x,y,dx,dy,box);
+                    }
+                }
             }
         }
     }
@@ -926,11 +937,21 @@ extern "C" void hook_0282D9C0(Cpu* c) {
         if(fade<1.f)st8(emitter+0x247,alpha);
     };
     float kx,ky; aspect::factors(aspect::game(),kx,ky);
-    if (kx==1 && ky==1 && dx==0 && dy==0) { draw(); return; }
+    if (kx==1 && ky==1 && dx==0 && dy==0 && box==1) { draw(); return; }
     uint32_t saved[8];
     for (unsigned i=0;i<8;++i) saved[i]=ld32(projection+4*i);
     stf32(projection+12,float(ldf32(projection+12))+float(ldf32(projection))*dx);
     stf32(projection+28,float(ldf32(projection+28))+float(ldf32(projection+20))*dy);
+    if (box!=1) {  // (after the shift, which uses the unscaled rows) scaled about the emitter's centre: p' = P + box * (p - P), so the rows' x, y, z parts times box
+        const float z=ldf32(emitter+0x234);
+        for (unsigned r=0;r<2;++r) {
+            const uint32_t row=projection+16*r;
+            float t=ldf32(row+12);
+            t+=(1-box)*(float(ldf32(row))*x+float(ldf32(row+4))*y+float(ldf32(row+8))*z);
+            stf32(row+12,t);
+            for (unsigned i=0;i<3;++i) stf32(row+4*i,float(ldf32(row+4*i))*box);
+        }
+    }
     for (unsigned i=0;i<4;++i) {
         stf32(projection+4*i,float(ldf32(projection+4*i))/kx);
         stf32(projection+16+4*i,float(ldf32(projection+16+4*i))/ky);

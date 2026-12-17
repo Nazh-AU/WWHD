@@ -250,6 +250,8 @@ void set_dpad_items_l_line(float dx, float dy);  // (debug server "aiml DX DY") 
 void set_dpad_items_arrow(float dx, float dy);   // (debug server "aima DX DY") the bow's arrow box moved (layout units)
 // (aspect.cpp hook_028766CC) a pane drawn smaller for the calculation: the bow's arrow box while aimed (Round 9)
 bool dpad_items_hud_scale(uint32_t pane, float& scale);
+// (aspect.cpp, a HUD particle's draw) a picture in the bow's arrow box: true, and the box's scale against the layout's
+bool dpad_items_arrow_pane(uint32_t pane, float& scale);
 bool aim_l_prompt();  // (aim_controls.cpp) the bow is aimed now: its L line ("Switch Arrow") shows
 bool dpad_items_blue_root(uint32_t root);    // (hook_02874D54) a grid cell whose highlight is for a d-pad item
 uint32_t item_root(uint32_t obj);            // an hdMenuItem_c's root pane

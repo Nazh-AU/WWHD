@@ -1549,6 +1549,9 @@ std::atomic<float> g_arrow_dx{0}, g_arrow_dy{0};  // (debug server "aima DX DY")
 // from its drawn matrix (round 10, ZeldaSW2 17 Dec fr_boat.png: with the box moved all along they still came at the
 // game's spot). The layout's own values are kept per part and put back when Aim with ZR is off. Main_00 animates
 // neither (its animations: CounterPos, MagicPos, Visible, HeartPos, HeartBig, SwimTimePos).
+// (The flames still came at the game's spot: the game reads P_Arrow_00's place once, at screen setup; see
+// dpad_items_arrow_pane below.)
+float g_arrow_base_sx = 1;  // the part's own scale (written once, game thread)
 bool dpad_items_hud_scale(uint32_t pane, float&) {
     if (!pane || pane != g_arrow_part.load(std::memory_order_relaxed)) return false;
     static uint32_t base_pane = 0;
@@ -1556,6 +1559,7 @@ bool dpad_items_hud_scale(uint32_t pane, float&) {
     if (pane != base_pane) {
         base_pane = pane;
         bx = float(ldf32(pane + 0x1C)), by = float(ldf32(pane + 0x20)), bsx = float(ldf32(pane + 0x34)), bsy = float(ldf32(pane + 0x38));
+        g_arrow_base_sx = bsx;
         if (log_on()) LOG("[dpad-items] the bow's arrow box: layout place (%.1f, %.1f), scale %.2f", bx, by, bsx);
     }
     const bool on = g_on.load(std::memory_order_relaxed) && aim_controls();
@@ -1567,6 +1571,18 @@ bool dpad_items_hud_scale(uint32_t pane, float&) {
         st8(pane + 0x44, ld8(pane + 0x44) | 0x10);
     }
     return false;
+}
+// Round 10: the fire, ice and light arrows' flames. The game reads P_Arrow_00's place once, when the HUD is set up,
+// and creates the flames there at each aim (ZeldaSW2 17 Dec r10flame.log: "P_Arrow_00<L_Arrow_00 at 382.0/300.0" at
+// frame 1828, the load; "HUD emitter ... id 02E1 group 7 at 382.0/300.0 (pane P_Arrow_00)" at frame 5857, the re-aim;
+// foot_flame.png: the flames beside "Switch Arrow"). P_Arrow_01's place is read live during the roll (508.0/315.0,
+// moved). For an emitter tied to a picture in the box, aspect.cpp hook_0282D9C0 draws it at the picture's live place
+// (its matrix) at the box's scale; one already there moves by nothing.
+bool dpad_items_arrow_pane(uint32_t pane, float& scale) {
+    const uint32_t part = g_arrow_part.load(std::memory_order_relaxed);
+    if (!pane || !part || ld32(pane + 0x0C) != part || g_arrow_base_sx == 0) return false;
+    scale = float(ldf32(part + 0x34)) / g_arrow_base_sx;
+    return true;
 }
 bool dpad_items_hud_shift(uint32_t pane, float& right, float& down) {
     if (dpad_items_strip_shift(pane, right, down)) return true;
