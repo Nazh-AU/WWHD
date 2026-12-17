@@ -1551,7 +1551,7 @@ std::atomic<float> g_arrow_dx{0}, g_arrow_dy{0};  // (debug server "aima DX DY")
 // neither (its animations: CounterPos, MagicPos, Visible, HeartPos, HeartBig, SwimTimePos).
 // (The flames still came at the game's spot: the game reads P_Arrow_00's place once, at screen setup; see
 // dpad_items_arrow_pane below.)
-float g_arrow_base_sx = 1;  // the part's own scale (written once, game thread)
+float g_arrow_base_x = 0, g_arrow_base_y = 0, g_arrow_base_sx = 1;  // the part's own place and scale (written once, game thread)
 bool dpad_items_hud_scale(uint32_t pane, float&) {
     if (!pane || pane != g_arrow_part.load(std::memory_order_relaxed)) return false;
     static uint32_t base_pane = 0;
@@ -1559,7 +1559,7 @@ bool dpad_items_hud_scale(uint32_t pane, float&) {
     if (pane != base_pane) {
         base_pane = pane;
         bx = float(ldf32(pane + 0x1C)), by = float(ldf32(pane + 0x20)), bsx = float(ldf32(pane + 0x34)), bsy = float(ldf32(pane + 0x38));
-        g_arrow_base_sx = bsx;
+        g_arrow_base_x = bx, g_arrow_base_y = by, g_arrow_base_sx = bsx;
         if (log_on()) LOG("[dpad-items] the bow's arrow box: layout place (%.1f, %.1f), scale %.2f", bx, by, bsx);
     }
     const bool on = g_on.load(std::memory_order_relaxed) && aim_controls();
@@ -1576,11 +1576,15 @@ bool dpad_items_hud_scale(uint32_t pane, float&) {
 // and creates the flames there at each aim (ZeldaSW2 17 Dec r10flame.log: "P_Arrow_00<L_Arrow_00 at 382.0/300.0" at
 // frame 1828, the load; "HUD emitter ... id 02E1 group 7 at 382.0/300.0 (pane P_Arrow_00)" at frame 5857, the re-aim;
 // foot_flame.png: the flames beside "Switch Arrow"). P_Arrow_01's place is read live during the roll (508.0/315.0,
-// moved). For an emitter tied to a picture in the box, aspect.cpp hook_0282D9C0 draws it at the picture's live place
-// (its matrix) at the box's scale; one already there moves by nothing.
-bool dpad_items_arrow_pane(uint32_t pane, float& scale) {
+// moved). So aspect.cpp notes, for each place read from a picture in the box, whether the box was moved then, and
+// draws an emitter placed from an unmoved read where the moved box puts that point (live + scale x (place - layout's)),
+// at the box's scale. Not the picture's live place: P_Arrow_00 slides 40 left with each change (ArrowChange), and the
+// flames went there, 30 units left of the box (r10flame3.log: "P_Arrow_00 live 478.0/315.0" at the re-aim).
+bool dpad_items_arrow_part(uint32_t pane, float& gx, float& gy, float& mx, float& my, float& scale) {
     const uint32_t part = g_arrow_part.load(std::memory_order_relaxed);
     if (!pane || !part || ld32(pane + 0x0C) != part || g_arrow_base_sx == 0) return false;
+    gx = float(ldf32(part + 0x48 + 12)), gy = float(ldf32(part + 0x48 + 28));
+    mx = float(ldf32(part + 0x1C)) - g_arrow_base_x, my = float(ldf32(part + 0x20)) - g_arrow_base_y;
     scale = float(ldf32(part + 0x34)) / g_arrow_base_sx;
     return true;
 }

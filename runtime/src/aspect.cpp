@@ -819,6 +819,8 @@ bool particle_pane_follows_aspect(uint32_t pane) {
 std::mutex particle_mu;
 constexpr size_t kMaxParticlePanes=16384;
 std::unordered_map<uint64_t, ParticlePane> particle_panes;
+// (dpad-items round 10) places read from the bow's arrow box's pictures: true when read with the box unmoved
+std::unordered_map<uint64_t,bool> arrow_reads;
 struct ParticleBinding { uint64_t position; ParticlePane source; };
 std::unordered_map<uint32_t,ParticleBinding> particle_bindings;
 uint64_t particle_key(float x, float y) {
@@ -832,18 +834,13 @@ extern "C" void f_02704D2C_orig(Cpu*);
 extern "C" void hook_02704D2C(Cpu* c) {
     const uint32_t out=c->r[3], pane=c->r[4];
     f_02704D2C_orig(c);
-    if (pane && getenv("WWHD_DPAD_ITEMS_LOG")) {  // (dpad-items round 10, diagnostics) the arrow box's flames
-        std::string chain;
-        bool arrow=false;
-        for (uint32_t p=pane,d=0; p && d<4; p=ld32(p+aspect::kPaneParent),++d) {
-            const std::string n(aspect::name_of(p));
-            arrow |= n.find("Arrow")!=std::string::npos;
-            chain += n + "<";
+    if (pane) {  // (dpad-items round 10) a place read from a picture in the bow's arrow box: was the box moved then?
+        float gx,gy,mx,my,scale;
+        if (mods::dpad_items_arrow_part(pane,gx,gy,mx,my,scale)) {
+            const float x=ldf32(out), y=ldf32(out+4);
+            std::lock_guard<std::mutex> lock(particle_mu);
+            if (arrow_reads.size()<64 || arrow_reads.count(particle_key(x,-y))) arrow_reads[particle_key(x,-y)]=(mx==0 && my==0 && scale==1);
         }
-        static std::string last;
-        char line[256];
-        snprintf(line,sizeof line,"%s at %.1f/%.1f (aspect follows %d)",chain.c_str(),ldf32(out),ldf32(out+4),particle_pane_follows_aspect(pane));
-        if (arrow && last!=line) { last=line; LOG("[dpad-items] diag pane position %s, frame %llu",line,(unsigned long long)aspect::game_frame()); }
     }
     if (!pane || !particle_pane_follows_aspect(pane)) return;
     const float x=ldf32(out), y=ldf32(out+4);
@@ -873,12 +870,8 @@ extern "C" void hook_025A847C(Cpu* c) {
         const auto it=particle_panes.find(key);
         if(it!=particle_panes.end()) { source=it->second;found=true; }
     }
-    const uint32_t id=c->r[5];
     f_025A847C_orig(c);
     const uint32_t emitter=c->r[3];
-    if (getenv("WWHD_DPAD_ITEMS_LOG") && group>=7 && group<=10 && position && ldf32(position)>200 && ldf32(position+4)>150)
-        LOG("[dpad-items] diag HUD emitter %08X id %04X group %u at %.1f/%.1f (pane %s), frame %llu",emitter,id,group,ldf32(position),
-            ldf32(position+4),found?source.name.c_str():"-",(unsigned long long)aspect::game_frame());
     if(!emitter)return;
     std::lock_guard<std::mutex> lock(particle_mu);
     particle_bindings.erase(emitter);
@@ -913,21 +906,25 @@ extern "C" void hook_0282D9C0(Cpu* c) {
                 const auto offset=particle_pane_offset(source.pane);
                 dx=offset.first-source.dx;
                 dy=source.dy-offset.second;
-                // (dpad-items round 10) the bow's arrow box moved and made smaller: the flames at its picture's live
-                // place (the matrix's translation, as f_02704D2C reads it; particles have y down) and scale
-                if (mods::dpad_items_arrow_pane(source.pane,box)) {
-                    dx=float(ldf32(source.pane+aspect::kPaneGlobal+12))-x;
-                    dy=-float(ldf32(source.pane+aspect::kPaneGlobal+28))-y;
+                // (dpad-items round 10) the bow's arrow box moved and made smaller: an emitter placed from a place read
+                // while the box was unmoved goes where the moved box puts that point (particles have y down); every
+                // emitter of the box at its scale
+                float gx,gy,mx,my;
+                if (mods::dpad_items_arrow_part(source.pane,gx,gy,mx,my,box)) {
+                    const auto read=arrow_reads.find(bound->second.position);
+                    if (read!=arrow_reads.end() && read->second) {
+                        const float bx=gx-mx, by=gy-my;  // the box's unmoved place
+                        const float tx=gx+box*(x-bx), ty=gy+box*(-y-by);
+                        dx=tx-x, dy=-ty-y;
+                    }
+                    else dx=dy=0;
                     static std::string logged;
                     static int lines=0;
-                    if (lines<60 && getenv("WWHD_DPAD_ITEMS_LOG")) {
+                    if (lines<40 && getenv("WWHD_DPAD_ITEMS_LOG")) {
                         char line[200];
-                        snprintf(line,sizeof line,"emitter %08X at %.1f/%.1f/%.1f, pane %s live %.1f/%.1f, drawn %.1f/%.1f further, at scale %.2f",
-                                 emitter,x,y,float(ldf32(emitter+0x234)),source.name.c_str(),float(ldf32(source.pane+aspect::kPaneGlobal+12)),
-                                 float(ldf32(source.pane+aspect::kPaneGlobal+28)),dx,dy,box);
-                        if (logged!=line) logged=line,lines++,LOG("[dpad-items] diag the arrow box's %s, frame %llu, proj %.4f %.4f %.4f %.4f / %.4f %.4f %.4f %.4f",line,
-                            (unsigned long long)aspect::game_frame(),float(ldf32(projection)),float(ldf32(projection+4)),float(ldf32(projection+8)),float(ldf32(projection+12)),
-                            float(ldf32(projection+16)),float(ldf32(projection+20)),float(ldf32(projection+24)),float(ldf32(projection+28)));
+                        snprintf(line,sizeof line,"emitter %08X at %.1f/%.1f from %s (read %s), drawn %.1f/%.1f further, at scale %.2f",emitter,x,y,
+                                 source.name.c_str(),read==arrow_reads.end()?"unknown":read->second?"unmoved":"moved",dx,dy,box);
+                        if (logged!=line) logged=line,lines++,LOG("[dpad-items] diag the arrow box's %s, frame %llu",line,(unsigned long long)aspect::game_frame());
                     }
                 }
             }
