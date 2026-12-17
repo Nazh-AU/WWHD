@@ -764,6 +764,7 @@ void publish(Out& o, uint32_t screen) {
 // its border, white as the HUD's words, right-aligned with the ZR word one row below it.
 std::atomic<int> g_l_word_state{0};  // 0 not read, 1 reading, 2 read, 3 failed
 std::string g_l_word;                // (written before the state turns 2)
+std::string g_fire_word;             // (round 10) ZR's "Fire" (T_ACT_Command_43, action 0x3D), with it
 const std::string& l_word() {
     int expected = 0;
     if (g_l_word_state.compare_exchange_strong(expected, 1))
@@ -773,6 +774,7 @@ const std::string& l_word() {
             if (game_layouts::file("CommandGuide_00_msbt", "CommandGuide_00.msbt", msbt, error)) {
                 const auto texts = msbt::texts(msbt);
                 if (const auto it = texts.find("T_ACT_Command_24"); it != texts.end() && !it->second.empty()) {
+                    if (const auto f = texts.find("T_ACT_Command_43"); f != texts.end()) g_fire_word = f->second;
                     g_l_word = it->second;
                     LOG("[dpad-items] the bow's L line: \"%s\" (CommandGuide_00.msbt T_ACT_Command_24)", g_l_word.c_str());
                     g_l_word_state.store(2);
@@ -787,6 +789,29 @@ const std::string& l_word() {
     return g_l_word_state.load() == 2 ? g_l_word : none;
 }
 std::atomic<float> g_l_dx{0}, g_l_dy{0};  // (debug server "aiml DX DY") the L line's place, tuned on the console
+// Round 10: the HUD writes ZR's word right-aligned at x 1230 (TV units; ZeldaSW2 17 Dec, the right edge of "Fire",
+// "Tirer" and "Disparar" in bow3.png, fr_boat.png, es_boat.png), so a long word reaches left over the arrow box beside
+// the plate ("Disparar" from 1137, the box's right edge at 1173.5). The word is measured once in the game's font at
+// the HUD's size for plate words, 25.7 (calculated: our "Switch Arrow" at 21.5 drew 121 units, bow_compare.png; the
+// game's own 145, bow_stock.png: 21.5 x 145 / 121 = 25.7), and the box goes that much further left, 4 units clear.
+constexpr float kZrWordRight = 1230, kPlateWordSize = 25.7f, kArrowBoxRight = 1173.5f;
+std::atomic<float> g_arrow_extra{-1};  // further left (units), -1 not measured yet
+void measure_zr_word(Cpu* c) {
+    if (g_arrow_extra.load(std::memory_order_relaxed) >= 0 || l_word().empty()) return;
+    if (g_fire_word.empty()) {
+        g_arrow_extra.store(0);
+        return;
+    }
+    namespace font = story_notebook::font;
+    const std::string text = font::kBold + font::kBlueEdge + g_fire_word;
+    g_look.ui = &story_notebook::game_ui();
+    g_look.load_glyphs(c, {text});
+    const float w = g_look.measure(font::plain_text(text), kPlateWordSize);
+    if (w <= 0) return;  // (glyphs not there yet: the next pass)
+    const float extra = std::max(0.f, kArrowBoxRight - (kZrWordRight - w - 4));
+    g_arrow_extra.store(extra);
+    LOG("[dpad-items] ZR's word \"%s\": %.1f units wide; the arrow box %.1f units further left", g_fire_word.c_str(), w, extra);
+}
 void l_line(Cpu* c, Out& o) {
     Seen plate, word;
     {
@@ -816,7 +841,7 @@ void l_line(Cpu* c, Out& o) {
     }
     const bool have_icon = fresh(icon) && icon.w > 0;
     if (have_icon) icon.w *= 68.f / 168.f;  // the arrow at rest in the part: 68 of its 168 units wide, as tall (TV units)
-    const float icon_left = have_icon ? icon.x - icon.w / 2 : plate.x - plate.w / 2 - 6 - 51;
+    const float icon_left = have_icon ? icon.x - icon.w / 2 : plate.x - plate.w / 2 - 6 - 51 - std::max(0.f, g_arrow_extra.load());
     const float icon_top = have_icon ? icon.y - icon.h / 2 : plate.y - 25;
     const float right = icon_left - 6 + g_l_dx.load(), top = icon_top + g_l_dy.load();
     const float left = right - pw, cy = top + ph / 2;
@@ -874,6 +899,7 @@ void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_pag
                  screen_mode::single_screen(), fresh(rbox), fresh(g_rbox[0]), fresh(g_rbox[1]), fresh(cross), show_menu, show_play);
         if (last != line) last = line, LOG("[dpad-items] diag draw: %s", line);
     }
+    measure_zr_word(c);
     if (!show_play && !show_menu && !show_l) {
         if (g_drawn) hud::store().drop(kOwner), g_drawn = false;
         return;
@@ -1523,7 +1549,8 @@ bool dpad_items_hud_scale(uint32_t pane, float&) {
         if (log_on()) LOG("[dpad-items] the bow's arrow box: layout place (%.1f, %.1f), scale %.2f", bx, by, bsx);
     }
     const bool on = g_on.load(std::memory_order_relaxed) && aim_controls();
-    const float x = on ? bx + kArrowRight + g_arrow_dx.load() : bx, y = on ? by + kArrowUp - g_arrow_dy.load() : by;
+    const float x = on ? bx + kArrowRight - std::max(0.f, g_arrow_extra.load()) + g_arrow_dx.load() : bx;
+    const float y = on ? by + kArrowUp - g_arrow_dy.load() : by;
     const float sx = on ? bsx * kArrowScale : bsx, sy = on ? bsy * kArrowScale : bsy;
     if (float(ldf32(pane + 0x1C)) != x || float(ldf32(pane + 0x20)) != y || float(ldf32(pane + 0x34)) != sx) {
         stf32(pane + 0x1C, x), stf32(pane + 0x20, y), stf32(pane + 0x34, sx), stf32(pane + 0x38, sy);
