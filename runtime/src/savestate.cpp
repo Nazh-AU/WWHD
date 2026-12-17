@@ -539,6 +539,7 @@ bool do_save_fast(int slot, const std::string& destination, std::function<void(b
     mods::item_ring_reset();
     mods::quick_songs_reset();
     mods::dpad_items_reset();
+    mods::aim_controls_reset();
     mods::touch_talk_reset();
     mods::steer_reset();
     std::string busy, why;
@@ -664,6 +665,7 @@ bool do_save_streaming(int slot, const std::string& destination, std::function<v
     mods::item_ring_reset();
     mods::quick_songs_reset();
     mods::dpad_items_reset();
+    mods::aim_controls_reset();
     mods::touch_talk_reset();
     mods::steer_reset();
     std::string busy, why;
@@ -791,6 +793,7 @@ bool do_load(const std::shared_ptr<Snapshot>& s) {
     mods::item_ring_reset();
     mods::quick_songs_reset();
     mods::dpad_items_reset();
+    mods::aim_controls_reset();
     mods::touch_talk_reset();
     mods::steer_reset();
     std::string busy, why;
@@ -1094,6 +1097,7 @@ bool capture_portable(Cpu* c, pstate::State& s, std::string& why) {
     mods::item_ring_reset();
     mods::quick_songs_reset();
     mods::dpad_items_reset();
+    mods::aim_controls_reset();
     mods::touch_talk_reset();
     mods::steer_reset();
     bool retry;
@@ -1179,6 +1183,7 @@ bool apply_portable(Cpu* c, const pstate::State& s, std::string& why, bool& retr
     mods::item_ring_reset();
     mods::quick_songs_reset();
     mods::dpad_items_reset();
+    mods::aim_controls_reset();
     mods::touch_talk_reset();
     mods::steer_reset();
     if (mod_stages::missing(s.stage)) { why = "it was made in a mod stage that no installed package makes"; retry = false; return false; }

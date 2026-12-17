@@ -488,9 +488,11 @@ extern "C" void hook_023DE7E8(Cpu* c) {
 }
 extern "C" void hook_023F32E4(Cpu* c) {
     const uint32_t link = c->r[3];
+    const int mode = mods::aim_controls_before_input(link);  // (this fork, 2026-12-18) Use items with R (aim_controls.cpp)
     f_023F32E4_orig(c);
+    mods::aim_controls_restore_input(mode);
     mods::dpad_items_after_input(c, link);  // (this fork, 2026-12-17) D-pad items (dpad_items.cpp); off: returns at once
-    mods::aim_controls_after_input(c, link);  // (this fork, 2026-12-17) Aim with ZR, put away with B (aim_controls.cpp)
+    mods::aim_controls_after_input(c, link);  // (this fork, 2026-12-18) Use items with R
     if (mods::quick_use()) mods::after_input(c, link);
 }
 // Observation only: the existing native branch still owns the actual throw and actor writes.
@@ -529,6 +531,6 @@ extern "C" void site_023EC184(Cpu* c) { mods::release_predicate(c, 0x25, 0); }
 extern "C" void site_023EB548(Cpu* c) {
     mods::dpad_items_boomerang_release(c);  // (this fork) D-pad items: the release of our direction, our item only
     mods::boomerang_release(c);
-    mods::aim_controls_boomerang_release(c);  // (this fork) Aim with ZR: ZR let go throws, after quick use's clear
+    mods::aim_controls_boomerang_release(c);  // (this fork) Use items with R: R let go throws, after quick use's clear
 }
 extern "C" void site_023EB614(Cpu* c) { mods::boomerang_held(c); }

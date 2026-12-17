@@ -110,10 +110,10 @@ const Entry catalogue[] = {
      "direction (also inside a bag), or drag an item onto a d-pad box. An item is on one button at a time. Up is still "
      "the Wind Waker, and on the boat the d-pad works as in the game.",
      "WWHD_MOD_DPAD_ITEMS", dpad_items, set_dpad_items, false, true},
-    {"aim-controls", "Aim with ZR", "Controls",  // (this fork, 2026-12-17) aim_controls.cpp
-     "While you aim the bow, boomerang, hookshot or grappling hook, ZR fires it as its own button does, L switches the "
-     "bow's arrows, and B puts the item away instead of drawing the sword (A still puts it away too). In mid-air and "
-     "on the grappling rope B works as in the game.",
+    {"aim-controls", "Use items with R", "Controls",  // (this fork, 2026-12-18) aim_controls.cpp (its setting keeps the old name)
+     "R uses the item you have out: it fires, throws or swings it, and throws a held bomb. ZR keeps the game's second "
+     "job (switching arrows, the shield, setting a bomb down). B puts the item away. With an item out, R is not the "
+     "button of the item set to it: press B first. Off: the game's own controls.",
      "WWHD_MOD_AIM_CONTROLS", aim_controls, set_aim_controls, false, true},
     {"soft-chest-light", "Soft chest light", "Gameplay",  // (this fork, 2026-12-09) soft_chest_light.cpp
      "The light when a big chest opens is dimmer, wider and softer, and the scene darkens less; the sparkles carry the moment. Off shows the game's bright shaft.",

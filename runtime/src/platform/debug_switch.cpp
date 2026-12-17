@@ -548,21 +548,11 @@ debugsrv::Reply dpadstrip_cmd(const debugsrv::Args& a) {
     mods::set_dpad_items_strip_down(u);
     return debugsrv::ok("dpadstrip: the Y / X / R strip " + std::to_string(u) + " units lower");
 }
-debugsrv::Reply aiml_cmd(const debugsrv::Args& a) {
-    const float dx = a.size() > 0 ? float(atof(a[0].c_str())) : 0.f, dy = a.size() > 1 ? float(atof(a[1].c_str())) : 0.f;
-    mods::set_dpad_items_l_line(dx, dy);
-    return debugsrv::ok("aiml: the bow's L line moved by " + std::to_string(dx) + ", " + std::to_string(dy));
-}
-// (Round 9) the bow's arrow box nudged (layout units) and Aim with ZR off / on for a look at the game's own bow HUD
-debugsrv::Reply aima_cmd(const debugsrv::Args& a) {
-    const float dx = a.size() > 0 ? float(atof(a[0].c_str())) : 0.f, dy = a.size() > 1 ? float(atof(a[1].c_str())) : 0.f;
-    mods::set_dpad_items_arrow(dx, dy);
-    return debugsrv::ok("aima: the bow's arrow box moved by " + std::to_string(dx) + ", " + std::to_string(dy));
-}
+// Use items with R off / on, for a look at the game's own controls and HUD
 debugsrv::Reply aimon_cmd(const debugsrv::Args& a) {
     const bool on = a.empty() || a[0] != "0";
     mods::set_aim_controls(on);
-    return debugsrv::ok(on ? "aimon: Aim with ZR on (not saved)" : "aimon: Aim with ZR off (not saved)");
+    return debugsrv::ok(on ? "aimon: Use items with R on (not saved)" : "aimon: Use items with R off (not saved)");
 }
 debugsrv::Reply touch_cmd(const debugsrv::Args& a) {
     if (!a.empty() && a[0] == "up") {
@@ -826,9 +816,7 @@ void start() {
     debugsrv::add_command("dpadsmooth", "dpadsmooth 0|1         (D-pad items) X / Y / R flights: 1 drawn as the d-pad's, 0 the game's own",
                           dpadsmooth_cmd);
     debugsrv::add_command("dpadstrip", "dpadstrip U            (D-pad items) the Items screen's Y / X / R strip U units lower (17; not saved)", dpadstrip_cmd);
-    debugsrv::add_command("aima", "aima DX DY             (D-pad items) the bow's arrow box moved by DX, DY units (not saved)", aima_cmd);
-    debugsrv::add_command("aimon", "aimon 0|1              (Aim with ZR) the mod off / on for a comparison (not saved)", aimon_cmd);
-    debugsrv::add_command("aiml", "aiml DX DY             (D-pad items) the bow's L line moved by DX, DY units (not saved)", aiml_cmd);
+    debugsrv::add_command("aimon", "aimon 0|1              (Use items with R) the mod off / on for a comparison (not saved)", aimon_cmd);
     debugsrv::add_command("touch", "touch X Y [MS] | up    (test) a finger on the touch screen at X, Y (1280 x 720 pixels) for MS ms", touch_cmd);
     debugsrv::add_command("drag", "drag X0 Y0 X1 Y1 [MOVE [HOLD [END]]]  (test) a finger dragged across the touch screen (pixels, ms)", drag_cmd);
     debugsrv::add_command("rsync", "rsync [0|1|2] | add NAME | del NAME  the shadow fence live: off, every stage, the stage list (not saved)", rsync_cmd);

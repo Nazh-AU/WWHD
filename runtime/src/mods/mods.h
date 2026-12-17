@@ -246,29 +246,23 @@ void set_dpad_items_slow(int ms);            // (debug server "dpadslow MS") a p
 void set_dpad_items_smooth(bool on);         // (debug server "dpadsmooth 0|1") the X / Y / R flights drawn as ours
 bool dpad_items_hide_pane(uint32_t pane);    // (aspect.cpp Pane::Draw) the game's floating icon during our flight
 void set_dpad_items_strip_down(float units);  // (debug server "dpadstrip U") the X / Y / R strip's move down (layout units)
-void set_dpad_items_l_line(float dx, float dy);  // (debug server "aiml DX DY") the bow's L line moved (TV units)
-void set_dpad_items_arrow(float dx, float dy);   // (debug server "aima DX DY") the bow's arrow box moved (layout units)
-// (aspect.cpp hook_028766CC) a pane drawn smaller for the calculation: the bow's arrow box while aimed (Round 9)
-bool dpad_items_hud_scale(uint32_t pane, float& scale);
-// (aspect.cpp, HUD particles) a picture in the bow's arrow box: true, the box's live place (its matrix, layout units,
-// y up), its move from the layout's place and its scale against the layout's
-bool dpad_items_arrow_part(uint32_t pane, float& gx, float& gy, float& mx, float& my, float& scale);
-bool aim_l_prompt();  // (aim_controls.cpp) the bow is aimed now: its L line ("Switch Arrow") shows
 bool dpad_items_blue_root(uint32_t root);    // (hook_02874D54) a grid cell whose highlight is for a d-pad item
 uint32_t item_root(uint32_t obj);            // an hdMenuItem_c's root pane
 bool key_on_dpad(uint8_t key);
 void note_blue(uint32_t root, bool blue);
-// ---- (this fork, 2026-12-17) Aim with ZR, put away with B (aim_controls.cpp): while Link aims an item, ZR fires it as
-// its own button does, L switches the bow's arrows, and B puts it away (as A "Back"). On by default (the owner, 17 Dec).
+// ---- (this fork, 2026-12-18) Use items with R (aim_controls.cpp; rules in aim_rules.h): while an item is out R uses it,
+// ZR keeps the game's second job (arrows, shield, setting a bomb down) and B puts it away. On by default (AGENTS.md).
 bool aim_controls();
 void set_aim_controls(bool on);
-void aim_controls_pad(const input::PadState& p);       // pad_play_rules, before the play rules take L out (arrows)
-void aim_controls_after_input(Cpu* c, uint32_t link);  // setStickData (quick_use.cpp's hook), after D-pad items
+void aim_controls_pad(input::PadState& p);             // pad_play_rules: R as A (cannon, salvage arm, Picto Box)
+int aim_controls_before_input(uint32_t link);          // around setStickData (quick_use.cpp's hook): R let through
+void aim_controls_restore_input(int mode);
+void aim_controls_after_input(Cpu* c, uint32_t link);  // setStickData, after D-pad items
 void aim_controls_boomerang_release(Cpu* c);           // site 023EB548 (quick_use.cpp's), last
-uint32_t g_b_back_link();                              // hook_023EACD4: Link, when B asked for the put-away this step
-void aim_b_back_done(bool put_away);
-void aim_hud_after_arrow(uint32_t link);               // hook_023EB208: on the boat, ZR's word "Fire" (round 10)
-void aim_hud_after_check(uint32_t link);               // hook_023EACD4, still aiming: only "B Back" on the HUD
+void aim_controls_hud(uint32_t link);                  // the end of Link's step (camera.cpp hook_0240EBB0): the words
+bool aim_controls_pane(uint32_t pane, bool (*on_tv)(uint32_t root));  // Pane::Draw (aspect.cpp); true: not drawn
+void aim_controls_service(Cpu* c);                     // frame boundary (interp.cpp): R's word
+void aim_controls_reset();                             // a state load
 // ---- the context buttons on the touch controls (context_touch.cpp; rules in touch_play.h) ----
 // the active controller's pad read, after the item ring: items by tap, auto put-away, the ZL latch (touch play only)
 void context_touch_pad(input::PadState& p, bool repeat);

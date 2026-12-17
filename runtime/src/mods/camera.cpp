@@ -522,4 +522,5 @@ extern "C" void hook_0240EBB0(Cpu* c) {
     g_link.store(l, std::memory_order_relaxed);
     f_0240EBB0_orig(c);
     link_executed(l);
+    aim_controls_hud(l);  // (this fork) Use items with R: the words on the buttons
 }

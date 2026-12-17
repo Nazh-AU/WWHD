@@ -2747,6 +2747,7 @@ extern "C" void hook_0203593C(Cpu* c) {
     mods::item_ring_service(c, !enabled() || !g_hold_next, enabled() && g_hold_next && true60::enabled());
     mods::quick_songs_service();  // (this fork) the Wind Waker's song list drawn
     mods::dpad_items_service(c);  // (this fork) D-pad items: assignments, the HUD
+    mods::aim_controls_service(c);  // (this fork) Use items with R: R's word on the HUD
     mods::context_touch_service();  // tests: the context buttons' assets export (WWHD_CONTEXT_ASSETS)
     mods::hud_service();  // the boost bar and climb wheel fade out over the game's menus, events, messages
     const bool was_fast_forward = mods::fast_forward_active();

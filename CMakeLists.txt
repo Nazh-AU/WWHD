@@ -1649,6 +1649,10 @@ add_executable(dpad_items_test runtime/tools/dpad_items_test.cpp)  # (this fork)
 target_include_directories(dpad_items_test PRIVATE runtime/src)
 target_compile_options(dpad_items_test PRIVATE -UNDEBUG)
 add_test(NAME dpad_items COMMAND dpad_items_test)
+add_executable(aim_rules_test runtime/tools/aim_rules_test.cpp)  # (this fork) Use items with R: which item, its button, R's word
+target_include_directories(aim_rules_test PRIVATE runtime/src)
+target_compile_options(aim_rules_test PRIVATE -UNDEBUG)
+add_test(NAME aim_rules COMMAND aim_rules_test)
 add_executable(dpad_wording_test runtime/tools/dpad_wording_test.cpp)  # (this fork) D-pad items: the d-pad named in the game's button lists
 target_include_directories(dpad_wording_test PRIVATE runtime/src)
 target_compile_options(dpad_wording_test PRIVATE -UNDEBUG)

@@ -23,8 +23,8 @@
 // beyond one pass over each looked-up text.
 //
 // (this fork, 17 Dec 2026, D-pad items round 6) Two more passes, each only while its mod is on, whatever "Switch
-// wording" is set to: "Aim with ZR"'s rules (aim_wording_table.inc, English, French and Spanish: ZR switching arrows
-// becomes L; the bow's and hookshot's Info say ZR fires and B puts them away), matched on the game's text before the
+// wording" is set to: "Use items with R"'s rules (aim_wording_table.inc, English, French and Spanish: the bow's
+// and hookshot's Info say R fires and B puts them away), matched on the game's text before the
 // port's rules; then D-pad items' lists (dpad_wording.h: "Y, X, or R" becomes "Y, X, R, or [d-pad]" in any
 // language), on the text as it is after the rules.
 #include "mods.h"

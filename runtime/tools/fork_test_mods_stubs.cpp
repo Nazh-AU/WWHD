@@ -43,7 +43,10 @@ WEAK void set_fast_scenes_speed(unsigned) {}
 WEAK void set_quick_doors_speed(unsigned) {}
 WEAK GameUi game_ui_now() { return {}; }
 WEAK bool infinite(int) { return false; }
+WEAK int aim_controls_before_input(uint32_t) { return -1; }
+WEAK void aim_controls_restore_input(int) {}
 WEAK void aim_controls_after_input(Cpu*, uint32_t) {}
+WEAK void aim_controls_hud(uint32_t) {}
 WEAK void aim_controls_boomerang_release(Cpu*) {}
 WEAK void dpad_items_after_input(Cpu*, uint32_t) {}
 WEAK void dpad_items_boomerang_release(Cpu*) {}

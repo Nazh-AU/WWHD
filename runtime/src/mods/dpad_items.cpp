@@ -241,7 +241,6 @@ struct Seen {
     uint64_t pass = 0;                 // dpad_items_service's pass it was seen in (0 never)
 };
 std::mutex g_seen_mu;
-Seen g_zr_plate, g_zr_word;  // (Round 7) the HUD's ZR plate (CommandGuide_00 P_ZR_00) and its word (T_CommandZR_00), TV
 Seen g_cross, g_rbox[2];  // the HUD's d-pad on the TV; R's box on the TV (0) and the GamePad (1)
 std::atomic<uint64_t> g_pass{1};
 std::atomic<uint32_t> g_cross_pane{0}, g_baton_pane{0};  // the TV HUD's d-pad and its Wind Waker (Pane::Draw)
@@ -320,13 +319,6 @@ std::atomic<float> g_strip_down{17};
 std::atomic<uint32_t> g_strip_pane[2] = {};
 Seen g_rfloat;            // (Round 8) R's Float window (W_RDropSlideFloat_00): shown and pulsing while an item is held
 Seen g_yfloat, g_xfloat;  // (Round 9) Y's and X's (W_YDropSlideFloat_00, W_XDropSlideFloat_00)
-// (Round 9) the bow's arrow box in the play HUD: Main_00's part L_Arrow_00 (168 x 67; CrawlingDirection_00's parts of
-// that name are 80 x 54) as drawn, for the L line to sit beside its arrow. Round 10 (the owner: the L plate and "Switch
-// Arrow" "shouldn't move while the arrows roll through"): the part itself, not its arrow P_Arrow_00, which the game's
-// ArrowChange slides 40 units left as it fades while P_Arrow_01 comes in from 50 right (Arrow_00_ArrowChange.bflan);
-// the part does not move, and its arrow at rest is centred on it (Arrow_00.bflyt: P_Arrow_00 at (0, 0), 68 x 67)
-std::atomic<uint32_t> g_arrow_part{0};
-Seen g_arrow_box;
 Seen g_item_mask;         // (Round 8) the shade over the Items page while an item's Info is open (MenuItem_00 P_ItemMask_00)
 // (Round 13) the Map page's paper (MenuMap_00 / DungeonMap_00 N_All_00/W_Base_00, 1200 x 700): during the page roll the
 // game draws that page over the strip as it fades in, so Y / X / R are covered as well as faded; ours are over everything
@@ -378,7 +370,7 @@ struct Art {
     // window's own two were refused and it never showed, ZeldaSW2 17 Dec r8c_session.log)
     struct Window { hud::Handle pic = 0; float cap = 38; };  // cap: the end's width (its picture's, in layout units)
     Window box, glow, float_w;  // the box (DropSlideL_00), its Switch glow (DropSlideSwichL_00), its Float (DropSlideFloatL_00)
-    hud::Handle label[kDirs] = {}, l_plate = 0;
+    hud::Handle label[kDirs] = {};
     uint64_t box_tried = 0;  // the pass of the last try to read the box (retried every 300 passes until read)
 } g_art;
 game_look::Look g_look(kOwner, "dpad-items");  // the counts in the game's menu font
@@ -430,15 +422,6 @@ void art_handles() {
                 for (size_t i = 0; i + 3 < img.rgba.size(); i += 4) img.rgba[i] = img.rgba[i + 1] = img.rgba[i + 2] = 255;
             window(g_art.float_w, "the Float window");
         }
-        // the bow's L plate: the HUD's R plate (CommandGuide_00 P_R_00, R^f) mirrored, as the Switch's L is R's mirror
-        if (game_layouts::texture(with_material("CommandGuide_00/R^f"), img, error)) {
-            std::vector<uint8_t> m(img.rgba.size());
-            for (uint32_t y = 0; y < img.height; y++)
-                for (uint32_t x = 0; x < img.width; x++)
-                    std::memcpy(&m[(y * img.width + x) * 4], &img.rgba[(y * img.width + (img.width - 1 - x)) * 4], 4);
-            g_art.l_plate = made(store.create_image(kOwner, img.width, img.height, img.width * 4, m.data(), m.size()), "the L plate");
-        }
-        else if (log_on()) LOG("[dpad-items] the HUD's R plate is not readable (%s): the bow's L line has no plate", error.c_str());
     }
     static const int kArtDir[kDirs] = {dpad_art::kLeft, dpad_art::kRight, dpad_art::kDown};
     auto made_label = [](hud::Handle h) {
@@ -723,131 +706,6 @@ void publish(Out& o, uint32_t screen) {
     }
     g_drawn = true;
 }
-// ---- (Round 7) the bow's L: "Switch Arrow" under the ZR plate ----
-// The owner: "with the bow drawn there's no prompt for L (switch arrows) or ZR (fire), so a new player wouldn't know".
-// ZR's plate shows the game's own word for the shot (aim_controls.cpp: the R status Fire / Throw); for L the HUD has
-// no plate (CommandGuide_00.bflyt has Y, X, R, ZR, A and B only), so its line is ours: the game's L icon (the icon
-// font's U+E083, as the game's own texts print it) and the game's own word for the arrow switch (CommandGuide_00.msbt
-// T_ACT_Command_24, the label of action 0x22, read from the player's game in its language), in the game's font with
-// its border, white as the HUD's words, right-aligned with the ZR word one row below it.
-std::atomic<int> g_l_word_state{0};  // 0 not read, 1 reading, 2 read, 3 failed
-std::string g_l_word;                // (written before the state turns 2)
-std::string g_fire_word;             // (round 10) ZR's "Fire" (T_ACT_Command_43, action 0x3D), with it
-const std::string& l_word() {
-    int expected = 0;
-    if (g_l_word_state.compare_exchange_strong(expected, 1))
-        std::thread([] {
-            // (round 10) asked from the HUD's first passes now (measure_zr_word), while the game may still be opening
-            // its 2D pack ("not open yet", then "can't read the game's 2D pack" once on ZeldaSW2 17 Dec r10es2.log):
-            // tried again every second for up to 5 minutes, as the message font (port_wording.cpp message_font)
-            std::string error;
-            for (int tries = 0; tries < 300; tries++) {
-                if (tries) std::this_thread::sleep_for(std::chrono::seconds(1));
-                game_layouts::Bytes msbt;
-                error.clear();
-                if (!game_layouts::file("CommandGuide_00_msbt", "CommandGuide_00.msbt", msbt, error)) continue;
-                const auto texts = msbt::texts(msbt);
-                if (const auto it = texts.find("T_ACT_Command_24"); it != texts.end() && !it->second.empty()) {
-                    if (const auto f = texts.find("T_ACT_Command_43"); f != texts.end()) g_fire_word = f->second;
-                    g_l_word = it->second;
-                    LOG("[dpad-items] the bow's L line: \"%s\" (CommandGuide_00.msbt T_ACT_Command_24), after %d tries", g_l_word.c_str(),
-                        tries + 1);
-                    g_l_word_state.store(2);
-                    return;
-                }
-                error = "no T_ACT_Command_24";
-                break;
-            }
-            LOG("[dpad-items] the bow's L line: the word could not be read (%s)", error.c_str());
-            g_l_word_state.store(3);
-        }).detach();
-    static const std::string none;
-    return g_l_word_state.load() == 2 ? g_l_word : none;
-}
-std::atomic<float> g_l_dx{0}, g_l_dy{0};  // (debug server "aiml DX DY") the L line's place, tuned on the console
-// Round 10: the HUD writes ZR's word right-aligned at x 1230 (TV units; ZeldaSW2 17 Dec, the right edge of "Fire",
-// "Tirer" and "Disparar" in bow3.png, fr_boat.png, es_boat.png), so a long word reaches left over the arrow box beside
-// the plate ("Disparar" from 1137, the box's right edge at 1173.5). The word is measured once in the game's font at
-// the HUD's size for plate words, 25.7 (calculated: our "Switch Arrow" at 21.5 drew 121 units, bow_compare.png; the
-// game's own 145, bow_stock.png: 21.5 x 145 / 121 = 25.7), and the box goes that much further left, 4 units clear.
-constexpr float kZrWordRight = 1230, kPlateWordSize = 25.7f, kArrowBoxRight = 1173.5f;
-std::atomic<float> g_arrow_extra{-1};  // further left (units), -1 not measured yet
-void measure_zr_word(Cpu* c) {
-    if (g_arrow_extra.load(std::memory_order_relaxed) >= 0 || l_word().empty()) return;
-    if (g_fire_word.empty()) {
-        g_arrow_extra.store(0);
-        return;
-    }
-    namespace font = story_notebook::font;
-    const std::string text = font::kBold + font::kBlueEdge + g_fire_word;
-    g_look.ui = &story_notebook::game_ui();
-    g_look.load_glyphs(c, {text});
-    const float w = g_look.measure(font::plain_text(text), kPlateWordSize);
-    if (w <= 0) return;  // (glyphs not there yet: the next pass)
-    const float extra = std::max(0.f, kArrowBoxRight - (kZrWordRight - w - 4));
-    g_arrow_extra.store(extra);
-    LOG("[dpad-items] ZR's word \"%s\": %.1f units wide; the arrow box %.1f units further left", g_fire_word.c_str(), w, extra);
-}
-void l_line(Cpu* c, Out& o) {
-    Seen plate, word;
-    {
-        std::lock_guard lk(g_seen_mu);
-        plate = g_zr_plate, word = g_zr_word;
-    }
-    const std::string& w = l_word();
-    if (w.empty() || !fresh(plate) || plate.fade * plate.own <= 0) return;
-    art_handles();
-    namespace font = story_notebook::font;
-    // sizes from the ZR plate (43 units high as drawn, ZeldaSW2 17 Dec r7c log): the L plate 0.7 of it (R^f is 68 x 38),
-    // its letter 0.8 of the L plate, the word 0.5 of the ZR plate (the HUD's "Fire": about 20 units, m2.png). At the
-    // first try (the plate as high, the word 0.62) the line was 232 units wide and reached X's item (m2.png)
-    const float ph = plate.h * 0.7f, pw = ph * 68.f / 38.f, ls = ph * 0.8f, ws = plate.h * 0.5f;
-    const std::string letter = "L", text = font::kBold + font::kBlueEdge + w;
-    g_look.ui = &story_notebook::game_ui();
-    g_look.load_glyphs(c, {letter, text});
-    const float lw = g_look.measure(letter, ls), tw = g_look.measure(font::plain_text(text), ws);
-    // Round 9: beside the arrow box (moved and made smaller while the bow is aimed, dpad_items_hud_shift): the L plate's
-    // top level with the arrow icon's, its right edge 6 units left of the icon; the word under the plate as the game
-    // writes a plate's word ("Fire" over the ZR plate's lower half), right-aligned with the plate so it stays clear of
-    // the icon. Without the icon seen: where the icon is placed (the plate's centre 54 units left of ZR's)
-    Seen icon;
-    {
-        std::lock_guard lk(g_seen_mu);
-        icon = g_arrow_box;
-    }
-    const bool have_icon = fresh(icon) && icon.w > 0;
-    if (have_icon) icon.w *= 68.f / 168.f;  // the arrow at rest in the part: 68 of its 168 units wide, as tall (TV units)
-    const float icon_left = have_icon ? icon.x - icon.w / 2 : plate.x - plate.w / 2 - 6 - 51 - std::max(0.f, g_arrow_extra.load());
-    const float icon_top = have_icon ? icon.y - icon.h / 2 : plate.y - 25;
-    const float right = icon_left - 6 + g_l_dx.load(), top = icon_top + g_l_dy.load();
-    const float left = right - pw, cy = top + ph / 2;
-    const float fade = plate.fade * plate.own;
-    // grey as the HUD's ZR plate (measured on ZeldaSW2 17 Dec, n2.png: about 134, 138, 144 over the temple's dark wall;
-    // ours white was 238): the picture tinted 150, 154, 160 at 0.92
-    if (g_art.l_plate) o.picture(g_art.l_plate, left, top, pw, ph, with_alpha(0x969AA000u, 0.92f * fade));
-    hud::Command t;
-    t.kind = hud::Command::Text;
-    t.anchor = hud::Anchor::Center;
-    t.text = letter, t.size = ls, t.x = left + pw / 2 + ph * 0.08f - lw / 2, t.y = cy - ls / 2;
-    // the game's plate letters' grey (Round 8, the owner: ours was black; measured on ZeldaSW2 17 Dec, n8.png: the ZR plate's
-    // letters about 84, ours 30), as the d-pad labels' arrows and the Y / X discs' letters
-    t.rgba = with_alpha(0x54545400u, fade);
-    o.texts.push_back(t);
-    t.text = text, t.size = ws, t.x = right - tw, t.y = top + ph * 0.55f;
-    t.rgba = with_alpha(0xFFFFFF00u, fade);
-    o.texts.push_back(t);
-    if (log_on()) {
-        static float last = -1;
-        if (last != plate.x + plate.y + (have_icon ? 10000 : 0)) {
-            last = plate.x + plate.y + (have_icon ? 10000 : 0);
-            LOG("[dpad-items] the bow's L line: ZR plate (%.0f, %.0f) %.0f x %.0f, word (%.0f, %.0f) %.0f x %.0f; arrow icon %s (%.0f, %.0f) "
-                "%.0f x %.0f; L plate right %.0f top %.0f",
-                plate.x, plate.y, plate.w, plate.h, word.x, word.y, word.w, word.h, have_icon ? "seen" : "not seen", icon.x, icon.y,
-                icon.w, icon.h, right, top);
-        }
-    }
-}
-
 void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_page, bool menu_open) {
     uint8_t items[kDirs];
     bool any = false, usable[kDirs];
@@ -884,11 +742,7 @@ void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_pag
         rbox.fade *= (1 - cover) * (1 - cover) * (1 - cover) * (1 - cover);
         if (log_on()) LOG("[dpad-items] page roll: the strip's fade %.2f, the Map page's %.2f: the boxes at %.2f", page, cover, rbox.fade);
     }
-    const bool show_l = !items_page && aim_l_prompt();
-    // (only once our HUD draws: asked at the first passes, the game's font was not there yet and the page fell back to
-    // the overlay font for good, ZeldaSW2 17 Dec r10es3.log "the game's menu font can't be read")
-    if (show_play || show_l) measure_zr_word(c);
-    if (!show_play && !show_menu && !show_l) {
+    if (!show_play && !show_menu) {
         if (g_drawn) hud::store().drop(kOwner), g_drawn = false;
         return;
     }
@@ -910,7 +764,6 @@ void draw(Cpu* c, const playctx::PlayContext& ctx, uint32_t info, bool items_pag
         menu_boxes(c, o, rbox, items, info);
     }
     else if (show_play) hud_items(c, o, cross, items, usable);
-    if (show_l) l_line(c, o);
     publish(o, 0);
 }
 
@@ -1183,11 +1036,6 @@ bool dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
         return false;
     }
     if (n[0] == 'W' && n[2] == 'Y' && !std::strncmp(n, "W_YDropSlideFloat_00", 24)) return record(g_yfloat), false;
-    if (n[0] == 'L' && n[2] == 'A' && !std::strncmp(n, "L_Arrow_00", 24) && ldf32(pane + 0x3C) == 168.f) {
-        g_arrow_part.store(pane, std::memory_order_relaxed);
-        record(g_arrow_box);
-        return false;
-    }
     if (n[0] == 'W' && n[2] == 'X' && !std::strncmp(n, "W_XDropSlideFloat_00", 24)) return record(g_xfloat), false;
     if (n[0] == 'C') {
         if (!std::strncmp(n, "CrossKeyBtn_00", 24)) kind = 0;
@@ -1198,16 +1046,6 @@ bool dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
         return false;
     } else if (n[0] == 'W' && n[2] == 'R') {
         if (!std::strncmp(n, "W_RDropSlide_00", 24)) kind = 1;
-    } else if ((n[0] == 'P' || n[0] == 'T') && (!std::strncmp(n, "P_ZR_00", 24) || !std::strncmp(n, "T_CommandZR_00", 24))) {
-        // the HUD's ZR plate and word (Round 7: the bow's L line goes under them)
-        uint32_t root = pane;
-        for (int i = 0; i < 32 && guest(ld32(root + 0x0C), 0x90); i++) root = ld32(root + 0x0C);
-        Seen v;
-        if (!on_tv(root) || !pane_seen(pane, v)) return false;
-        v.pass = g_pass.load(std::memory_order_relaxed);
-        std::lock_guard lk(g_seen_mu);
-        (n[0] == 'P' ? g_zr_plate : g_zr_word) = v;
-        return false;
     } else if (n[0] == 'N' && n[2] == 'D') {
         // the Y / X / R strip (IconSlideArea_00's N_DropSlide_00): its layout's root moved down (dpad_items_hud_shift)
         if (!std::strncmp(n, "N_DropSlide_00", 24) && guest(ld32(pane + 0x0C), 0x90)) {
@@ -1471,62 +1309,6 @@ bool touch_drop(Cpu* c) {
 }
 
 bool dpad_items_strip_shift(uint32_t pane, float& right, float& down);
-// Round 9 (the owner: "the L Switch Arrow line feels out of place and a bit in your face. Make it compact: the arrow icon
-// about 25% smaller, sitting just to the left of ZR; the L plate aligned with the top of that icon; Switch Arrow
-// underneath"): while the bow is aimed, the arrow box (Main_00 L_Arrow_00 at layout (382, 300), its icon 68 x 67) is
-// drawn at 0.75 (51 x 50) with its right edge 6 units left of the ZR plate (TV (1202, 45), 45 x 43: ZeldaSW2 17 Dec r7
-// log "the bow's L line: ZR plate"), centred on the plate: its centre at TV (1148, 45) = layout (508, 315), so 126
-// right and 15 up (calculated: 1202 - 22.5 - 6 - 25.5 = 1148; 1148 - 640 = 508; 360 - 45 = 315)
-constexpr float kArrowRight = 126, kArrowUp = 15, kArrowScale = 0.75f;
-std::atomic<float> g_arrow_dx{0}, g_arrow_dy{0};  // (debug server "aima DX DY") tuning, layout units
-// Round 10: moved whenever Aim with ZR is on, not only while aimed. The part is drawn every frame (its own animation
-// shows and hides it; ZeldaSW2 17 Dec r10a log: "arrow box shown" once at the start, never again), and it fades in a
-// little before Link's aim state (boat: 89 -> 8D): the fire arrow's flames, placed as it comes in, stayed at the
-// game's spot beside "Switch Arrow" (boat_aims.png), and on the way out the box went back there as it faded
-// The move written into the part itself (translation +0x1C/+0x20, y up; scale +0x34/+0x38), not held for the
-// calculation only: the fire arrow's flames as an aim starts are placed by the game from the part's own place, not
-// from its drawn matrix (round 10, ZeldaSW2 17 Dec fr_boat.png: with the box moved all along they still came at the
-// game's spot). The layout's own values are kept per part and put back when Aim with ZR is off. Main_00 animates
-// neither (its animations: CounterPos, MagicPos, Visible, HeartPos, HeartBig, SwimTimePos).
-// (The flames still came at the game's spot: the game reads P_Arrow_00's place once, at screen setup; see
-// dpad_items_arrow_pane below.)
-float g_arrow_base_x = 0, g_arrow_base_y = 0, g_arrow_base_sx = 1;  // the part's own place and scale (written once, game thread)
-bool dpad_items_hud_scale(uint32_t pane, float&) {
-    if (!pane || pane != g_arrow_part.load(std::memory_order_relaxed)) return false;
-    static uint32_t base_pane = 0;
-    static float bx = 0, by = 0, bsx = 1, bsy = 1;
-    if (pane != base_pane) {
-        base_pane = pane;
-        bx = float(ldf32(pane + 0x1C)), by = float(ldf32(pane + 0x20)), bsx = float(ldf32(pane + 0x34)), bsy = float(ldf32(pane + 0x38));
-        g_arrow_base_x = bx, g_arrow_base_y = by, g_arrow_base_sx = bsx;
-        if (log_on()) LOG("[dpad-items] the bow's arrow box: layout place (%.1f, %.1f), scale %.2f", bx, by, bsx);
-    }
-    const bool on = g_on.load(std::memory_order_relaxed) && aim_controls();
-    const float x = on ? bx + kArrowRight - std::max(0.f, g_arrow_extra.load()) + g_arrow_dx.load() : bx;
-    const float y = on ? by + kArrowUp - g_arrow_dy.load() : by;
-    const float sx = on ? bsx * kArrowScale : bsx, sy = on ? bsy * kArrowScale : bsy;
-    if (float(ldf32(pane + 0x1C)) != x || float(ldf32(pane + 0x20)) != y || float(ldf32(pane + 0x34)) != sx) {
-        stf32(pane + 0x1C, x), stf32(pane + 0x20, y), stf32(pane + 0x34, sx), stf32(pane + 0x38, sy);
-        st8(pane + 0x44, ld8(pane + 0x44) | 0x10);
-    }
-    return false;
-}
-// Round 10: the fire, ice and light arrows' flames. The game reads P_Arrow_00's place once, when the HUD is set up,
-// and creates the flames there at each aim (ZeldaSW2 17 Dec r10flame.log: "P_Arrow_00<L_Arrow_00 at 382.0/300.0" at
-// frame 1828, the load; "HUD emitter ... id 02E1 group 7 at 382.0/300.0 (pane P_Arrow_00)" at frame 5857, the re-aim;
-// foot_flame.png: the flames beside "Switch Arrow"). P_Arrow_01's place is read live during the roll (508.0/315.0,
-// moved). So aspect.cpp notes, for each place read from a picture in the box, whether the box was moved then, and
-// draws an emitter placed from an unmoved read where the moved box puts that point (live + scale x (place - layout's)),
-// at the box's scale. Not the picture's live place: P_Arrow_00 slides 40 left with each change (ArrowChange), and the
-// flames went there, 30 units left of the box (r10flame3.log: "P_Arrow_00 live 478.0/315.0" at the re-aim).
-bool dpad_items_arrow_part(uint32_t pane, float& gx, float& gy, float& mx, float& my, float& scale) {
-    const uint32_t part = g_arrow_part.load(std::memory_order_relaxed);
-    if (!pane || !part || ld32(pane + 0x0C) != part || g_arrow_base_sx == 0) return false;
-    gx = float(ldf32(part + 0x48 + 12)), gy = float(ldf32(part + 0x48 + 28));
-    mx = float(ldf32(part + 0x1C)) - g_arrow_base_x, my = float(ldf32(part + 0x20)) - g_arrow_base_y;
-    scale = float(ldf32(part + 0x34)) / g_arrow_base_sx;
-    return true;
-}
 bool dpad_items_hud_shift(uint32_t pane, float& right, float& down) {
     if (dpad_items_strip_shift(pane, right, down)) return true;
     if (!pane || g_hud_layout.load(std::memory_order_relaxed) != 1 || !g_on.load(std::memory_order_relaxed)) return false;
@@ -1540,14 +1322,6 @@ bool dpad_items_strip_shift(uint32_t pane, float& right, float& down) {
     if (pane != g_strip_pane[0].load(std::memory_order_relaxed) && pane != g_strip_pane[1].load(std::memory_order_relaxed)) return false;
     right = 0, down = g_strip_down.load(std::memory_order_relaxed);
     return down != 0;
-}
-void set_dpad_items_l_line(float dx, float dy) {
-    g_l_dx.store(dx), g_l_dy.store(dy);
-    LOG("[dpad-items] the bow's L line moved by (%.1f, %.1f)", dx, dy);
-}
-void set_dpad_items_arrow(float dx, float dy) {
-    g_arrow_dx.store(dx), g_arrow_dy.store(dy);
-    LOG("[dpad-items] the bow's arrow box moved by (%.1f, %.1f)", dx, dy);
 }
 void set_dpad_items_strip_down(float units) {
     g_strip_down.store(std::clamp(units, -60.f, 60.f), std::memory_order_relaxed);
