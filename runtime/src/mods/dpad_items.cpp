@@ -833,8 +833,8 @@ void l_line(Cpu* c, Out& o) {
     o.texts.push_back(t);
     if (log_on()) {
         static float last = -1;
-        if (last != plate.x + plate.y) {
-            last = plate.x + plate.y;
+        if (last != plate.x + plate.y + (have_icon ? 10000 : 0)) {
+            last = plate.x + plate.y + (have_icon ? 10000 : 0);
             LOG("[dpad-items] the bow's L line: ZR plate (%.0f, %.0f) %.0f x %.0f, word (%.0f, %.0f) %.0f x %.0f; arrow icon %s (%.0f, %.0f) "
                 "%.0f x %.0f; L plate right %.0f top %.0f",
                 plate.x, plate.y, plate.w, plate.h, word.x, word.y, word.w, word.h, have_icon ? "seen" : "not seen", icon.x, icon.y,
