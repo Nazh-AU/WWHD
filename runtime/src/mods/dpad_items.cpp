@@ -581,6 +581,17 @@ void menu_boxes(Cpu* c, Out& o, const Seen& rbox, const uint8_t items[kDirs], ui
     // when I'm over them. The d-pad boxes should do exactly the same, in blue"): the game's Float window on its boxes
     // (IconSlideArea_00_Float.bflan: alpha 150 -> 220 -> 150 every 30 frames, 60-frame loop; FloatCancel fades it out
     // over 5) is followed: ours shows while R's does, at R's own alpha, for an item the d-pad takes
+    // Round 9 (the owner: "dragging over R dims the d-pad boxes' glow, but dragging over a d-pad box leaves Y / X / R glowing";
+    // make both as the game): the game keeps the other boxes' Float pulsing while the finger is over one (ZeldaSW2 17 Dec,
+    // r9a_session.log "diag floats": over Y, Y's Float gone, X and R still 150..220). Ours followed R's alone, so it went
+    // out over R: now it follows whichever of the three still shows (they pulse in step), so only the box under the
+    // finger changes, as the game's own boxes do
+    {
+        const Seen* best = &rfloat;
+        for (const Seen* f : {&yfloat, &xfloat})
+            if (fresh(*f) && (!fresh(*best) || f->own * f->fade > best->own * best->fade)) best = f;
+        rfloat = *best;
+    }
     const uint32_t drag_cell = g_drag_cell.load(std::memory_order_relaxed);
     const bool anticipate = fresh(rfloat) && rfloat.own > 0 && dpad_cell(drag_cell);
     if (log_on() && g_drag_step + 1 >= now) {  // (diagnostics, round 8)
