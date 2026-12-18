@@ -81,6 +81,20 @@ tab):
   a direction nothing changes in play but the HUD's d-pad picture (the Switch's four buttons, drawn by the port).
   In the menu L no longer turns the Items / MAP tabs (ZL / ZR do; single screen, not the Pro Controller mode), and
   the menu's A / B prompts sit at the bottom right on those tabs (the top right holds the d-pad's boxes).
+- **Use items with R** (`aim-controls`, 2026-12-18; "Aim with ZR" while it was developed): on. While Link has an item
+  out, R fires, throws or swings it (and throws a held bomb), ZR keeps the game's second job (arrows, shield, setting a
+  bomb down) and B puts the item away in one press instead of drawing the sword (mods/aim_controls.cpp, the rules in
+  mods/aim_rules.h). The item's own button still works. With nothing out, R is the item set to it, as in the game.
+  One word per action: where R says a word, A's same word is only not drawn (its status stays the game's: the boat's
+  cannon reads it, d_a_ship.cpp:2881). In play the game's button words are redrawn in one style (Fire's), the bow's
+  Switch Arrow stays on through the draw, and B's put-away goes straight to the sword's words. A hidden word stays
+  hidden through the step its state ends in and the HUD's one-step lag (round 3, 18 Dec; debug server `aimlog 1` logs
+  A's word a frame, `aimlog fix 0` turns this off for a comparison). Defending (procs 0C, 0D) or swinging with an item
+  in hand: B empty, A's Put Away hidden (the game's B does nothing there).
+- **Plain A button** (`plain-a-button`, 2026-12-18): on. The ring around the HUD's A button in play is its seat,
+  `W_SetSeatA_00` under `N_All_00`: that pane is not drawn and its children (the button `P_A_00`, its letter) are drawn
+  in its place (aspect.cpp's Pane::Draw hook, mods/aim_controls.cpp `plain_a_seat`). In the Video tab and the Mods tab;
+  debug server `plaina 0|1` switches it for a comparison without saving.
 
 Was an exception, now off by default:
 - **Soft chest light** (`soft-chest-light`, on 2026-12-09, off from v0.5.0): stays in the Mods tab, unticked. On the

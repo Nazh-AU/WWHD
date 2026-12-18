@@ -24,17 +24,26 @@ here for anyone who'd like to try them and help test.
 > [ZeldaWWHDRecomp](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp). The recompiler, the runtime, the renderer
 > and the Switch 2 port are theirs; everything below is built on top of their work.
 
-## What's new in v0.5.1
+## What's new in v0.6.0
 
-- **Quick songs** (Mods tab, on by default): raise the Wind Waker and a list of the songs you have learned appears.
-  Choose one with up and down, press **A**, and Link conducts it for you in its time signature and at the game's
-  tempo; the game then does everything it does for a song played by hand (the wind's direction, the warp map, "nothing
-  happened" where a song has no effect). **B** puts the Wind Waker away, as before.
-- **Conducting by hand still works:** choose "Conduct by hand" at the bottom of the list, or just move the right
-  stick, and the list closes. Untick Quick songs in the Mods tab for the original conducting.
-- **README fixes:** ZL and ZR switch between Items and MAP, and the setup steps say to hold Minus for the settings
-  menu (a tap opens the map).
+- **D-pad items** (Mods tab, on by default): on foot, d-pad left, right and down hold an item each, like X, Y and R;
+  up stays the Wind Waker. On the Items screen hold **L** and press a direction on an item, or drag the item onto a
+  direction's box with your finger. Each Quest Log keeps its own choices, and your save file isn't changed.
+- **Use items with R** (Mods tab, on by default): whatever item you have out, **R** fires, throws or swings it. **ZR** is
+  its second job (switch arrows, set a bomb down, the shield), and **B** puts it away in one press. R shows its word, and A
+  no longer repeats it.
+- **The menu, reworked to match:** the Items screen has the d-pad's boxes above Y, X and R, the A and B prompts sit at
+  the bottom right, and the HUD's d-pad shows the Switch's four buttons with your items. ZL and ZR switch between Items
+  and MAP; L no longer does.
+- **HD textures in setup:** after the build, `setup.bat` can make the HD 2D art pack (HUD, menus, map, icons and
+  on-screen text at twice the resolution) on your PC, from your own game files. It is optional: setup checks what
+  your PC can do, says how long it would take, and asks. It needs a graphics chip with a Vulkan driver. Already set
+  up? Run `setup.bat -HdOnly` to make just the pack. Packs are never shared or downloaded.
+- **Plain A button** (Video tab, on by default): no ring around the A button while you play. Untick it for the game's
+  own look.
+- **The game's icon:** hbmenu always shows the WWHD artwork (new, with the fixed sail).
 
+v0.5.1 brought Quick songs: raise the Wind Waker, pick a learned song from a list, and Link conducts it for you.
 v0.5.0 brought the shadow and light flicker fix everywhere, HD 2D art and HD world textures (with your own pack),
 Vibrance, Dropped items stay, + always on Items and a Minus tap on the map, the end of the Bottles tab, upstream's
 smoother 60 and 120 fps fixes and the Soft chest light (off by default).
@@ -189,6 +198,16 @@ The full list, with the numbers: [CHANGELOG-WWHD.md](CHANGELOG-WWHD.md).
   down choose, **A** plays one, conducted for you through the game's own conducting, and **B** puts the Wind Waker
   away. "Conduct by hand" at the bottom of the list, or moving the right stick, closes the list so you conduct
   yourself. Works at every frame rate setting.
+- **D-pad items** (Mods tab, on by default, v0.6.0): d-pad left, right and down hold an item each on foot, as X, Y and R
+  do. Set them on the Items screen with **L** + a direction, or by dragging. Untick it for the original d-pad and menu.
+- **Use items with R** (Mods tab, on by default, v0.6.0): **R** uses the item you have out, whichever button it is on:
+  it fires, throws or swings it, and throws a held bomb. **ZR** keeps the game's second job (switch arrows, set a bomb
+  down, the shield) and **B** puts the item away. With an item out, press B before using the item set to R. R shows what
+  it does (Fire, Throw, Swing, Salvage, Let Go) and A doesn't repeat that word; the button words share one style. While
+  you defend or swing with an item in hand, B shows nothing (it can't draw the sword then). Untick it for the original
+  controls.
+- **Plain A button** (Video tab and Mods tab, on by default, v0.6.0): the ring the game draws around the A button in
+  play is not drawn; the button and its word are. Untick it for the game's own A button.
 - **Camera distance** (Mods tab, off by default, v0.4.0): the normal camera up to twice as far from Link (1.0x to
   2.0x), with a maximum distance so big rooms keep their own camera. Sailing has its own slider, **Sailing
   distance** (1.0x to 2.5x, 1.0x by default), with its own maximum. It still comes in front of walls; targeting,
@@ -272,8 +291,11 @@ own from your own copy of the game.
    Python if it's missing), checks your game, and builds it. The first run takes 15 to 30 minutes; later runs only
    rebuild what changed. If devkitPro isn't installed yet, it sends you to devkitPro's installer first: tick
    **Switch Development**, then run `setup.bat` again.
+   At the end it offers to make the **HD 2D art pack** from your own game files (optional; see What's new). To
+   leave it out without the question: `setup.bat -NoHd`; to make it later: `setup.bat -HdOnly`.
 4. Copy the contents of `build\sd` to the root of your SD card (card reader or FTP). The game folder only needs
-   copying once; after a rebuild, `switch/wwhd/wwhd.nro` is enough.
+   copying once; after a rebuild, `switch/wwhd/wwhd.nro` is enough. The HD pack, if you made one, is in
+   `switch/wwhd/hd2d`: turn it on in the settings menu's **Video** tab (HD 2D art: 2x).
 5. On the Switch 2: hold **R** while starting your kaiHEN host title, then pick Wind Waker HD in hbmenu.
 6. On the first start, hold **-** for half a second to open the settings menu (a tap of **-** opens the map), and
    on the **Video** tab press **Prepare graphics** at the top. The game visits every place once by itself (about 20

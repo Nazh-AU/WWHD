@@ -6,16 +6,103 @@ changelog (ZeldaWWHDRecomp), kept as it comes with each upstream sync.
 Frame rates below were measured in handheld on one Switch 2, at 1080p with the 120 fps setting, unless a line says
 otherwise. Your numbers will differ by spot and by session.
 
-## Unreleased (hdpack-setup branch)
+## v0.6.0 (18 December 2026)
+
+### Controls
+
+- **New: D-pad items** (Mods tab, Controls; **on by default**). On foot, d-pad left, right and down hold an item each,
+  as X, Y and R do; up stays the Wind Waker. That makes six item buttons instead of three. The items work through the
+  game's own code for an item button, so swimming, climbing, carrying and the rest keep the game's rules. On the boat
+  the d-pad is the game's own, as before.
+  - **To set one:** on the Items screen hold **L** and press left, right or down on an item, or drag it onto the
+    direction's box with your finger in handheld. An item lives on one button: the one it came from is left empty.
+    L + a direction on an empty place clears that direction.
+  - The bags work too: open the bag, then assign what is in it the same way. Items that are worn, such as the Iron
+    Boots and the Magic Armor, go on and off from the d-pad.
+  - The choices are kept for each Quest Log in the port's settings (`settings.ini`); your save file isn't changed.
+  - Nothing is on the d-pad until you put it there.
+- **New: Use items with R** (Mods tab, Controls; **on by default**). Whatever item Link has out, **R** uses it, whichever
+  button it is on (that button still works too):
+  - **Bow and hookshot:** hold R to aim and draw, let go to fire. **Boomerang and grappling hook:** let go to throw.
+    On the grappling rope R lets go, as the hook's own button does.
+  - **Bombs:** R throws the bomb you hold, bomb flowers' bombs too. **Skull Hammer, Deku Leaf, empty bottle:** R swings.
+    In the air R opens the leaf.
+  - **Picto Box:** R takes the picture. **On the boat** R fires the cannon and lowers the salvage arm as well.
+  - **ZR** is the second job, as in the game: switch arrows, set a bomb down, hold up the shield.
+  - **B** puts the item away in one press, the Skull Hammer, the Deku Leaf and bottles included; press it again for the
+    sword. In leaf flight B closes the leaf without drawing the sword, and the leaf stays in hand. In mid-air, with a
+    bomb and on the rope B is the game's own.
+  - While an item is out, R is that item's button and not the one of the item set to R: put the item away with B first.
+    The HUD shows it: R says what it does (Fire, Throw, Swing, Salvage, Let Go) and hides its own item's picture until
+    then. One word per action: where R says it, A doesn't show the same word (A still does it).
+  - The bow's **Switch Arrow** stays on screen while you draw; ZR where the arrow can't be switched plays the game's
+    "can't" sound.
+  - The button words while you play (Fire, Throw, Back, Put Away, Switch Arrow and the rest) share one size and outline,
+    and putting an item away goes straight to the sword's words, with no flash of Back or Put Away. A hidden word doesn't
+    flash back on A as its action ends (letting go of the rope, closing the leaf, throwing or setting down a bomb,
+    leaving the cannon).
+  - With an item in hand, while you defend with ZR or swing the item, B shows nothing (it can't draw the sword then)
+    and A doesn't show Put Away.
+  - Used at once or worn, so unchanged: full bottles, bait, pears, letters, the Iron Boots and the Magic Armor. Pots and
+    other things you carry are the game's own too.
+- Both can be unticked in the Mods tab for the original controls, and both are listed in the Changes tab.
+
+### Menu
+
+- **The Items screen has the d-pad's boxes.** Three boxes for left, down and right sit above Y, X and R, with the same
+  look, shading, glow and page roll. Items on the d-pad have a blue highlight in the grid; those on X, Y and R keep
+  yellow, and their glow while an item moves is yellow too.
+- **The A and B prompts are at the bottom right** on Items and MAP, clear of the new boxes.
+- **L no longer turns the page** between Items and MAP (it assigns items now); ZL and ZR do, as before.
+- **The HUD's d-pad** is drawn as the Switch's four buttons, with your items beside them.
+- **Sea chart:** closing the menu while zoomed in on a square closes the square too, so the chart opens whole next time,
+  and the cursor comes back to the square you were on.
+- **The game's own help texts name the new buttons** (which buttons an item can go on, R and B for the bow and the
+  hookshot) in
+  English, French and Spanish. Off with the mods.
+- With D-pad items off, the Items and MAP screens are the game's own again.
 
 ### Setup
 
-- **New: HD textures in setup (optional step 7).** After the build, setup can make the HD 2D art pack (menus, map,
-  icons, HUD, on-screen text and 2D effects at twice the resolution) on your PC from your own game files: it
-  downloads the upscaler (Real-ESRGAN) and texconv from their official releases, runs a trial on a test picture,
-  shows how long it would take on your PC and asks. It needs a graphics card with a working Vulkan driver (about 3
-  minutes on an RTX 5090). The pack goes into `build\sd\switch\wwhd\hd2d\2x` with the rest. A later run only redoes
-  what changed. `setup.bat -HdOnly` makes it for a build you already have; `-NoHd` leaves it out.
+- **New: HD textures in setup (optional step 7).** After the build, setup can make the HD 2D art pack (the HUD,
+  menus, map, icons, on-screen text and 2D effects at twice the resolution) on your PC, from your own game files.
+  Packs are still never shared or downloaded: each player makes their own.
+  - Setup downloads the upscaler (Real-ESRGAN, 46 MB) and texconv from their official releases (each checked against
+    a pinned checksum), then runs a short trial on a test picture it draws itself, on every Vulkan graphics device
+    of the PC (a graphics card or the processor's built-in graphics), and keeps the fastest that works. It shows how
+    long the pack would take there and asks. No Vulkan device, or none that works: the step is skipped with a note
+    on how to get one (the chip maker's latest driver).
+  - About 3 minutes with a fast graphics card (RTX 5090: 2 min 39 s and 3 min 16 s in two runs), about 10 with a
+    processor's built-in graphics (AMD Radeon: 9 min). About 250 MB on the SD card, about 2 GB on the PC while it runs.
+  - The pack goes into `build\sd\switch\wwhd\hd2d\2x` with the rest, with `pack.json` (what made it) and `crc.txt`
+    (a checksum per file). A later run only redoes what changed. `setup.bat -HdOnly` makes it for a build you
+    already have; `-Hd 2d` without the question; `-NoHd` leaves it out; `-RebuildHd` starts it again.
+  - The HD world textures are not made by setup yet.
+
+### Picture
+
+- **New: Plain A button** (Video tab, also in the Mods tab; **on by default**). The ring the game draws around the A
+  button while you play is gone; the button, its letter and its word stay as they were. Untick it for the game's own
+  A button. It is listed in the Changes tab.
+- **The HD 2D art row knows the pack.** With no pack on the SD card, the row's help says how to make one
+  (`setup.bat -HdOnly`). A pack made by an older setup is still used, and the help asks you to run setup again. A pack
+  without `pack.json` (made by hand before this version) works as before.
+- **Night mode and the colour settings** (Exposure, Contrast, Saturation, Vibrance, Gamma) now cover what the mods
+  draw over the game too: the D-pad items and the Quick songs list. They used to keep their plain colours beside the
+  game's own. The settings menu keeps its own colours.
+
+### Build
+
+- **The icon:** hbmenu always shows the WWHD artwork (new, with the fixed sail). Builds used to make the icon from
+  the game's title screen whenever the game files were at hand (setup's builds too); `build.sh --icon` and
+  `WWHD_ICON` are now ignored, with a note. The HOME-menu forwarder's icon is unchanged.
+- **No game text in the source.** Switch wording's table now holds only the changes to make, and Quick songs reads the
+  song names from your own copy of the game. What you see is the same, apart from one Spanish label in the settings
+  menu, reworded.
+
+### Known
+
+- The first time you drag an item by touch after starting the game, the d-pad boxes' blue glow can come late.
 
 ## v0.5.1 (16 December 2026)
 
