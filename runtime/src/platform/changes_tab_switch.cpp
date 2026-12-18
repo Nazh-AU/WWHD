@@ -129,7 +129,7 @@ std::vector<Line> lines() {
         on_off(port_wording()), !port_wording());
     for (const auto& e : manager::entries()) {
         const std::string_view id = e.id;
-        const Group g = id == "soft-chest-light" ? kPicture  // (2026-12-09) a picture change
+        const Group g = id == "soft-chest-light" || id == "plain-a-button" ? kPicture  // (2026-12-09, 12-18) picture changes
                         : id == "dpad-items" || id == "aim-controls" ? kControls  // (2026-12-17) controls changes
                         : std::strcmp(e.category, "Camera") == 0 ? kCamera : kGameplay;
         if (id == "finishing-blow-pause" || id == "port-wording") continue;  // above

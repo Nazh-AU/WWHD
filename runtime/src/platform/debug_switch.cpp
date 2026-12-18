@@ -561,6 +561,17 @@ debugsrv::Reply aimlog_cmd(const debugsrv::Args& a) {
     else return debugsrv::err("aimlog 0|1 | aimlog fix 0|1");
     return debugsrv::ok("aimlog: done (the log says what is on)");
 }
+// (Plain A button, 18 Dec) the ring around A off / on for a comparison (not saved)
+debugsrv::Reply plaina_cmd(const debugsrv::Args& a) {
+    const bool on = a.empty() || a[0] != "0";
+    mods::set_plain_a_button(on);
+    return debugsrv::ok(on ? "plaina: the ring around A hidden (not saved)" : "plaina: the game's A button (not saved)");
+}
+// (A ring, 18 Dec) a pane not drawn, by name (no NAME: all drawn again)
+debugsrv::Reply panehide_cmd(const debugsrv::Args& a) {
+    mods::aim_controls_hide_pane(a.empty() ? std::string() : a[0]);
+    return debugsrv::ok(a.empty() ? "panehide: off" : "panehide: " + a[0] + " not drawn");
+}
 // (Use items with R round 2) the drawn panes with a name, for reading their fields with peek; no name: the list
 debugsrv::Reply panefind_cmd(const debugsrv::Args& a) {
     if (a.empty()) {
@@ -834,6 +845,8 @@ void start() {
                           dpadsmooth_cmd);
     debugsrv::add_command("dpadstrip", "dpadstrip U            (D-pad items) the Items screen's Y / X / R strip U units lower (17; not saved)", dpadstrip_cmd);
     debugsrv::add_command("panefind", "panefind [NAME]        (diagnostic) note the panes drawn named NAME; no NAME: list them", panefind_cmd);
+    debugsrv::add_command("plaina", "plaina 0|1             (Plain A button) the ring around A: 0 the game's, 1 hidden (not saved)", plaina_cmd);
+    debugsrv::add_command("panehide", "panehide [NAME]        (diagnostic) panes named NAME not drawn; no NAME: off", panehide_cmd);
     debugsrv::add_command("aimlog", "aimlog 0|1 | fix 0|1  (Use items with R) its log lines live; round 3's fixes (not saved)", aimlog_cmd);
     debugsrv::add_command("aimon", "aimon 0|1              (Use items with R) the mod off / on for a comparison (not saved)", aimon_cmd);
     debugsrv::add_command("touch", "touch X Y [MS] | up    (test) a finger on the touch screen at X, Y (1280 x 720 pixels) for MS ms", touch_cmd);

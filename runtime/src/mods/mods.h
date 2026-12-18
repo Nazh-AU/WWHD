@@ -235,6 +235,10 @@ uint32_t dpad_items_glow_first(uint32_t pane);
 bool dpad_items_pane(uint32_t pane, bool (*on_tv)(uint32_t root));
 // Pane::Draw (aspect.cpp): the X / Y / R glow windows' colours held yellow for this draw (released by the caller)
 void dpad_items_recolour(uint32_t pane, std::vector<shared_patch::Held>& held);
+// (this fork, 2026-12-18) Plain A button (aim_controls.cpp): the ring around A (its seat) not drawn; on by default
+bool plain_a_button();
+void set_plain_a_button(bool on);
+bool plain_a_seat(uint32_t pane);  // aspect.cpp's Pane::Draw: true, the A button's seat (the ring): its children drawn alone
 bool dpad_items_log_on();                  // (diagnostics) WWHD_DPAD_ITEMS_LOG  // Pane::Draw (aspect.cpp): the HUD's d-pad, R's box
 int dpad_items_menu_tab();                          // (button_glyphs.cpp) the menu's tab while the mod is on, else -1
 bool dpad_items_prompts_down();                      // the menu's A / B prompts low at the right (Items tab)
@@ -267,6 +271,7 @@ void aim_controls_service(Cpu* c);                     // frame boundary (interp
 void aim_controls_reset();                             // a state load
 void aim_controls_find(const std::string& name);       // (diagnostic, debug server panefind) note the panes drawn by name
 std::string aim_controls_found();
+void aim_controls_hide_pane(const std::string& name);  // (diagnostic, debug server panehide) a pane not drawn, by name
 // ---- the context buttons on the touch controls (context_touch.cpp; rules in touch_play.h) ----
 // the active controller's pad read, after the item ring: items by tap, auto put-away, the ZL latch (touch play only)
 void context_touch_pad(input::PadState& p, bool repeat);

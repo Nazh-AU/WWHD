@@ -655,6 +655,19 @@ extern "C" void hook_02877100(Cpu* c) {
             if (root != pane && root_on_tv(root)) return;
         }
     }
+    if (mods::plain_a_seat(pane)) {
+        // (this fork) Plain A button: the A button's seat (the ring around it) not drawn, its children (the button, its
+        // word) drawn as its Draw would after itself; nothing when it is hidden
+        if (!(ld8(pane + kPaneFlags) & 1)) return;
+        const uint32_t sentinel = pane + kPaneChildren;
+        uint32_t child = ld32(sentinel);
+        for (int guard = 0; child && child != sentinel && guard < 32; guard++, child = ld32(child)) {
+            Cpu each = *c;
+            each.r[3] = child;
+            hook_02877100(&each);
+        }
+        return;
+    }
     if (mods::aim_controls_pane(pane, [](uint32_t root) { return root_on_tv(root); })) return;  // (this fork) Use items with R: where R's plate is; true: R's item picture, hidden while another item is out
     if (mods::dpad_items_pane(pane, [](uint32_t root) { return root_on_tv(root); })) return;  // (this fork) D-pad items: where the HUD's d-pad and the Items screen's R box are; true: not drawn
     // (this fork, D-pad items round 7) the X / Y / R boxes' glow windows drawn yellow: their vertex colours held for this

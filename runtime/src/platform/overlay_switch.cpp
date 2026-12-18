@@ -24,6 +24,7 @@
 #include "../interp.h"
 #include "../mods/mods.h"
 #include "../mods/warps.h"
+#include "../mods/manager.h"
 #include "../motion/motion.h"
 #include "../input_map.h"
 #include "../overlay/extensions.h"
@@ -504,6 +505,17 @@ void tab_picture() {
             }
         }
         help("How strong Night mode is, in steps of 10%.");
+    }
+    {
+        // (this fork, 2026-12-18) Plain A button (mods/aim_controls.cpp): the owner, "hide the ring around the A button in
+        // play. Make it a setting (on by default, e.g. in the Picture or HUD options)". The mod manager's switch (saved
+        // as mod.plain-a-button.enabled), shown here
+        if (const mods::manager::Entry* e = mods::manager::find("plain-a-button")) {
+            bool on;
+            if (check(lbl(menu_i18n::tr(e->name), "plaina").c_str(), e->enabled(), &on))
+                hostui::post([on] { mods::manager::set_enabled("plain-a-button", on); });
+            help(menu_i18n::tr(e->description));
+        }
     }
     {
         // (#38) video clips: the Capture button held records the last 30 s; 96 MiB of memory, off by default

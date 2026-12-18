@@ -32,4 +32,5 @@ __attribute__((weak)) bool dpad_items_hud_scale(uint32_t, float&) { return false
 __attribute__((weak)) bool dpad_items_hud_shift(uint32_t, float&, float&) { return false; }
 __attribute__((weak)) bool dpad_items_pane(uint32_t, bool (*)(uint32_t)) { return false; }
 __attribute__((weak)) void dpad_items_recolour(uint32_t, std::vector<shared_patch::Held>&) {}
+__attribute__((weak)) bool plain_a_seat(uint32_t) { return false; }  // Plain A button (aim_controls.cpp)
 }

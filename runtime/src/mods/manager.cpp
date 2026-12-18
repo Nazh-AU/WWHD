@@ -115,6 +115,9 @@ const Entry catalogue[] = {
      "job (switching arrows, the shield, setting a bomb down). B puts the item away. With an item out, R is not the "
      "button of the item set to it: press B first. Off: the game's own controls.",
      "WWHD_MOD_AIM_CONTROLS", aim_controls, set_aim_controls, false, true},
+    {"plain-a-button", "Plain A button", "Gameplay",  // (this fork, 2026-12-18) aim_controls.cpp
+     "Hides the ring the game draws around the A button while you play. Off: the game's own A button.",
+     "WWHD_MOD_PLAIN_A_BUTTON", plain_a_button, set_plain_a_button, false, true},
     {"soft-chest-light", "Soft chest light", "Gameplay",  // (this fork, 2026-12-09) soft_chest_light.cpp
      "The light when a big chest opens is dimmer, wider and softer, and the scene darkens less; the sparkles carry the moment. Off shows the game's bright shaft.",
      "WWHD_MOD_SOFT_CHEST_LIGHT", soft_chest_light, set_soft_chest_light, false, false},  // (v0.5.0) off by default

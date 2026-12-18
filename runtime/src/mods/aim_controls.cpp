@@ -436,7 +436,14 @@ std::atomic<bool> g_find_on{false};
 std::mutex g_find_mu;
 std::string g_find_name;
 std::vector<uint32_t> g_found;
+std::atomic<bool> g_hide_on{false};
+char g_hide_name[24] = {};
 }  // namespace
+void aim_controls_hide_pane(const std::string& name) {
+    g_hide_on.store(false);
+    std::snprintf(g_hide_name, sizeof g_hide_name, "%s", name.c_str());
+    g_hide_on.store(!name.empty());
+}
 void aim_controls_find(const std::string& name) {
     std::lock_guard lk(g_find_mu);
     g_find_name = name.substr(0, 23), g_found.clear();
@@ -445,10 +452,11 @@ void aim_controls_find(const std::string& name) {
 std::string aim_controls_found() {
     std::lock_guard lk(g_find_mu);
     std::string out;
-    char line[96];
+    char line[128];
     for (const uint32_t p : g_found) {
         const uint32_t parent = ld32(p + 0x0C);
-        std::snprintf(line, sizeof line, "%08X parent %08X %.24s\n", p, parent, parent ? (const char*)mem::ptr(parent + 0x80) : "-");
+        std::snprintf(line, sizeof line, "%08X %-24.24s flags %02X alpha %02X parent %.24s\n", p, (const char*)mem::ptr(p + 0x80),
+                      ld8(p + 0x44), ld8(p + 0x45), parent ? (const char*)mem::ptr(parent + 0x80) : "-");
         out += line;
     }
     return out.empty() ? "none drawn yet\n" : out;
@@ -557,10 +565,19 @@ bool aim_controls_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
     }
     if (g_find_on.load(std::memory_order_relaxed)) {
         std::lock_guard lk(g_find_mu);
-        if (named(pane, g_find_name.c_str()) && g_found.size() < 16 &&
-            std::find(g_found.begin(), g_found.end(), pane) == g_found.end())
+        if (g_find_name[0] == '>') {  // ">NAME": every pane drawn under a pane named NAME, with its depth below it
+            int depth = 0;
+            for (uint32_t p = pane; depth < 32 && guest(p, 0xA0); p = ld32(p + 0x0C), depth++)
+                if (named(p, g_find_name.c_str() + 1)) {
+                    if (g_found.size() < 64 && std::find(g_found.begin(), g_found.end(), pane) == g_found.end())
+                        g_found.push_back(pane);
+                    break;
+                }
+        } else if (named(pane, g_find_name.c_str()) && g_found.size() < 16 &&
+                   std::find(g_found.begin(), g_found.end(), pane) == g_found.end())
             g_found.push_back(pane);
     }
+    if (g_hide_on.load(std::memory_order_relaxed) && named(pane, g_hide_name)) return true;  // (diagnostic, "panehide NAME")
     if (!g_on.load(std::memory_order_relaxed)) return false;
     const char* n = (const char*)mem::ptr(pane + 0x80);
     if ((n[0] != 'L' && n[0] != 'P') || n[1] != '_' || n[2] != 'R') return false;
@@ -741,6 +758,27 @@ void aim_bomb_throw(Cpu* c, uint32_t link) {
     Cpu call = *c;
     c->r[3] = guest_call(&call, GC(0x023E9E48), {link, 0});  // procGrabThrow_init(0)
     if (log_on()) LOG("[use-r] R throws the bomb: %u", c->r[3]);
+}
+
+// ---- Plain A button (the owner 18 Dec: "hide the ring around the A button in play. Make it a setting (on by default)") ----
+// The ring is the A button's seat, W_SetSeatA_00 (the HUD's N_All_00): a window pane drawn under the button P_A_00 and
+// its word, a little larger, so its rim shows around the button (measured on ZeldaSW2 18 Dec: not drawing it leaves a
+// bare button; holding its content colours transparent changed nothing, the rim is not drawn with them). So the seat
+// itself is not drawn and its children are drawn in its place (aspect.cpp), as its own Draw would after itself.
+namespace {
+std::atomic<bool> g_plain_a{true};
+}
+bool plain_a_button() { return g_plain_a.load(std::memory_order_relaxed); }
+void set_plain_a_button(bool on) {
+    g_plain_a.store(on, std::memory_order_relaxed);
+    LOG("[plain-a] Plain A button: %s", on ? "on" : "off");
+}
+bool plain_a_seat(uint32_t pane) {
+    if (!g_plain_a.load(std::memory_order_relaxed)) return false;
+    const char* n = (const char*)mem::ptr(pane + 0x80);
+    if (n[0] != 'W' || std::strncmp(n, "W_SetSeatA_00", 24) != 0) return false;
+    const uint32_t parent = ld32(pane + 0x0C);
+    return guest(parent, 0xA0) && named(parent, "N_All_00");
 }
 
 }  // namespace mods
