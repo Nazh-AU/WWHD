@@ -141,6 +141,9 @@ void calculate_parts(Cpu* c, PpcFunc calculate);
 // (this fork, D-pad items) how far right and down the pane's matrix calculation moves it (layout units): the menu's
 // prompt cluster (a guide's N_All_00) on the Items tab; false for every other pane (aspect.cpp hook_028766CC)
 bool guide_shift(uint32_t pane, float& right, float& down);
+// (this fork, Use items with R round 2) the action words are tinted in their button's colour (a face style with text
+// colours): then they stay the game's to draw (mods/aim_controls.cpp draws them in R's look otherwise)
+bool words_tinted();
 
 // a save state was loaded: forget which text boxes were rebuilt for by label (savestate.cpp)
 void ss_reset();

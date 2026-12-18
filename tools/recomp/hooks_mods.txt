@@ -157,6 +157,8 @@
 023EACD4  # daPy_lk_c::cancelItemUpperReadyAnime: Use items with R (aim_controls.cpp): B while aiming puts the item away
 023EFB68  # daPy_lk_c::checkItemChangeFromButton: Use items with R: B with an item in hand is A's "Put Away"
 023EA1AC  # daPy_lk_c::checkNextActionGrab: Use items with R: R throws the held bomb
+02599584  # dMeter_xyMove: Use items with R: counts its meterItemDim asks (X, Y, then R)
+02592144  # meterItemDim (dMeter_itemAlphaCheckHD): Use items with R: R's plate lit while R has a word (the rope)
 0268F420  # hdMenuMain_c::getSelectedItemValue: the Items screen's answer to L + a direction (the key, then none)
 025BAC50  # dSv_info_c::initdata_to_card: a Quest Log erased or new; its d-pad choices are cleared (settings.ini)
 @0268D29C # menu buttons update (0268D150): L's UI event answered "no" (no Items / MAP turn on L; ZL / ZR do it)

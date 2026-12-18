@@ -32,7 +32,9 @@
 // Left as the game has them: the sword, enemies' weapons, the Wind Waker, what is used at once or worn (full bottles,
 // bait, pears, letters, Iron Boots, Magic Armor), the boomerang in flight (the hand is empty), the bow mini-game.
 
+#include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -43,6 +45,7 @@
 #include <vector>
 
 #include "guest_addr.h"
+#include "../button_glyphs.h"
 #include "../input.h"
 #include "aim_rules.h"
 #include "game_layouts.h"
@@ -59,6 +62,8 @@
 extern "C" void f_023EACD4_orig(Cpu*);
 extern "C" void f_023EFB68_orig(Cpu*);
 extern "C" void f_023EA1AC_orig(Cpu*);
+extern "C" void f_02599584_orig(Cpu*);
+extern "C" void f_02592144_orig(Cpu*);
 
 namespace mods {
 namespace {
@@ -68,10 +73,12 @@ constexpr const char* kOwner = "use-items-r";
 
 const uint32_t kGameInfo = GD(0x1046F0B0);
 constexpr uint32_t kPlayer = 0x5B2C, kLinkSize = 0x8284;
-constexpr uint32_t kEventMode = 0x5292, kDoStatus = 0x5BB7, kBStatus = 0x5BB6, kPlaySelect = 0x5BBB, kButtonMode = 0x5BCC;
+constexpr uint32_t kEventMode = 0x5292, kZrStatus = 0x5BB5, kDoStatus = 0x5BB7, kBStatus = 0x5BB6, kPlaySelect = 0x5BBB,
+                   kButtonMode = 0x5BCC;
+const uint32_t kSave = GD(0x101F84DC);  // dComIfGs_ea(): the save; its magic at +0x34 (status A +0x20, mMagic +0x14)
 constexpr uint32_t kPlayerStatus0 = 0x5CD8, kShipRide = 0x10000;
 constexpr uint8_t kActReturn = 0x07, kActPutAway = 0x08, kActCancel = 0x27, kActSword = 0x35, kActFire = 0x3F,
-                  kActSalvage = 0x40, kActPhoto = 0x20;
+                  kActSalvage = 0x40, kActPhoto = 0x20, kActSwitchArrow = 0x22;
 // Link (daPy_lk_c); mDemo is +0x420, its mode +0x10 (0x44: the bow mini-game)
 constexpr uint32_t kDemoMode = 0x430, kUpperAnime = 0x5888, kGrabActor = 0x65A4, kCurProc = 0x65F0, kReadyItemBtn = 0x68D9,
                    kItemTrigger = 0x690D, kItemButton = 0x690E, kEquipItem = 0x69B0, kModeFlg = 0x6A70;
@@ -85,10 +92,16 @@ uint32_t g_b_back = 0;         // Link, when B asked this step for the put-away
 uint32_t g_throw = 0;          // Link, when R asked this step to throw the held bomb
 bool g_b_away = false;         // the last step ended with B free for the put-away (its word is "Put Away")
 int g_scope_steps = 0;         // B pressed in the telescope's or the Picto Box's view: steps left to put it away after
+constexpr int kAwaySteps = 30;  // (the unequip takes 4 steps, measured 18 Dec; the count ends at the empty hand anyway)
+int g_away = 0;                // B has put the item away: steps left for its words to settle at once (no "Back" flash)
+bool g_zr_seen = false;        // the bow's "Switch Arrow" shown in this aim (the game blanks it while an arrow is drawn)
+bool g_zr_ours = false;        // the "Switch Arrow" shown is ours (the game had none): ZR now gets the "can't" sound
 // ---- for the HUD and the pad ----
 std::atomic<uint8_t> g_word{0};       // Word on R now
 std::atomic<bool> g_hide_r{false};    // another button's item is out: R's item picture is not drawn
 std::atomic<bool> g_pad_state{false}; // the cannon, the salvage arm or the Picto Box's view: R may count as A
+std::atomic<uint8_t> g_a_game{0};     // A's action as the game set it
+std::atomic<bool> g_hide_a{false};    // A's word is R's: not drawn (A's status stays the game's)
 
 bool is_link(uint32_t link) {
     return link && (link & 3) == 0 && link >= mem::kMem2Start && link + kLinkSize <= mem::kMem2End &&
@@ -123,9 +136,14 @@ uint8_t item_slot(uint32_t link, uint16_t item) {
     return slot_of(item, ld8(link + kReadyItemBtn), select);
 }
 bool log_on() { return dpad_items_log_on(); }
+uint8_t magic() {
+    const uint32_t save = ld32(kSave);
+    return save >= 0x10000000 && save < mem::kMem2End - 0x40 ? ld8(save + 0x34) : 0;
+}
 }  // namespace
 
 bool aim_controls() { return g_on.load(std::memory_order_relaxed); }
+bool aim_controls_r_word() { return g_word.load(std::memory_order_relaxed) != 0; }
 void set_aim_controls(bool on) {
     g_on.store(on, std::memory_order_relaxed);
     LOG("[use-r] Use items with R: %s", on ? "on" : "off");
@@ -136,7 +154,7 @@ void aim_controls_pad(input::PadState& p) {
     static PadR r;
     bool mode = false;
     if (g_on.load(std::memory_order_relaxed) && g_pad_state.load(std::memory_order_relaxed)) {
-        const uint8_t a = play_context().a_action;
+        const uint8_t a = g_a_game.load(std::memory_order_relaxed);
         mode = r.as_a || a == kActFire || a == kActSalvage || a == kActPhoto;  // (once held, until the state ends)
     }
     const int what = r.step(mode, (p.buttons & input::kR) != 0);
@@ -159,7 +177,14 @@ void aim_controls_restore_input(int mode) {
     if (mode >= 0) st8(kGameInfo + kButtonMode, uint8_t(mode));
 }
 
-void aim_controls_after_input(Cpu*, uint32_t link) {
+void aim_controls_after_input(Cpu* c, uint32_t link) {
+    if (g_zr_ours && playing(link) && (ld8(link + kItemTrigger) & kZR) && bow(item_out(link))) {
+        // ZR where our kept "Switch Arrow" stood in for none: the game's own "can't" sound (setStickData's for a
+        // refused item; mDoAud_seStart_noPos JA_SE_ITEM_TARGET_OUT). (Read here, as the trigger is fresh)
+        Cpu call = *c;
+        guest_call(&call, GC(0x025E1988), {0x883});
+        if (log_on()) LOG("[use-r] ZR: the arrow can't be switched now (the game's \"can't\" sound)");
+    }
     g_b_back = g_throw = 0;
     g_released = false;
     const bool was = g_prev_r;
@@ -216,28 +241,50 @@ void aim_controls_after_input(Cpu*, uint32_t link) {
 // the end of Link's step (camera.cpp's hook on his execute): the words on the buttons, and what R's place shows
 void aim_controls_hud(uint32_t link) {
     g_b_away = false;
+    g_zr_ours = false;
     uint16_t item = 0;
     Word w = Word::none;
     bool pad = false;
     if (playing(link)) {
         const uint32_t proc = ld32(link + kCurProc), mode = ld32(link + kModeFlg);
         const bool boat = on_boat(), midair = (mode & kModeMidair) != 0;
-        const uint8_t a = ld8(kGameInfo + kDoStatus), b = ld8(kGameInfo + kBStatus);
+        const uint8_t a = ld8(kGameInfo + kDoStatus), b = ld8(kGameInfo + kBStatus), zr = ld8(kGameInfo + kZrStatus);
+        g_a_game.store(a, std::memory_order_relaxed);
         auto shown = [&](uint8_t act) {  // B says it; A's same word goes
             st8(kGameInfo + kBStatus, act);
             if (a == act) st8(kGameInfo + kDoStatus, 0);
         };
         item = item_out(link);
         w = word(item);
-        if (boat && proc == kProcCannon) item = kBombs, w = Word::fire, pad = true;
+        if (!item) g_away = 0;
+        if (g_away > 0) {
+            // B put it away and the arm is still lowering it: the words are already the empty hand's (B the sword, no
+            // "Back" or "Put Away" on A or B, nothing on R or ZR), not one more step of the item's
+            g_away--;
+            if (b == 0 || b == kActReturn || b == kActPutAway) st8(kGameInfo + kBStatus, kActSword);
+            if (a == kActReturn || a == kActPutAway) st8(kGameInfo + kDoStatus, 0);
+            if (zr == kActSwitchArrow) st8(kGameInfo + kZrStatus, 0);
+            item = 0, w = Word::none;
+        } else if (boat && proc == kProcCannon) item = kBombs, w = Word::fire, pad = true;
         else if (boat && proc == kProcCrane) item = kGrapplingHook, w = Word::salvage, pad = true;
         else if (proc == kProcGlide) w = Word::none, shown(kActCancel);
         else if (item == kBombs) {}
         else if (scope(item) && (proc == kProcScope || proc == 0x8A)) pad = item != kTelescope;
         else if (item && (aim_on_foot(proc) || aim_on_boat(proc))) {
             if (!midair) shown(kActReturn);
+            // the bow's "Switch Arrow" (ZR): the game writes it each step the arrow can be switched and nothing while an
+            // arrow is drawn or shot (checkNextActionBowReady 023EB208), so it blinked while R was held. Kept on through
+            // the aim once shown (with magic left); ZR there gets the game's "can't" sound (the game itself ignores it)
+            if (!bow(item)) g_zr_seen = false;
+            else if (zr == kActSwitchArrow) g_zr_seen = true;
+            else if (zr == 0 && g_zr_seen && magic() >= 1) {
+                st8(kGameInfo + kZrStatus, kActSwitchArrow);
+                g_zr_ours = true;
+            }
         } else if (item) {
-            if (on_rope(proc) || (midair && item != kSkullHammer)) w = Word::none;
+            // on the grappling hook's rope R lets go, as A's "Let Go" (0x16) does: R says it
+            if (on_rope(proc)) w = item == kGrapplingHook && a == same_action(Word::let_go) ? Word::let_go : Word::none;
+            else if (midair && item != kSkullHammer) w = Word::none;
             // the game's own B here is the sword or nothing: B is free for the put-away
             if (!midair && !on_rope(proc) && (mode & kModeItemChange) && (b == 0 || b == kActSword)) {
                 g_b_away = true;
@@ -245,12 +292,21 @@ void aim_controls_hud(uint32_t link) {
             }
         }
     }
+    if (!playing(link) || !(item && (aim_on_foot(ld32(link + kCurProc)) || aim_on_boat(ld32(link + kCurProc))))) g_zr_seen = false;
+    // one word per action: where R says it, A's same word is not drawn (the corner's and the bottom centre's prompt; A
+    // still does it). Only drawn: the game's status stays, as its own checks read it (the boat fires its cannon only
+    // while A's status is Fire 0x3F, d_a_ship.cpp:2881). (R's plate is lit by the meter hooks at the end of this file)
+    {
+        const uint8_t same = same_action(w);
+        g_hide_a.store(same && playing(link) && ld8(kGameInfo + kDoStatus) == same, std::memory_order_relaxed);
+    }
     if (item && log_on()) {
         static uint32_t last = ~0u;
         const uint32_t now = ld32(link + kCurProc) << 16 | item << 4 | uint32_t(w);
         if (now != last) last = now, LOG("[use-r] item %02X out, proc %02X, mode %08X: R word %u, A %02X, B %02X", item,
                                          ld32(link + kCurProc), ld32(link + kModeFlg), unsigned(w), ld8(kGameInfo + kDoStatus), ld8(kGameInfo + kBStatus));
     }
+    if (!playing(link)) g_a_game.store(0, std::memory_order_relaxed);
     g_word.store(uint8_t(w), std::memory_order_relaxed);
     g_hide_r.store(item && select_item(2) != item, std::memory_order_relaxed);
     g_pad_state.store(pad, std::memory_order_relaxed);
@@ -275,7 +331,7 @@ bool g_drawn = false;
 game_look::Look g_look(kOwner, "use-items-r");
 
 std::atomic<int> g_words_state{0};  // 0 not read, 1 reading, 2 read, 3 failed
-std::string g_words[5];             // by Word (written before the state turns 2)
+std::string g_words[6];             // by Word (written before the state turns 2)
 const std::string& shown_word(Word w) {
     int expected = 0;
     if (g_words_state.compare_exchange_strong(expected, 1))
@@ -288,11 +344,15 @@ const std::string& shown_word(Word w) {
                 error.clear();
                 if (!game_layouts::file("CommandGuide_00_msbt", "CommandGuide_00.msbt", msbt, error)) continue;
                 const auto texts = msbt::texts(msbt);
-                constexpr const char* kLabels[5] = {nullptr, "T_ACT_Command_43", "T_ACT_Command_15", "T_ACT_Command_41", "T_ACT_Command_44"};
-                for (int i = 1; i < 5; i++)
+                // Let Go: the label the game's action table (USA 10491350, 8 bytes a code) gives A's rope code 0x16
+                std::string let_go = "T_ACT_Command_10";
+                if (const uint32_t p = ld32(GD(0x10491350) + 8 * uint32_t(same_action(Word::let_go))); p >= 0x10000000 && p < 0x10800000)
+                    let_go.assign((const char*)mem::ptr(p), strnlen((const char*)mem::ptr(p), 32));
+                const char* kLabels[6] = {nullptr, "T_ACT_Command_43", "T_ACT_Command_15", "T_ACT_Command_41", "T_ACT_Command_44", let_go.c_str()};
+                for (int i = 1; i < 6; i++)
                     if (const auto it = texts.find(kLabels[i]); it != texts.end()) g_words[i] = it->second;
-                LOG("[use-r] R's words: \"%s\", \"%s\", \"%s\", \"%s\" (CommandGuide_00.msbt), after %d tries", g_words[1].c_str(),
-                    g_words[2].c_str(), g_words[3].c_str(), g_words[4].c_str(), tries + 1);
+                LOG("[use-r] R's words: \"%s\", \"%s\", \"%s\", \"%s\", \"%s\" (%s) (CommandGuide_00.msbt), after %d tries", g_words[1].c_str(),
+                    g_words[2].c_str(), g_words[3].c_str(), g_words[4].c_str(), g_words[5].c_str(), let_go.c_str(), tries + 1);
                 g_words_state.store(2);
                 return;
             }
@@ -305,8 +365,133 @@ const std::string& shown_word(Word w) {
 bool named(uint32_t pane, const char* name) { return !std::strncmp((const char*)mem::ptr(pane + 0x80), name, 24); }
 }  // namespace
 
-// Pane::Draw (aspect.cpp), every pane: true, the pane is not drawn (R's item picture while another item is out)
+// (diagnostic, debug server "panefind NAME") the drawn panes with a name, for reading their fields with peek
+namespace {
+std::atomic<bool> g_find_on{false};
+std::mutex g_find_mu;
+std::string g_find_name;
+std::vector<uint32_t> g_found;
+}  // namespace
+void aim_controls_find(const std::string& name) {
+    std::lock_guard lk(g_find_mu);
+    g_find_name = name.substr(0, 23), g_found.clear();
+    g_find_on.store(!name.empty());
+}
+std::string aim_controls_found() {
+    std::lock_guard lk(g_find_mu);
+    std::string out;
+    char line[96];
+    for (const uint32_t p : g_found) {
+        const uint32_t parent = ld32(p + 0x0C);
+        std::snprintf(line, sizeof line, "%08X parent %08X %.24s\n", p, parent, parent ? (const char*)mem::ptr(parent + 0x80) : "-");
+        out += line;
+    }
+    return out.empty() ? "none drawn yet\n" : out;
+}
+
+// ---- the corner's action words in R's look (round 2, the owner 18 Dec: "make every command word we draw ... match Fire's size
+// and outline colour"). The game draws them a little larger with a lighter, softer blue edge than R's word; with the mod on
+// they are drawn here as R's is (the same font, size and edge), each where the game puts it: the button cluster's text
+// panes (CommandGuide_00 T_Command*_00 on their button's picture), read as drawn (measured on ZeldaSW2 18 Dec, ZR "Stop":
+// the UTF-16 text at +0xA4, its length +0xCE, the size +0x3C, the base position +0x47 and the text position +0xD0 (Cafe
+// lyt: horizontal | vertical << 2; 0 centre, 1 left / top, 2 right / bottom), the line height +0xBC (38), the colours
+// +0xAC, the global matrix +0x48 (the cluster's scale 0.8; x +0xC, y +0x1C from the screen's centre, y up)).
+// Not the bottom centre's prompt (CommandA_00) nor the menus' (other parents), nor a word with a message code in it.
+namespace {
+constexpr int kWordPanes = 8;
+constexpr const char* kWordPane[kWordPanes] = {"T_CommandA_00", "T_CommandB_00", "T_CommandX_00", "T_CommandY_00",
+                                                "T_CommandZR_00", "T_CommandR_00", "T_CommandL_00", "T_CommandZL_00"};
+constexpr const char* kWordParent[kWordPanes] = {"P_A_00", "P_B_00", "P_X_00", "P_Y_00", "P_ZR_00", "P_R_00", "P_L_00", "P_ZL_00"};
+// R's word is 25.7 to the game's 30.4 high line (its line 38 x the cluster's 0.8): every word at that ratio of its own
+constexpr float kOurSize = 25.7f / 30.4f;
+struct GameWord {
+    std::string text;
+    float x = 0, y = 0, size = 0, fade = 0;  // the anchor (TV units, 1280 x 720): x by `align`, y the line's centre
+    int align = 0;                            // 0 centre, 1 left, 2 right
+    uint32_t rgb = 0xFFFFFF;
+    uint64_t pass = 0;
+};
+GameWord g_game_words[kWordPanes];        // (g_plate_mu)
+std::atomic<bool> g_restyle{false};       // the service draws the corner's words now (the mod on, in the game)
+
+int word_pane(uint32_t pane) {
+    const char* n = (const char*)mem::ptr(pane + 0x80);
+    if (std::strncmp(n, "T_Command", 9) != 0) return -1;
+    const uint32_t parent = ld32(pane + 0x0C);
+    if (!guest(parent, 0xA0)) return -1;
+    for (int i = 0; i < kWordPanes; i++)
+        if (named(pane, kWordPane[i])) return named(parent, kWordParent[i]) ? i : -1;
+    return -1;
+}
+void utf8(std::string& out, uint32_t cp) {
+    if (cp < 0x80) out += char(cp);
+    else if (cp < 0x800) out += char(0xC0 | cp >> 6), out += char(0x80 | (cp & 0x3F));
+    else out += char(0xE0 | cp >> 12), out += char(0x80 | (cp >> 6 & 0x3F)), out += char(0x80 | (cp & 0x3F));
+}
+// true: noted, and the game's own drawing is skipped
+bool note_word(int i, uint32_t pane, bool (*on_tv)(uint32_t root)) {
+    constexpr uint32_t kParent = 0x0C, kFlags = 0x44, kAlpha = 0x45, kBase = 0x47, kGlobal = 0x48, kSize = 0x3C, kText = 0xA4,
+                       kTop = 0xAC, kLine = 0xBC, kLength = 0xCE, kTextPos = 0xD0;
+    if (!(ld8(pane + kFlags) & 1)) return false;
+    float fade = ld8(pane + kAlpha) / 255.f;
+    uint32_t root = pane;
+    for (int d = 0; d < 32 && guest(ld32(root + kParent), 0x90); d++) {
+        root = ld32(root + kParent);
+        if (!(ld8(root + kFlags) & 1)) return false;
+        if (ld8(root + kFlags) & 2) fade *= ld8(root + kAlpha) / 255.f;
+    }
+    if (!on_tv(root)) return false;
+    const uint32_t text = ld32(pane + kText), length = ld16(pane + kLength);
+    if (!length || length > 64 || text < mem::kMem2Start || text + 2 * length > mem::kMem2End || (text & 1)) return false;
+    std::string word;
+    for (uint32_t k = 0; k < length; k++) {
+        const uint32_t cp = ld16(text + 2 * k);
+        if (cp < 0x20 || (cp >= 0xD800 && cp <= 0xF8FF)) return false;  // a message code, a button picture: the game's
+        utf8(word, cp);
+    }
+    const float m00 = (float)ldf32(pane + kGlobal), m11 = (float)ldf32(pane + kGlobal + 0x14);
+    const float tx = (float)ldf32(pane + kGlobal + 0xC), ty = (float)ldf32(pane + kGlobal + 0x1C);
+    const float w = (float)ldf32(pane + kSize), h = (float)ldf32(pane + kSize + 4), line = (float)ldf32(pane + kLine);
+    if (!std::isfinite(m00 + m11 + tx + ty + w + h + line) || m11 <= 0 || line <= 0) return false;
+    const int base = ld8(pane + kBase), pos = ld8(pane + kTextPos);
+    // the pane's box from its origin (y up), then the line in it
+    const int bh = base & 3, bv = base >> 2 & 3, th = pos & 3, tv = pos >> 2 & 3;
+    const float left = bh == 1 ? 0 : bh == 2 ? -w : -w / 2, top = bv == 1 ? 0 : bv == 2 ? h : h / 2;
+    const float ax = th == 1 ? left : th == 2 ? left + w : left + w / 2;
+    const float ay = tv == 1 ? top - line / 2 : tv == 2 ? top - h + line / 2 : top - h / 2;
+    const uint32_t colour = ld32(pane + kTop);
+    std::lock_guard lk(g_plate_mu);
+    GameWord& g = g_game_words[i];
+    g.text = std::move(word);
+    g.x = 640 + tx + m00 * ax, g.y = 360 - (ty + m11 * ay);
+    g.size = kOurSize * line * m11;
+    g.fade = fade * (colour & 0xFF) / 255.f;
+    g.align = th == 1 ? 1 : th == 2 ? 2 : 0;
+    g.rgb = colour >> 8;
+    g.pass = g_pass.load(std::memory_order_relaxed);
+    return true;
+}
+}  // namespace
+
+// Pane::Draw (aspect.cpp), every pane: true, the pane is not drawn (R's item picture while another item is out, the
+// corner's action words while drawn in R's look)
 bool aim_controls_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
+    {
+        const char* n = (const char*)mem::ptr(pane + 0x80);
+        const bool hide_a = g_on.load(std::memory_order_relaxed) && g_hide_a.load(std::memory_order_relaxed);
+        if (n[0] == 'L' && hide_a && named(pane, "L_CommandA_00")) return true;  // the bottom centre's "A ..." prompt
+        if (n[0] == 'T' && n[1] == '_' && n[2] == 'C') {
+            const int i = word_pane(pane);
+            if (i == 0 && hide_a) return true;  // A's word in the corner
+            if (i >= 0 && g_restyle.load(std::memory_order_relaxed) && !button_glyphs::words_tinted()) return note_word(i, pane, on_tv);
+        }
+    }
+    if (g_find_on.load(std::memory_order_relaxed)) {
+        std::lock_guard lk(g_find_mu);
+        if (named(pane, g_find_name.c_str()) && g_found.size() < 16 &&
+            std::find(g_found.begin(), g_found.end(), pane) == g_found.end())
+            g_found.push_back(pane);
+    }
     if (!g_on.load(std::memory_order_relaxed)) return false;
     const char* n = (const char*)mem::ptr(pane + 0x80);
     if ((n[0] != 'L' && n[0] != 'P') || n[1] != '_' || n[2] != 'R') return false;
@@ -341,38 +526,72 @@ void aim_controls_service(Cpu* c) {
     (void)wanted;
     const playctx::PlayContext ctx = play_context();
     if (!g_on.load(std::memory_order_relaxed) || !ctx.has(playctx::kInGame) || !ctx.has(playctx::kLink)) {
-        g_word.store(0), g_hide_r.store(false), g_pad_state.store(false);
+        g_word.store(0), g_hide_r.store(false), g_pad_state.store(false), g_restyle.store(false), g_hide_a.store(false);
         return none();
     }
+    g_restyle.store(true, std::memory_order_relaxed);
     const Word w = Word(g_word.load(std::memory_order_relaxed));
     Plate plate;
+    GameWord words[kWordPanes];
     {
         std::lock_guard lk(g_plate_mu);
         plate = g_plate;
+        for (int i = 0; i < kWordPanes; i++)
+            if (g_game_words[i].pass + 3 >= pass && g_game_words[i].fade > 0) words[i] = g_game_words[i];
     }
-    if (w == Word::none || !ctx.has(playctx::kInPlay) || plate.pass + 3 < pass || plate.fade <= 0) return none();
-    const std::string& word = shown_word(w);
-    if (word.empty()) return none();
-    // As the HUD writes ZR's word on its plate (measured on ZeldaSW2 17 Dec: right-aligned at x 1230, the plate's centre
-    // at 1202; the letters' centre about 10 under the plate's; the size 25.7, calculated from "Switch Arrow" 145 wide,
-    // bow_stock.png). With R's own item its picture and count are on the plate: the word goes under them, at the right
+    namespace font = story_notebook::font;
+    g_look.ui = &story_notebook::game_ui();
+    struct Wanted {
+        hud::Command t;
+        int align;  // 0 centre, 1 left, 2 right (at t.x)
+    };
+    std::vector<Wanted> todo;
+    std::vector<std::string> todo_text;
+    // the game's corner words, as R's
+    for (const GameWord& g : words) {
+        if (g.text.empty() || g.size <= 0) continue;
+        hud::Command t;
+        t.kind = hud::Command::Text;
+        t.anchor = hud::Anchor::Center;
+        t.text = font::kBold + font::kBlueEdge + g.text, t.size = g.size;
+        t.x = g.x, t.y = g.y - g.size / 2;  // (x: moved by the width below)
+        t.rgba = g.rgb << 8 | uint32_t(std::min(1.f, g.fade) * 255.f + 0.5f);
+        todo.push_back({t, g.align});
+    }
+    // R's own word: as the HUD writes ZR's word on its plate (measured on ZeldaSW2 17 Dec: right-aligned at x 1230, the
+    // plate's centre at 1202; the letters' centre about 10 under the plate's; the size 25.7, calculated from "Switch Arrow"
+    // 145 wide, bow_stock.png). With R's own item its picture and count are on the plate: the word goes under them, at the
+    // right
     constexpr float kSize = 25.7f, kRight = 28, kDown = 10, kOwnRight = 50, kOwnDown = 46;
     const bool own = !g_hide_r.load(std::memory_order_relaxed);
-    namespace font = story_notebook::font;
-    const std::string text = font::kBold + font::kBlueEdge + word;
-    g_look.ui = &story_notebook::game_ui();
-    g_look.load_glyphs(c, {text});
-    const float width = g_look.measure(font::plain_text(text), kSize);
-    if (width <= 0) return;  // (the glyphs aren't there yet: the next pass)
-    hud::Command t;
-    t.kind = hud::Command::Text;
-    t.anchor = hud::Anchor::Center;
-    t.text = text, t.size = kSize;
-    t.x = plate.x + (own ? kOwnRight : kRight) - width, t.y = plate.y + (own ? kOwnDown : kDown) - kSize / 2;
-    t.rgba = 0xFFFFFF00u | uint32_t(std::min(1.f, plate.fade) * 255.f + 0.5f);
+    const std::string& word = w == Word::none ? std::string() : shown_word(w);
+    if (!word.empty() && ctx.has(playctx::kInPlay) && plate.pass + 3 >= pass && plate.fade > 0) {
+        hud::Command t;
+        t.kind = hud::Command::Text;
+        t.anchor = hud::Anchor::Center;
+        t.text = font::kBold + font::kBlueEdge + word, t.size = kSize;
+        t.x = plate.x + (own ? kOwnRight : kRight), t.y = plate.y + (own ? kOwnDown : kDown) - kSize / 2;
+        t.rgba = 0xFFFFFF00u | uint32_t(std::min(1.f, plate.fade) * 255.f + 0.5f);
+        todo.push_back({t, 2});
+    }
+    if (todo.empty()) return none();
+    for (const auto& want : todo) todo_text.push_back(want.t.text);
+    g_look.load_glyphs(c, todo_text);
+    std::vector<hud::Command> placed;
+    float width = 0;
+    for (const auto& want : todo) {
+        hud::Command t = want.t;
+        const float tw = g_look.measure(font::plain_text(t.text), t.size);
+        if (tw <= 0) continue;  // (the glyphs aren't there yet: the next pass)
+        if (want.align == 2) t.x -= tw;
+        else if (want.align == 0) t.x -= tw / 2;
+        if (&want == &todo.back() && !word.empty()) width = tw;
+        placed.push_back(t);
+    }
+    if (placed.empty()) return;
     auto& store = hud::store();
     std::vector<hud::Handle> images;
-    std::vector<hud::Command> texts = g_look.render({t}, images, 0);
+    std::vector<hud::Command> texts = g_look.render(placed, images, 0);
     story_notebook::fit_to_screen(texts, 0);
     const hud::Handle list = store.begin(kOwner, 0);
     if (!list) return;
@@ -385,16 +604,18 @@ void aim_controls_service(Cpu* c) {
     if (log_on()) {
         static int last = -1;
         const int now = int(w) * 2 + own;
-        if (now != last) last = now, LOG("[use-r] R says \"%s\" (%.0f wide) at plate (%.0f, %.0f), %s", word.c_str(), width, plate.x, plate.y,
-                                         own ? "under its own item" : "its item hidden");
+        if (now != last && !word.empty())
+            last = now, LOG("[use-r] R says \"%s\" (%.0f wide) at plate (%.0f, %.0f), %s", word.c_str(), width, plate.x, plate.y,
+                            own ? "under its own item" : "its item hidden");
     }
 }
 
 void aim_controls_reset() {  // a state load
     g_prev_r = g_released = g_b_away = false;
     g_b_back = g_throw = 0;
-    g_scope_steps = 0;
-    g_word.store(0), g_hide_r.store(false), g_pad_state.store(false);
+    g_scope_steps = g_away = 0;
+    g_zr_seen = g_zr_ours = false;
+    g_word.store(0), g_hide_r.store(false), g_pad_state.store(false), g_a_game.store(0), g_hide_a.store(false);
 }
 
 // ---- the hooks' side ----
@@ -414,6 +635,7 @@ bool aim_b_back(Cpu* c, uint32_t link) {
         Cpu call = *c;
         guest_call(&call, GC(0x023ECEF0), {link});
     }
+    if (done) g_away = kAwaySteps;
     if (log_on()) LOG("[use-r] B while aiming: %s", done ? "put away" : "the game's put-away did not act");
     return true;
 }
@@ -428,7 +650,7 @@ bool aim_b_put_away(Cpu* c, uint32_t link) {
     st8(kGameInfo + kDoStatus, was_do);
     st8(link + kItemTrigger, was_trig);
     if (ld16(link + kUpperAnime) != upper) {
-        g_b_back = 0, g_scope_steps = 0;
+        g_b_back = 0, g_scope_steps = 0, g_away = kAwaySteps;
         if (log_on()) LOG("[use-r] B: item %02X put away", ld16(link + kEquipItem));
     }
     return true;
@@ -453,3 +675,20 @@ extern "C" void hook_023EFB68(Cpu* c) {
     if (!mods::aim_b_put_away(c, c->r[3])) f_023EFB68_orig(c);
 }
 extern "C" void hook_023EA1AC(Cpu* c) { mods::aim_bomb_throw(c, c->r[3]); }
+
+// R's plate lit where R does something: dMeter_xyMove (02599584) asks meterItemDim (02592144, dMeter_itemAlphaCheckHD) for
+// X's, Y's and then R's own item, in that order (d_meter_02.cpp:1339), and dims what can't be used now; on the rope only the
+// grappling hook can (d_meter_00.cpp:284), so R's plate was dimmed while R let go. Its third answer is "lit" while R has a word
+namespace {
+thread_local int t_dim_call = -1;
+}
+extern "C" void hook_02599584(Cpu* c) {
+    t_dim_call = 0;
+    f_02599584_orig(c);
+    t_dim_call = -1;
+}
+extern "C" void hook_02592144(Cpu* c) {
+    const int call = t_dim_call >= 0 ? t_dim_call++ : -1;
+    f_02592144_orig(c);
+    if (call == 2 && mods::aim_controls() && mods::aim_controls_r_word()) c->r[3] = 0;
+}

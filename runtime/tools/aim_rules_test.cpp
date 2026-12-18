@@ -15,6 +15,9 @@ int main() {
     for (uint16_t i : {kSkullHammer, kDekuLeaf, kEmptyBottle}) CHECK(usable(i) && word(i) == Word::swing);
     for (uint16_t i : {kTelescope, kPictoBox, kDeluxePictoBox}) CHECK(usable(i) && word(i) == Word::none);
     CHECK(word(kBombs) == Word::thrown && !usable(kBombs));  // (a held bomb is an actor, not the item in hand)
+    // one word per action: A's same word is hidden where R says it
+    CHECK(same_action(Word::fire) == 0x3F && same_action(Word::thrown) == 0x0E && same_action(Word::salvage) == 0x40);
+    CHECK(same_action(Word::let_go) == 0x16 && same_action(Word::swing) == 0 && same_action(Word::none) == 0);
     // R stays its own button: nothing, an enemy's weapon, the leaf in flight (its own rule), the sword, Iron Boots,
     // Magic Armor, the Wind Waker, full bottles, bait, pear, letters
     for (uint16_t i : {0x100, 0x101, 0x102, 0x103, 0x29, 0x2A, 0x22, 0x51, 0x52, 0x57, 0x59, 0x82, 0x83, 0x98, 0xFF}) CHECK(!usable(i));

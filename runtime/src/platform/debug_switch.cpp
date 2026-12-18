@@ -554,6 +554,16 @@ debugsrv::Reply aimon_cmd(const debugsrv::Args& a) {
     mods::set_aim_controls(on);
     return debugsrv::ok(on ? "aimon: Use items with R on (not saved)" : "aimon: Use items with R off (not saved)");
 }
+// (Use items with R round 2) the drawn panes with a name, for reading their fields with peek; no name: the list
+debugsrv::Reply panefind_cmd(const debugsrv::Args& a) {
+    if (a.empty()) {
+        const std::string found = mods::aim_controls_found();
+        mods::aim_controls_find("");
+        return debugsrv::ok(found);
+    }
+    mods::aim_controls_find(a[0]);
+    return debugsrv::ok("panefind: noting panes named " + a[0]);
+}
 debugsrv::Reply touch_cmd(const debugsrv::Args& a) {
     if (!a.empty() && a[0] == "up") {
         input::debug_touch_up();
@@ -816,6 +826,7 @@ void start() {
     debugsrv::add_command("dpadsmooth", "dpadsmooth 0|1         (D-pad items) X / Y / R flights: 1 drawn as the d-pad's, 0 the game's own",
                           dpadsmooth_cmd);
     debugsrv::add_command("dpadstrip", "dpadstrip U            (D-pad items) the Items screen's Y / X / R strip U units lower (17; not saved)", dpadstrip_cmd);
+    debugsrv::add_command("panefind", "panefind [NAME]        (diagnostic) note the panes drawn named NAME; no NAME: list them", panefind_cmd);
     debugsrv::add_command("aimon", "aimon 0|1              (Use items with R) the mod off / on for a comparison (not saved)", aimon_cmd);
     debugsrv::add_command("touch", "touch X Y [MS] | up    (test) a finger on the touch screen at X, Y (1280 x 720 pixels) for MS ms", touch_cmd);
     debugsrv::add_command("drag", "drag X0 Y0 X1 Y1 [MOVE [HOLD [END]]]  (test) a finger dragged across the touch screen (pixels, ms)", drag_cmd);

@@ -720,6 +720,11 @@ extern "C" void hook_026F8CD0(Cpu* c) {
     button_glyphs::calculate_parts(c, f_026F8CD0_orig);
 }
 
+bool button_glyphs::words_tinted() {
+    const PromptStyle look = style();
+    return look.face != FaceStyle::kOriginal && look.text_colours;
+}
+
 bool button_glyphs::guide_shift(uint32_t pane, float& right, float& down) {
     if (!pane || (pane != g_guide_all[0].load(std::memory_order_relaxed) && pane != g_guide_all[1].load(std::memory_order_relaxed)))
         return false;

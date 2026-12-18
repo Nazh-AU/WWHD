@@ -14,7 +14,18 @@ constexpr uint16_t kTelescope = 0x20, kPictoBox = 0x23, kGrapplingHook = 0x25, k
                    kBoomerang = 0x2D, kHookshot = 0x2F, kBombs = 0x31, kSkullHammer = 0x33, kDekuLeaf = 0x34,
                    kBowFireIce = 0x35, kBowLight = 0x36, kEmptyBottle = 0x50;
 
-enum class Word : uint8_t { none, fire, thrown, swing, salvage };  // R's word on the HUD
+enum class Word : uint8_t { none, fire, thrown, swing, salvage, let_go };  // R's word on the HUD
+// A's action code (dActionStatus) with the same word as R's: A's is hidden, one word per action (A still does it).
+// Fire 0x3F (the cannon), Throw 0x0E (a held bomb), Salvage 0x40 (the salvage arm), Let Go 0x16 (the rope)
+constexpr uint8_t same_action(Word w) {
+    switch (w) {
+    case Word::fire: return 0x3F;
+    case Word::thrown: return 0x0E;
+    case Word::salvage: return 0x40;
+    case Word::let_go: return 0x16;
+    default: return 0;
+    }
+}
 
 constexpr bool bow(uint16_t item) { return item == kBow || item == kBowFireIce || item == kBowLight; }
 constexpr bool scope(uint16_t item) { return item == kTelescope || item == kPictoBox || item == kDeluxePictoBox; }

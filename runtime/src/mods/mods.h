@@ -253,6 +253,7 @@ void note_blue(uint32_t root, bool blue);
 // ---- (this fork, 2026-12-18) Use items with R (aim_controls.cpp; rules in aim_rules.h): while an item is out R uses it,
 // ZR keeps the game's second job (arrows, shield, setting a bomb down) and B puts it away. On by default (AGENTS.md).
 bool aim_controls();
+bool aim_controls_r_word();                            // R has a word now (its plate is lit)
 void set_aim_controls(bool on);
 void aim_controls_pad(input::PadState& p);             // pad_play_rules: R as A (cannon, salvage arm, Picto Box)
 int aim_controls_before_input(uint32_t link);          // around setStickData (quick_use.cpp's hook): R let through
@@ -263,6 +264,8 @@ void aim_controls_hud(uint32_t link);                  // the end of Link's step
 bool aim_controls_pane(uint32_t pane, bool (*on_tv)(uint32_t root));  // Pane::Draw (aspect.cpp); true: not drawn
 void aim_controls_service(Cpu* c);                     // frame boundary (interp.cpp): R's word
 void aim_controls_reset();                             // a state load
+void aim_controls_find(const std::string& name);       // (diagnostic, debug server panefind) note the panes drawn by name
+std::string aim_controls_found();
 // ---- the context buttons on the touch controls (context_touch.cpp; rules in touch_play.h) ----
 // the active controller's pad read, after the item ring: items by tap, auto put-away, the ZL latch (touch play only)
 void context_touch_pad(input::PadState& p, bool repeat);
