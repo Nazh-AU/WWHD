@@ -255,6 +255,7 @@ void note_blue(uint32_t root, bool blue);
 bool aim_controls();
 bool aim_controls_r_word();                            // R has a word now (its plate is lit)
 void set_aim_controls(bool on);
+void set_aim_controls_debug(int log, int fix);           // (debug server aimlog) its log lines live; round 3's fixes (-1 as is)
 void aim_controls_pad(input::PadState& p);             // pad_play_rules: R as A (cannon, salvage arm, Picto Box)
 int aim_controls_before_input(uint32_t link);          // around setStickData (quick_use.cpp's hook): R let through
 void aim_controls_restore_input(int mode);

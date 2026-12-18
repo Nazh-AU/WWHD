@@ -40,6 +40,9 @@ int main() {
 
     // the aim states and the rope are apart
     for (uint32_t p = 0; p < 0x100; p++) CHECK(!(aim_on_foot(p) && (on_rope(p) || aim_on_boat(p))));
+    // defending is neither (round 3), and plain crouching is not defending
+    CHECK(defending(0x0C) && defending(0x0D) && !defending(0x0E) && !defending(0x04));
+    for (uint32_t p = 0; p < 0x100; p++) CHECK(!(defending(p) && (aim_on_foot(p) || on_rope(p) || aim_on_boat(p))));
 
     PadR r;
     CHECK(r.step(false, true) == 0);  // R in play: untouched

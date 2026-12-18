@@ -27,7 +27,9 @@
 //   it). R's word (Fire, Throw, Swing, Salvage) is the game's own, from the player's CommandGuide_00.msbt; the HUD has
 //   no text on R (CommandGuide_00.bflyt: A, B, X and ZR only), so it is drawn here. With another button's item out, R's
 //   item picture (L_RItemIcon_00) is not drawn until the item is put away. The bow's arrow box and ZR's "Switch Arrow"
-//   are the game's own.
+//   are the game's own. A hidden word stays hidden through the step its state ends in and the HUD's one-step lag (round
+//   3). With the item in hand while Link is busy with it (defending with ZR, a swing) B says nothing and A's "Put Away" is
+//   hidden: B can't draw the sword there.
 //
 // Left as the game has them: the sword, enemies' weapons, the Wind Waker, what is used at once or worn (full bottles,
 // bait, pears, letters, Iron Boots, Magic Armor), the boomerang in flight (the hand is empty), the bow mini-game.
@@ -101,7 +103,15 @@ std::atomic<uint8_t> g_word{0};       // Word on R now
 std::atomic<bool> g_hide_r{false};    // another button's item is out: R's item picture is not drawn
 std::atomic<bool> g_pad_state{false}; // the cannon, the salvage arm or the Picto Box's view: R may count as A
 std::atomic<uint8_t> g_a_game{0};     // A's action as the game set it
-std::atomic<bool> g_hide_a{false};    // A's word is R's: not drawn (A's status stays the game's)
+std::atomic<bool> g_hide_a{false};    // A's word is said by another button (R's word, or B's): not drawn
+uint8_t g_hidden_act = 0;             // the action hidden on A (its status may outlast the state by a step)
+int g_hidden_left = 0;                // steps the hiding lasts once A's status is no longer that action
+int g_hidden_since = 0;               // steps since the state that hides it
+// the HUD draws A's word a step after its status (the log of round 3: "Throw" drawn the step its status was already 0),
+// so 1 step would do; 3 for a margin. A's status still the hidden action: hidden for at most 15 steps (0.5 s) past the state
+constexpr int kHideLag = 3, kHideCap = 15;
+std::atomic<bool> g_round3{true};     // (debug server "aimlog fix 0|1") round 3's fixes, for a comparison
+std::atomic<bool> g_log_live{false};  // (debug server "aimlog 0|1") the log lines without the [dev] variable
 
 bool is_link(uint32_t link) {
     return link && (link & 3) == 0 && link >= mem::kMem2Start && link + kLinkSize <= mem::kMem2End &&
@@ -135,7 +145,7 @@ uint8_t item_slot(uint32_t link, uint16_t item) {
     for (uint32_t s = 0; s < 5; s++) select[s] = select_item(s);
     return slot_of(item, ld8(link + kReadyItemBtn), select);
 }
-bool log_on() { return dpad_items_log_on(); }
+bool log_on() { return dpad_items_log_on() || g_log_live.load(std::memory_order_relaxed); }
 uint8_t magic() {
     const uint32_t save = ld32(kSave);
     return save >= 0x10000000 && save < mem::kMem2End - 0x40 ? ld8(save + 0x34) : 0;
@@ -147,6 +157,11 @@ bool aim_controls_r_word() { return g_word.load(std::memory_order_relaxed) != 0;
 void set_aim_controls(bool on) {
     g_on.store(on, std::memory_order_relaxed);
     LOG("[use-r] Use items with R: %s", on ? "on" : "off");
+}
+void set_aim_controls_debug(int log, int fix) {
+    if (log >= 0) g_log_live.store(log != 0, std::memory_order_relaxed);
+    if (fix >= 0) g_round3.store(fix != 0, std::memory_order_relaxed);
+    LOG("[use-r] log %s, round 3's fixes %s", g_log_live.load() ? "on" : "off", g_round3.load() ? "on" : "off");
 }
 
 // The pad read (pad_play_rules): R as A where the game reads A off the pad itself
@@ -245,6 +260,8 @@ void aim_controls_hud(uint32_t link) {
     uint16_t item = 0;
     Word w = Word::none;
     bool pad = false;
+    uint8_t b_said = 0;  // the action B says this step in A's place (A's same word goes)
+    const bool round3 = g_round3.load(std::memory_order_relaxed);
     if (playing(link)) {
         const uint32_t proc = ld32(link + kCurProc), mode = ld32(link + kModeFlg);
         const bool boat = on_boat(), midair = (mode & kModeMidair) != 0;
@@ -253,6 +270,7 @@ void aim_controls_hud(uint32_t link) {
         auto shown = [&](uint8_t act) {  // B says it; A's same word goes
             st8(kGameInfo + kBStatus, act);
             if (a == act) st8(kGameInfo + kDoStatus, 0);
+            b_said = act;
         };
         item = item_out(link);
         w = word(item);
@@ -269,6 +287,13 @@ void aim_controls_hud(uint32_t link) {
         else if (boat && proc == kProcCrane) item = kGrapplingHook, w = Word::salvage, pad = true;
         else if (proc == kProcGlide) w = Word::none, shown(kActCancel);
         else if (item == kBombs) {}
+        else if (round3 && defending(proc) && !boat) {
+            // ZR held, defending with the item in hand: B does nothing there, so neither the sword on B nor the game's
+            // "Put Away" on A (it moved there from B for two steps as the defence began; measured 18 Dec, proc 0C:
+            // A 08 B 35, then A 00 B 35 while held)
+            if (b == kActSword || b == kActPutAway || b == kActReturn) st8(kGameInfo + kBStatus, 0);
+            b_said = kActPutAway;  // (A's status stays the game's: only its word is not drawn)
+        }
         else if (scope(item) && (proc == kProcScope || proc == 0x8A)) pad = item != kTelescope;
         else if (item && (aim_on_foot(proc) || aim_on_boat(proc))) {
             if (!midair) shown(kActReturn);
@@ -289,6 +314,12 @@ void aim_controls_hud(uint32_t link) {
             if (!midair && !on_rope(proc) && (mode & kModeItemChange) && (b == 0 || b == kActSword)) {
                 g_b_away = true;
                 shown(kActPutAway);
+            } else if (round3 && !midair && !on_rope(proc) && !boat && b == kActSword) {
+                // (round 3) the item in hand while Link is busy with it (the hammer's swing, procs 52 to 54, measured 18 Dec:
+                // B the sword, A "Put Away" for the swing): B can't draw the sword there, so B says nothing rather than
+                // flick from "Put Away" to the sword and back, and A's "Put Away" stays hidden
+                st8(kGameInfo + kBStatus, 0);
+                b_said = kActPutAway;
             }
         }
     }
@@ -296,9 +327,43 @@ void aim_controls_hud(uint32_t link) {
     // one word per action: where R says it, A's same word is not drawn (the corner's and the bottom centre's prompt; A
     // still does it). Only drawn: the game's status stays, as its own checks read it (the boat fires its cannon only
     // while A's status is Fire 0x3F, d_a_ship.cpp:2881). (R's plate is lit by the meter hooks at the end of this file)
+    // Round 3 (the owner 18 Dec: "fix it so A never flashes a hidden word during any transition"): the step the state ends in
+    // (the bomb thrown, the rope let go, the leaf closed) can still have A's status for it, and the HUD draws A's word a
+    // step after its status; either way A showed the word for a step. So the hiding outlasts the state: while A's status
+    // is still the hidden action (up to kHideCap), then kHideLag steps more, unless the game gives A another action.
     {
-        const uint8_t same = same_action(w);
-        g_hide_a.store(same && playing(link) && ld8(kGameInfo + kDoStatus) == same, std::memory_order_relaxed);
+        const uint8_t a_now = ld8(kGameInfo + kDoStatus), same = same_action(w);
+        const uint8_t hide_now = same && a_now == same ? same : b_said;
+        bool hide = false;
+        if (!playing(link)) g_hidden_act = 0, g_hidden_left = 0;
+        else if (!round3) {
+            g_hidden_act = 0, g_hidden_left = 0;
+            hide = same && a_now == same;
+        } else {
+            if (hide_now) g_hidden_act = hide_now, g_hidden_since = 0;
+            else if (g_hidden_since < 1000) g_hidden_since++;
+            if (g_hidden_act && a_now != 0 && a_now != g_hidden_act) {
+                // the game has another word for A (the cannon put away: "Fire" to "Set Sail" in one step); the HUD still
+                // draws the last step's word this step, so hidden if that was ("Fire" drawn one pass otherwise, 18 Dec)
+                hide = g_hidden_left > 0;
+                g_hidden_act = 0, g_hidden_left = 0;
+            } else {
+                if (g_hidden_act && (hide_now || (a_now == g_hidden_act && g_hidden_since <= kHideCap))) g_hidden_left = kHideLag;
+                else if (g_hidden_left > 0) g_hidden_left--;
+                if (g_hidden_left == 0) g_hidden_act = 0;
+                hide = g_hidden_act != 0;
+            }
+        }
+        g_hide_a.store(hide, std::memory_order_relaxed);
+    }
+    if (log_on() && is_link(link)) {
+        static uint32_t last = ~0u;
+        const uint32_t now = ld32(link + kCurProc) << 24 | uint32_t(ld8(kGameInfo + kDoStatus)) << 16 |
+                             uint32_t(ld8(kGameInfo + kBStatus)) << 8 | uint32_t(g_hide_a.load()) << 6 | uint32_t(w);
+        if (now != last)
+            last = now, LOG("[use-r] step: proc %02X item %02X | A %02X B %02X ZR %02X | R word %u | A hidden %u (%02X, %d left)",
+                            ld32(link + kCurProc), item, ld8(kGameInfo + kDoStatus), ld8(kGameInfo + kBStatus),
+                            ld8(kGameInfo + kZrStatus), unsigned(w), unsigned(g_hide_a.load()), g_hidden_act, g_hidden_left);
     }
     if (item && log_on()) {
         static uint32_t last = ~0u;
@@ -478,11 +543,15 @@ bool note_word(int i, uint32_t pane, bool (*on_tv)(uint32_t root)) {
 bool aim_controls_pane(uint32_t pane, bool (*on_tv)(uint32_t root)) {
     {
         const char* n = (const char*)mem::ptr(pane + 0x80);
-        const bool hide_a = g_on.load(std::memory_order_relaxed) && g_hide_a.load(std::memory_order_relaxed);
-        if (n[0] == 'L' && hide_a && named(pane, "L_CommandA_00")) return true;  // the bottom centre's "A ..." prompt
+        const bool hide = g_on.load(std::memory_order_relaxed) && g_hide_a.load(std::memory_order_relaxed);
+        if (n[0] == 'L' && hide && named(pane, "L_CommandA_00")) return true;  // the bottom centre's "A ..." prompt
         if (n[0] == 'T' && n[1] == '_' && n[2] == 'C') {
             const int i = word_pane(pane);
-            if (i == 0 && hide_a) return true;  // A's word in the corner
+            if (i == 0 && hide) {  // A's word in the corner
+                std::lock_guard lk(g_plate_mu);
+                g_game_words[0].pass = 0;  // (nor the word noted before: R's look keeps a word 3 passes)
+                return true;
+            }
             if (i >= 0 && g_restyle.load(std::memory_order_relaxed) && !button_glyphs::words_tinted()) return note_word(i, pane, on_tv);
         }
     }
@@ -538,6 +607,13 @@ void aim_controls_service(Cpu* c) {
         plate = g_plate;
         for (int i = 0; i < kWordPanes; i++)
             if (g_game_words[i].pass + 3 >= pass && g_game_words[i].fade > 0) words[i] = g_game_words[i];
+    }
+    if (log_on()) {  // (round 3) what A's word draws, a line a change: the flashes
+        static std::string last = "-";
+        char line[96];
+        std::snprintf(line, sizeof line, "\"%s\" %.1f (hiding %u)", words[0].text.c_str(), words[0].text.empty() ? 0.f : words[0].fade,
+                      unsigned(g_hide_a.load(std::memory_order_relaxed)));
+        if (last != line) last = line, LOG("[use-r] pass %llu: A draws %s", (unsigned long long)pass, line);
     }
     namespace font = story_notebook::font;
     g_look.ui = &story_notebook::game_ui();
@@ -616,6 +692,7 @@ void aim_controls_reset() {  // a state load
     g_scope_steps = g_away = 0;
     g_zr_seen = g_zr_ours = false;
     g_word.store(0), g_hide_r.store(false), g_pad_state.store(false), g_a_game.store(0), g_hide_a.store(false);
+    g_hidden_act = 0, g_hidden_left = 0, g_hidden_since = 0;
 }
 
 // ---- the hooks' side ----

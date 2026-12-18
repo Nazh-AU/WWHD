@@ -58,6 +58,8 @@ constexpr bool aim_on_boat(uint32_t proc) { return proc >= 0x8B && proc <= 0x8D;
 constexpr uint32_t kProcScope = 0x00, kProcRopeSwing = 0x78, kProcGlide = 0x93, kProcCannon = 0x8E, kProcCrane = 0x8F;
 // on the grappling rope (ready to swing, swinging, hanging, climbing), or pulled by the hookshot
 constexpr bool on_rope(uint32_t proc) { return (proc >= 0x77 && proc <= 0x7C) || proc == 0x7E || proc == 0x7F || proc == 0x85; }
+// ZR held, defending (CROUCH_DEFENSE 0x0C, CROUCH_DEFENSE_SLIP 0x0D: d_a_player_main.h's daPyProc ids); not CROUCH 0x0E
+constexpr bool defending(uint32_t proc) { return proc == 0x0C || proc == 0x0D; }
 
 // The button the item is on (0 X, 1 Y, 2 R, 3 the fourth, 4 the boat's A): the game's own ready button when it holds
 // the item, else the first of the four that does, else the ready button as it is

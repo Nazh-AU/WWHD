@@ -554,6 +554,13 @@ debugsrv::Reply aimon_cmd(const debugsrv::Args& a) {
     mods::set_aim_controls(on);
     return debugsrv::ok(on ? "aimon: Use items with R on (not saved)" : "aimon: Use items with R off (not saved)");
 }
+// (Use items with R round 3) its log lines without the [dev] variable; round 3's fixes off / on for a comparison
+debugsrv::Reply aimlog_cmd(const debugsrv::Args& a) {
+    if (a.size() == 2 && a[0] == "fix") mods::set_aim_controls_debug(-1, a[1] != "0");
+    else if (a.size() == 1) mods::set_aim_controls_debug(a[0] != "0", -1);
+    else return debugsrv::err("aimlog 0|1 | aimlog fix 0|1");
+    return debugsrv::ok("aimlog: done (the log says what is on)");
+}
 // (Use items with R round 2) the drawn panes with a name, for reading their fields with peek; no name: the list
 debugsrv::Reply panefind_cmd(const debugsrv::Args& a) {
     if (a.empty()) {
@@ -827,6 +834,7 @@ void start() {
                           dpadsmooth_cmd);
     debugsrv::add_command("dpadstrip", "dpadstrip U            (D-pad items) the Items screen's Y / X / R strip U units lower (17; not saved)", dpadstrip_cmd);
     debugsrv::add_command("panefind", "panefind [NAME]        (diagnostic) note the panes drawn named NAME; no NAME: list them", panefind_cmd);
+    debugsrv::add_command("aimlog", "aimlog 0|1 | fix 0|1  (Use items with R) its log lines live; round 3's fixes (not saved)", aimlog_cmd);
     debugsrv::add_command("aimon", "aimon 0|1              (Use items with R) the mod off / on for a comparison (not saved)", aimon_cmd);
     debugsrv::add_command("touch", "touch X Y [MS] | up    (test) a finger on the touch screen at X, Y (1280 x 720 pixels) for MS ms", touch_cmd);
     debugsrv::add_command("drag", "drag X0 Y0 X1 Y1 [MOVE [HOLD [END]]]  (test) a finger dragged across the touch screen (pixels, ms)", drag_cmd);
