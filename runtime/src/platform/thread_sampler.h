@@ -26,5 +26,8 @@ void set_guest_stack(const uint32_t* r1);
 void start_flagged();
 // the render thread's present: a frame from startTick to endTick (armGetSystemTick); cheap when hitch mode is off
 void mark_frame(uint64_t startTick, uint64_t endTick, uint64_t frame);
+// (22 Dec 2026) the handle of the thread registered with `tag` ("game", "render"), else 0 (the performance overlay's
+// "perf cores": where they ran)
+uint32_t handle_of(const char* tag);
 #endif
 }

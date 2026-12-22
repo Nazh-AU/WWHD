@@ -4,6 +4,7 @@
 // with sampler 0; vertices, indices, the transform and texture uploads go through the stream ring.
 #include "dk.h"
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -230,6 +231,124 @@ void overlay_draw(ImDrawData* d, int ww, int wh, const DkImage& target, const Dk
         idxBase += l->IdxBuffer.Size;
     }
     set_linear(false);
+}
+
+// (this fork, 22 Dec 2026) the performance overlay's box: a picture painted on the CPU (perf_overlay/sw2_perf_box.hpp),
+// kept in one texture slot borrowed from the pool above (never given back, so Dear ImGui's pages never take it). The
+// image only grows; the picture goes into its top left, uploaded when its version changes, and is drawn as one quad,
+// texel for pixel, with the overlay's shaders and blend.
+void overlay_picture(const uint32_t* px, int w, int h, uint64_t version, int x, int y, int ww, int wh) {
+    static uint32_t slot = 0;
+    static uint32_t texW = 0, texH = 0;
+    static uint64_t uploaded = 0;
+    if (!px || w <= 0 || h <= 0 || ww <= 0 || wh <= 0) return;
+    const DkShader* vs = shader(kImguiVs);
+    const DkShader* fs = shader(kImguiFs);
+    if (!vs || !fs) return;
+    if (!slot) {
+        for (uint32_t i = kFirstSlot; i < kSlots && !slot; i++)
+            if (!g_tex[i].used) slot = i;
+        if (!slot) {
+            static bool told = false;
+            if (!told) LOG("[perf] deko3d: no free texture slot for the performance overlay's box"), told = true;
+            return;
+        }
+        g_tex[slot].used = true;  // (no image yet: made below)
+        texW = texH = 0;
+    }
+    Texture& t = g_tex[slot];
+    if (uint32_t(w) > texW || uint32_t(h) > texH) {
+        // grown in steps of 64 pixels, so a box a few pixels taller does not make a new image
+        if (texW) image_free_later(t.mem);
+        texW = std::max(texW, (uint32_t(w) + 63) & ~63u), texH = std::max(texH, (uint32_t(h) + 63) & ~63u);
+        DkImageLayoutMaker m;
+        dkImageLayoutMakerDefaults(&m, R.device);
+        m.format = DkImageFormat_RGBA8_Unorm;
+        m.dimensions[0] = texW;
+        m.dimensions[1] = texH;
+        image_tile_size_fix(m, m.dimensions[1]);
+        DkImageLayout layout;
+        dkImageLayoutInitialize(&layout, &m);
+        t.mem = image_alloc(uint32_t(dkImageLayoutGetSize(&layout)), dkImageLayoutGetAlignment(&layout));
+        dkImageInitialize(&t.image, &layout, t.mem.block, t.mem.offset);
+        DkImageView view;
+        dkImageViewDefaults(&view, &t.image);
+        DkImageDescriptor d;
+        dkImageDescriptorInitialize(&d, &view, false, false);
+        dkCmdBufPushData(R.cmd, image_descriptors() + slot * sizeof(DkImageDescriptor), &d, sizeof d);
+        uploaded = 0;
+        LOG("[perf] deko3d: the box's texture %u is %ux%u", slot, texW, texH);
+    }
+    if (version != uploaded) {
+        const uint32_t bytes = uint32_t(w) * uint32_t(h) * 4;
+        StreamAlloc s = stream_alloc(bytes, DK_IMAGE_LINEAR_STRIDE_ALIGNMENT);
+        if (!s) return;  // (logged by stream_alloc)
+        memcpy(s.cpu, px, bytes);
+        DkImageView view;
+        dkImageViewDefaults(&view, &t.image);
+        const DkCopyBuf src = {s.gpu, 0, 0};
+        const DkImageRect rect = {0, 0, 0, uint32_t(w), uint32_t(h), 1};
+        dkCmdBufCopyBufferToImage(R.cmd, &src, &view, &rect, 0);
+        dkCmdBufBarrier(R.cmd, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
+        uploaded = version;
+    }
+    // one quad, in the window's pixels (Dear ImGui's vertex format, white: the texture's own colours)
+    StreamAlloc vtx = stream_alloc(4 * sizeof(ImDrawVert), 16), idx = stream_alloc(6 * sizeof(ImDrawIdx), 16),
+                ubo = stream_alloc(256, DK_UNIFORM_BUF_ALIGNMENT);
+    if (!vtx || !idx || !ubo) return;
+    const float x0 = float(x), y0 = float(y), x1 = float(x + w), y1 = float(y + h);
+    const float u1 = float(w) / float(texW), v1 = float(h) / float(texH);
+    const ImDrawVert v[4] = {{ImVec2(x0, y0), ImVec2(0, 0), 0xFFFFFFFFu},
+                             {ImVec2(x1, y0), ImVec2(u1, 0), 0xFFFFFFFFu},
+                             {ImVec2(x1, y1), ImVec2(u1, v1), 0xFFFFFFFFu},
+                             {ImVec2(x0, y1), ImVec2(0, v1), 0xFFFFFFFFu}};
+    const ImDrawIdx i6[6] = {0, 1, 2, 0, 2, 3};
+    memcpy(vtx.cpu, v, sizeof v);
+    memcpy(idx.cpu, i6, sizeof i6);
+    const float xform[4] = {2.0f / float(ww), 2.0f / float(wh), -1.0f, -1.0f};
+    memcpy(ubo.cpu, xform, sizeof xform);
+    const DkShader* sh[] = {vs, fs};
+    dkCmdBufBindShaders(R.cmd, DkStageFlag_GraphicsMask, sh, 2);
+    DkRasterizerState rs;
+    dkRasterizerStateDefaults(&rs);
+    rs.cullMode = DkFace_None;
+    dkCmdBufBindRasterizerState(R.cmd, &rs);
+    DkColorState cs;
+    dkColorStateDefaults(&cs);
+    dkColorStateSetBlendEnable(&cs, 0, true);
+    dkCmdBufBindColorState(R.cmd, &cs);
+    DkColorWriteState cw;
+    dkColorWriteStateDefaults(&cw);
+    dkCmdBufBindColorWriteState(R.cmd, &cw);
+    DkBlendState bs;
+    dkBlendStateDefaults(&bs);
+    dkBlendStateSetFactors(&bs, DkBlendFactor_SrcAlpha, DkBlendFactor_InvSrcAlpha, DkBlendFactor_One, DkBlendFactor_InvSrcAlpha);
+    dkCmdBufBindBlendStates(R.cmd, 0, &bs, 1);
+    DkDepthStencilState ds;
+    dkDepthStencilStateDefaults(&ds);
+    ds.depthTestEnable = false;
+    ds.depthWriteEnable = false;
+    dkCmdBufBindDepthStencilState(R.cmd, &ds);
+    const DkViewport vp = {0, 0, float(ww), float(wh), 0.0f, 1.0f};
+    dkCmdBufSetViewports(R.cmd, 0, &vp, 1);
+    const DkScissor sc = {0, 0, uint32_t(ww), uint32_t(wh)};
+    dkCmdBufSetScissors(R.cmd, 0, &sc, 1);
+    const DkBufExtents u = {ubo.gpu, 256};
+    dkCmdBufBindUniformBuffers(R.cmd, DkStage_Vertex, 0, &u, 1);
+    static const DkVtxAttribState attribs[] = {
+        DkVtxAttribState{0, 0, offsetof(ImDrawVert, pos), DkVtxAttribSize_2x32, DkVtxAttribType_Float, 0},
+        DkVtxAttribState{0, 0, offsetof(ImDrawVert, uv), DkVtxAttribSize_2x32, DkVtxAttribType_Float, 0},
+        DkVtxAttribState{0, 0, offsetof(ImDrawVert, col), DkVtxAttribSize_4x8, DkVtxAttribType_Unorm, 0},
+    };
+    static const DkVtxBufferState buffers[] = {DkVtxBufferState{sizeof(ImDrawVert), 0}};
+    dkCmdBufBindVtxAttribState(R.cmd, attribs, 3);
+    dkCmdBufBindVtxBufferState(R.cmd, buffers, 1);
+    const DkBufExtents vb = {vtx.gpu, uint32_t(sizeof v)};
+    dkCmdBufBindVtxBuffers(R.cmd, 0, &vb, 1);
+    dkCmdBufBindIdxBuffer(R.cmd, sizeof(ImDrawIdx) == 2 ? DkIdxFormat_Uint16 : DkIdxFormat_Uint32, idx.gpu);
+    const DkResHandle th = dkMakeTextureHandle(slot, 0);
+    dkCmdBufBindTextures(R.cmd, DkStage_Fragment, 0, &th, 1);
+    dkCmdBufDrawIndexed(R.cmd, DkPrimitive_Triangles, 6, 1, 0, 0, 0);
 }
 
 }  // namespace gfxdk

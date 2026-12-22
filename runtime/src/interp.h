@@ -67,6 +67,10 @@ void dynres_retry();
 void dynres_steps(uint64_t out[5]);  // paced steps so far by the frames they drew (index 1..4)  // the resolution stepped down: the planner tries the count that fits at once  // the count that fitted the step, before the sticky count (which rises one a second)
 float dynres_logic_ms();
 float dynres_hold_ms();
+// (this fork, 2026-12-21) the game logic alone (every process's execute, fpcEx_Handler) per game update: the main
+// thread's CPU in ms, a running average (0: not measured yet); any thread. add_logic_cpu_ns: the hook's (main thread)
+float logic_cpu_ms();
+void add_logic_cpu_ns(uint64_t ns);
 }  // namespace interp
 // (local, 2026-12-09) shadow flicker triage, live and not saved (debug commands in platform/debug_switch.cpp)
 namespace interp { int set_exact_cull(int v); }  // exactcull: -1 reads; the request applies at the next pass

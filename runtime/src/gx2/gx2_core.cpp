@@ -55,6 +55,7 @@
 #include "platform/thread_sampler.h"
 #include "render_prof.h"
 #include "lockstep.h"
+#include "pacing_trace.h"  // (local) the pacing log
 #ifdef __SWITCH__
 #include "platform/controller_lost_switch.h"  // (this fork) the watchdog: a legitimate pause
 #endif
@@ -1585,6 +1586,9 @@ static FILE* trace_flips_file() {
     return out;
 }
 static void trace_flip(const PendingFlip& f, std::chrono::steady_clock::time_point dueAt, uint64_t due, uint64_t at) {
+    if (pacing_trace::on())
+        LOG("[pace] F %.3f swap %.3f due %.3f tick %llu/%llu %d g%d", pacing_trace::now_ms(), pacing_trace::ms(f.at),
+            pacing_trace::ms(dueAt), (unsigned long long)due, (unsigned long long)at, int(!f.step), int(vsync_granule()));
     FILE* out = trace_flips_file();
     if (!out) return;
     const auto ms = [](std::chrono::steady_clock::time_point t) { return std::chrono::duration<double, std::milli>(t.time_since_epoch()).count(); };
@@ -1599,7 +1603,7 @@ static void update_flips() {  // g_flip_mutex held
         if ((!uncapped_benchmark() && due > now) || render::frames_completed() < g_pending_flips.front().swap) break;
         uint64_t at = now / vsync_granule() * vsync_granule();
         // Preserve the actual scheduler target BEFORE this flip may move its grid.
-        const auto dueAt = (trace_flips_file() || observeDeadlines) ? tick_time(due) : std::chrono::steady_clock::time_point{};
+        const auto dueAt = (trace_flips_file() || observeDeadlines || pacing_trace::on()) ? tick_time(due) : std::chrono::steady_clock::time_point{};
         const int64_t shiftBefore = observeDeadlines ? g_vsync_shift.load(std::memory_order_relaxed) : 0;
         if (!uncapped_benchmark()) {  // on its vsync, or late: then the grid may move (vsync_pacing.h)
             int64_t shift = g_vsync_shift.load(std::memory_order_relaxed);

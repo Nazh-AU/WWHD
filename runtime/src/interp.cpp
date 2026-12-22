@@ -72,6 +72,7 @@ namespace interp {class NativeResumeBoundaryIssuer {public:static void after_ser
 #include "gx2/gx2.h"
 #include "gfx/renderer.h"
 #include "mods/readout.h"  // (this fork) read-only measurements
+#include "pacing_trace.h"  // (local) the pacing log
 
 
 extern "C" {
@@ -2279,7 +2280,12 @@ int64_t frame_interval_ns() {
 // clock, ms), the step start before and after it (W waited for it, K kept the schedule, N started a
 // new one), and the recent logic and hold pass durations; and a line per skip to the record pass
 // (the phase it followed) and per dropped rest of a step (D). With WWHD_TRACE_FLIPS (gx2_core.cpp).
-static void trace_step(pace_clock::time_point now, pace_clock::time_point before, char how) {
+static void trace_step(pace_clock::time_point now, pace_clock::time_point before, char how,
+                       pace_clock::time_point slot = {}) {
+    if (pacing_trace::on())
+        LOG("[pace] S %.3f slot %.3f start %.3f prev %.3f %c", pacing_trace::ms(now),
+            slot == pace_clock::time_point{} ? 0.0 : pacing_trace::ms(slot), pacing_trace::ms(g_last_logic),
+            pacing_trace::ms(before), how);
     static FILE* out = getenv("WWHD_TRACE_STEPS") ? fopen(getenv("WWHD_TRACE_STEPS"), "w") : nullptr;
     if (!out) return;
     const auto ms = [](pace_clock::time_point t) { return std::chrono::duration<double, std::milli>(t.time_since_epoch()).count(); };
@@ -2311,8 +2317,10 @@ static void paced_pass_start() {
     if (!g_hold_next) g_exact_step = !previousRecord;  // this logic pass: blend only after a record pass
     previousRecord = g_hold_next && g_phase + 1 >= g_step_n;  // this pass is the step's record pass
     const auto now = pace_clock::now();
+    double tracePrevMs = -1;  // (the pacing log) the previous pass's own time
     if (g_last_entry != pace_clock::time_point{}) {
         const auto pass = now - g_last_entry - g_slept;
+        tracePrevMs = std::chrono::duration<double, std::milli>(pass).count();
         pace_clock::duration& avg = g_pass_was_hold ? g_hold_avg : g_logic_avg;
         // a probe after a long pause replaces the old value (pacing::probe_estimate; one that hit a
         // hitch is repeated a second later)
@@ -2329,6 +2337,9 @@ static void paced_pass_start() {
         }
         if (g_pass_was_hold) g_probe = false;
     }
+    if (pacing_trace::on())
+        LOG("[pace] P %.3f %c%d/%d prev %.3f slept %.3f", pacing_trace::ms(now), g_hold_next ? 'h' : 'L',
+            g_hold_next ? g_phase + 1 : 0, g_step_n, tracePrevMs, std::chrono::duration<double, std::milli>(g_slept).count());
     g_pass_was_hold = g_hold_next;
     g_last_entry = now;
     g_slept = {};
@@ -2358,7 +2369,7 @@ static void paced_pass_start() {
             gx2::drop_step_slot();
         }
         g_wait_step = g_drop_lead = false;
-        trace_step(now, before, plan.how == pacing::StepStart::kWait ? 'W' : plan.how == pacing::StepStart::kKeep ? 'K' : 'N');
+        trace_step(now, before, plan.how == pacing::StepStart::kWait ? 'W' : plan.how == pacing::StepStart::kKeep ? 'K' : 'L', slot);
         return;
     }
     // (no slot: a step after a dropped in-between frame waits at 60 fps too)
@@ -2620,6 +2631,11 @@ std::string pass_cpu_report() {
 // painter included, unlike PassTimer), logic and in-between passes apart; and the step start (a logic pass begins),
 // where a change of the internal resolution waits so that all frames of a step are drawn at one level
 std::atomic<float> g_dr_logic_ms{0}, g_dr_hold_ms{0};
+// (this fork, 2026-12-21) the game logic alone (fpcEx_Handler: every process's execute) per game update, the main
+// thread's CPU summed over the update's passes (in-between passes run the 60 Hz processes), for the performance
+// overlay (platform/perf_overlay_switch.h); a running average as above. Two thread-time reads per pass.
+uint64_t g_logic_cpu_ns = 0;  // since the last logic pass started (main thread)
+std::atomic<float> g_logic_cpu_ms{0};
 void dynres_pass_start(bool logic) {
     static double last = -1;
     static bool lastLogic = true;
@@ -2632,7 +2648,14 @@ void dynres_pass_start(bool logic) {
     }
     last = now;
     lastLogic = logic;
-    if (logic) gx2::step_start();
+    if (logic) {
+        if (g_logic_cpu_ns) {
+            const float v = g_logic_cpu_ms.load(std::memory_order_relaxed), s = float(double(g_logic_cpu_ns) / 1e6);
+            g_logic_cpu_ms.store(v > 0 ? v * 0.9f + std::min(s, 4 * v) * 0.1f : s, std::memory_order_relaxed);
+        }
+        g_logic_cpu_ns = 0;
+        gx2::step_start();
+    }
 }
 }  // namespace
 // (local, item 10) for dynamic resolution (gfx/deko/backend.cpp)
@@ -2651,6 +2674,8 @@ void dynres_steps(uint64_t out[5]) {
 }
 float dynres_logic_ms() { return g_dr_logic_ms.load(std::memory_order_relaxed); }
 float dynres_hold_ms() { return g_dr_hold_ms.load(std::memory_order_relaxed); }
+float logic_cpu_ms() { return g_logic_cpu_ms.load(std::memory_order_relaxed); }
+void add_logic_cpu_ns(uint64_t ns) { g_logic_cpu_ns += ns; }
 }  // namespace interp
 
 static void fader_between_passes();  // debug (WWHD_INTERP_FADER_TRACE), below
@@ -3179,10 +3204,12 @@ extern "C" void hook_025DE788(Cpu* c) {
     g_in_execute = true;
     uint32_t execute_fn = c->r[3];
     if(!interp::g_hold_frame)guestmods::maphud::begin_logic(c,double(true60::dt())/30.0);
+    const uint64_t logicStart = rprof::thread_cpu_ns();  // (this fork) the game logic's CPU (interp::logic_cpu_ms)
     dsweep::before_execute(c);  // the setup's actor sweep (WWHD_DSWEEP): its actors do not run their logic
     f_025DE788_orig(c);
     dsweep::after_execute(c);
     mods::after_execute(c, execute_fn);  // quick doors / fast scene changes: extra steps (full passes only)
+    interp::add_logic_cpu_ns(rprof::thread_cpu_ns() - logicStart);
     if (!interp::g_hold_frame) {guestmods::frame(interp::g_logic_steps);guestmods::logic_service(c);editor::logic_service(c);mods::packages::frame(interp::g_logic_steps);}
     editor::camera_service(c, !interp::g_hold_frame);  // the fly camera: every logic pass, and true 60's 60 Hz passes
     if(!interp::g_hold_frame)guestmods::maphud::finish_logic();

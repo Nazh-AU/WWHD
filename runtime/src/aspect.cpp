@@ -49,6 +49,7 @@
 #include "guest_addr.h"
 #ifdef __SWITCH__
 #include "platform/mod_hud_switch.h"  // (this fork) the stamina wheels follow the magic meter
+#include "platform/perf_overlay_switch.h"  // (this fork) the box moves above the boat compass
 #endif
 
 namespace aspect {
@@ -601,6 +602,40 @@ extern "C" void hook_028766CC(Cpu* c) {
     }
 }
 
+#ifdef __SWITCH__
+// (this fork, perf overlay) whether anything in the compass and clock part is drawn now, and its top: its visible panes
+// without children (pictures, text) whose drawn alpha (+0x46, the alpha the calculation passed down) is not 0, their
+// corners through their global matrices (as map_hud.cpp bounds). top: layout units, y up from the centre
+static bool compass_visible_top(uint32_t part, float& top) {
+    bool any = false;
+    top = -1e9f;
+    int budget = 128;
+    auto walk = [&](auto&& self, uint32_t p, int depth) -> void {
+        if (depth > 12 || --budget < 0 || !(ld8(p + kPaneFlags) & 1)) return;
+        const uint32_t sentinel = p + kPaneChildren;
+        const uint32_t first = ld32(sentinel);
+        if (first && first != sentinel) {
+            for (uint32_t ch = first; ch && ch != sentinel && budget > 0; ch = ld32(ch)) self(self, ch, depth + 1);
+            return;
+        }
+        if (!ld8(p + 0x46)) return;
+        const float w = ldf32(p + kPaneSize), h = ldf32(p + kPaneSize + 4);
+        if (!(w > 0 && h > 0 && w <= 1280 && h <= 720)) return;
+        const int base = ld8(p + 0x47);
+        if (base > 8) return;
+        const float x0 = -w * float(base % 3) * 0.5f, y0 = h * float(base / 3) * 0.5f;
+        for (int i = 0; i < 4; i++) {
+            const float x = x0 + ((i & 1) ? w : 0), y = y0 - ((i & 2) ? h : 0);
+            const float gy = ldf32(p + kPaneGlobal + 16) * x + ldf32(p + kPaneGlobal + 20) * y + ldf32(p + kPaneGlobal + 28);
+            if (std::isfinite(gy)) top = std::max(top, std::min(gy, 360.0f));
+        }
+        any = true;
+    };
+    walk(walk, part, 0);
+    return any;
+}
+#endif
+
 // Pane::Draw(this, DrawInfo&): the render thread reports where each layout root is drawn. The
 // game thread can't tell: TV and GamePad layouts share DrawInfos and are recorded on threads that
 // don't bind the targets.
@@ -655,6 +690,19 @@ extern "C" void hook_02877100(Cpu* c) {
             if (root != pane && root_on_tv(root)) return;
         }
     }
+#ifdef __SWITCH__
+    // (this fork, perf overlay) the boat compass and clock drawn: the overlay's box in the bottom-left corner moves up
+    // above it (one byte compare per pane while the box is there)
+    if (perf_overlay::compass_watch()) {
+        const char* n = (const char*)mem::ptr(pane + kPaneName);
+        if (n[0] == 'L' && !strncmp(n, "L_CompassClock_00", 24) && (ld8(pane + kPaneFlags) & 1)) {
+            uint32_t root = pane;
+            for (int i = 0; i < 32 && ld32(root + kPaneParent); i++) root = ld32(root + kPaneParent);
+            float top = 0;
+            if (root_on_tv(root) && compass_visible_top(pane, top)) perf_overlay::compass_drawn(top);
+        }
+    }
+#endif
     if (mods::plain_a_seat(pane)) {
         // (this fork) Plain A button: the A button's seat (the ring around it) not drawn, its children (the button, its
         // word) drawn as its Draw would after itself; nothing when it is hidden

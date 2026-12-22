@@ -28,6 +28,7 @@
 #include "debug_server.h"
 #include "input_switch.h"
 #include "minus_map_switch.h"
+#include "perf_overlay_switch.h"
 #include "settings_switch.h"
 
 namespace mods {
@@ -337,8 +338,8 @@ bool connected_now() {
     padUpdate(&p1);
     return full_controller(hh, p1);
 }
-// (this fork, 2026-12-06) + and Minus held together for 2 s quit the game, as in PH and TMC (sw2-platform's
-// sw2_input.cpp): through hostui::quit, the settings menu's Quit Game, so the quit runs the usual shutdown. While
+// (this fork, 2026-12-06) + and Minus held together for 2 s quit the game, as in other Switch 2 ports: through
+// hostui::quit, the settings menu's Quit Game, so the quit runs the usual shutdown. While
 // both are held neither reaches anything (the game, the Minus tap and hold, the settings menu and its Shortcuts),
 // and each stays hidden until it is released: letting go early opens nothing. A lone + or Minus waits up to
 // 120 ms for the other before it is shown; a tap shorter than that is shown for 50 ms after its release.
@@ -414,6 +415,41 @@ bool took_minus() { return g.hidden & HidNpadButton_Minus; }
 // after the controller-lost pause (which may block for a while): the hold starts again from nothing
 void reset() { g = State{}; }
 }  // namespace quit_hold
+// (this fork, 2026-12-21) Minus held and the right stick clicked: the performance overlay's next level (Off, Simple,
+// Detailed, Developer with developer options; perf_overlay_switch.h), the same in every port. Only a click that comes
+// while Minus is already down (and + is not: that is the quit), with the settings menu closed. Then the click is the
+// combo's alone: hidden from the game and the mods (first person, lock-on, quick use read it) until it is released;
+// and that Minus press is the combo's: no tap for the game or the MAP tab (below), and hidden from the settings
+// menu's half-second hold (it opens nothing) until Minus is released. The press stays the combo's 200 ms after its
+// release: a Minus shorter than quit_hold's 120 ms wait is shown to the rest only then, as a 50 ms tap.
+namespace perf_combo {
+bool g_minus_taken = false;  // this Minus press did the combo
+u64 g_minus_up = 0;           // when that Minus was released
+bool g_click_hidden = false;  // the click that did it, until released
+bool g_click_was = false;
+u64 filter(u64 held, u64 now) {
+    const bool minus = held & HidNpadButton_Minus, click = held & HidNpadButton_StickR;
+    if (minus) {
+        if (g_minus_up) g_minus_taken = false;  // a new press: not the combo's (unless it does the combo itself)
+        g_minus_up = 0;
+    } else if (g_minus_taken) {
+        if (!g_minus_up) g_minus_up = now;
+        else if (now - g_minus_up > 200'000'000ull) g_minus_taken = false;
+    }
+    const bool pressed = click && !g_click_was;
+    g_click_was = click;
+    if (pressed && minus && !(held & HidNpadButton_Plus) && !overlay::is_open()) {
+        g_minus_taken = g_click_hidden = true;
+        perf_overlay::cycle();
+        LOG("[input] Minus + right stick click: performance overlay level %d", perf_overlay::level());
+    }
+    if (g_click_hidden) {
+        if (click) held &= ~u64(HidNpadButton_StickR);
+        else g_click_hidden = false;
+    }
+    return held;
+}
+}  // namespace perf_combo
 }  // namespace
 
 void debug_touch(float x0, float y0, float x1, float y1, int hold_ms, int move_ms, int end_ms) {
@@ -463,6 +499,7 @@ void update() {
     // presses from the debug server (platform/debug_server.h): as if on the controller, the settings menu included
     const debugsrv::Injected injected = debugsrv::running() ? debugsrv::injected() : debugsrv::Injected{};
     held |= injected.buttons;
+    held = perf_combo::filter(held, armTicksToNs(armGetSystemTick()));  // (Minus + right stick click: the performance overlay)
     held = quit_hold::filter(held, armTicksToNs(armGetSystemTick()));  // (+ and Minus for 2 s: the quit)
     static const struct { u64 hid; uint32_t vpad; } kMap[] = {
         {HidNpadButton_A, kA},         {HidNpadButton_B, kB},          {HidNpadButton_X, kX},
@@ -493,7 +530,8 @@ void update() {
         const bool minus = held & HidNpadButton_Minus;
         if (minus) {
             if (!down) down = true, other = (held & kShoulders) != 0, since = now;
-            if (overlay::is_open() || ((held & HidNpadButton_ZL) && (held & HidNpadButton_ZR)) || now - since >= 450000000ull)
+            if (overlay::is_open() || ((held & HidNpadButton_ZL) && (held & HidNpadButton_ZR)) || now - since >= 450000000ull ||
+                perf_combo::g_minus_taken)
                 other = true;
         } else if (down) {
             down = false;
@@ -553,6 +591,7 @@ void update() {
         };
         for (auto& p : kPads)
             if (held & p.hid) v[p.pad] = 1.0f;
+        if (perf_combo::g_minus_taken) v[kPadOptions] = 0;  // (the performance overlay's combo: no settings menu)
         auto axis = [&](float a, int neg, int pos) {
             if (a < 0) v[neg] = -a;
             else v[pos] = a;

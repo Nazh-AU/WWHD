@@ -203,6 +203,9 @@ void overlay_renderer_init();
 // layer: all of it, only the mods' drawings over the game's picture (overlay/guest_hud.cpp), or all but them
 enum class OverlayLayer { All, Mods, AllButMods };
 void overlay_draw(ImDrawData* d, int ww, int wh, const DkImage& target, const DkImageView& depth, OverlayLayer layer = OverlayLayer::All);
+// (this fork, 22 Dec 2026) the performance overlay's box: a w x h straight-alpha RGBA picture at x, y in the ww x wh
+// window (the bound target), uploaded when `version` differs from the last one drawn
+void overlay_picture(const uint32_t* px, int w, int h, uint64_t version, int x, int y, int ww, int wh);
 
 // ---- the renderer's own shaders (embedded DKSH, backend.cpp)
 // kDepthOnlyFs: an empty pixel shader for the game's depth-only draws (draw.cpp, WWHD_DK_DEPTH_ONLY)

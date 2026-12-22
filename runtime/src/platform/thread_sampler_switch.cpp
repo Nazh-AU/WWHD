@@ -402,6 +402,13 @@ void add_current_thread(const char* tag) {
     g_count.store(i + 1);
 }
 
+uint32_t handle_of(const char* tag) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (int i = 0; i < g_count.load(); i++)
+        if (!strcmp(g_targets[i].tag, tag)) return g_targets[i].handle;
+    return 0;
+}
+
 void set_guest_stack(const uint32_t* r1) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (const int i = g_count.load(); i > 0) g_targets[i - 1].guestR1 = r1;

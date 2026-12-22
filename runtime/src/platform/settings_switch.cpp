@@ -22,6 +22,7 @@
 // (appletHook) did not help: the program was suspended before the hook ran. Overclocks are left to sys-clk. A saved switchCpuClock is ignored (logged); a saved GPU profile 614
 // becomes 1600 (the same apm configuration without the raised GPU clock).
 #include "settings_switch.h"
+#include "perf_overlay_switch.h"
 #include "shader_wait_switch.h"
 
 #include <switch.h>
@@ -308,10 +309,9 @@ void apply_at_start() {
                 g.exposure, g.contrast, g.saturation, g.gamma, g.vibrance);
         }
     }
-    {
-        std::string v;
-        if (hostui::get(kKeyFpsCounter, v) && !v.empty()) gfxsw::set_fps_overlay_mode(atoi(v.c_str()));
-    }
+    // (this fork, 2026-12-21) the performance overlay replaced the old frame rate counter (gfx/deko's draw_fps, still
+    // there for WWHD_FPS in the environment): its saved setting is carried over (perf_overlay_switch.h)
+    perf_overlay::apply_saved();
     {
         std::string v;
         if (hostui::get(kKeyCaptureCombo, v)) g_captureCombo = v == "1";

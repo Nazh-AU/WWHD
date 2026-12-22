@@ -38,6 +38,8 @@ std::atomic<int> g_mode{[] {
 DkMemBlock g_block = nullptr;
 volatile uint8_t* g_cpu = nullptr;
 DkGpuAddr g_gpu = 0;
+// (local, 22 Dec 2026) after it, a ring of 64 reports: frame f's at 16 * (1 + f % 64) (gpu_done_ns)
+constexpr uint32_t kDoneRing = 64;
 
 // ---- vblank thread state (g_m)
 std::mutex g_m;
@@ -153,7 +155,7 @@ void start() {
     g_block = dkMemBlockCreate(&mm);
     g_cpu = static_cast<volatile uint8_t*>(dkMemBlockGetCpuAddr(g_block));
     g_gpu = dkMemBlockGetGpuAddr(g_block);
-    memset(const_cast<uint8_t*>(g_cpu), 0, 16);
+    memset(const_cast<uint8_t*>(g_cpu), 0, 16 * (1 + kDoneRing));
 #ifdef __SWITCH2__
     // (local, Batch 2) Switch 2: the vi service refuses these displays (rc 0xE401 in every log) and VI2 has no vsync
     // event; the refresh rate comes from VI2 instead (backend.cpp poll_display_rate)
@@ -199,11 +201,32 @@ void start() {
 }
 
 void on_present(DkCmdBuf cmd, uint64_t frame) {
-    if (g_block) dkCmdBufReportValue(cmd, uint32_t(frame), g_gpu);
+    if (!g_block) return;
+    dkCmdBufReportValue(cmd, uint32_t(frame), g_gpu);
+    dkCmdBufReportValue(cmd, uint32_t(frame), g_gpu + 16 * (1 + frame % kDoneRing));
+}
+
+bool gpu_done_ns(uint64_t frame, uint64_t* ns) {
+    if (!g_cpu) return false;
+    const volatile uint8_t* at = g_cpu + 16 * (1 + frame % kDoneRing);
+    if (*reinterpret_cast<const volatile uint32_t*>(at) != uint32_t(frame)) return false;
+    uint64_t ts;
+    memcpy(&ts, const_cast<const uint8_t*>(at) + 8, 8);
+    if (!ts) return false;
+#ifdef __SWITCH2__
+    *ns = ts;  // (the GPU timer counts now_ns()'s units here: backend.cpp GpuClock, measured 1.0001)
+#else
+    *ns = dkTimestampToNs(ts);  // (as the vblank thread compares it with now_ns)
+#endif
+    return true;
 }
 
 // (local, 120 fps) the present intervals counted where the frame is handed to the display (dkQueuePresentImage),
 // not where its present pass is recorded: a frame held for even delivery (backend.cpp) goes out later
+PresentTotals g_all;  // (this fork) never reset: present_totals
+const PresentTotals& present_totals() { return g_all; }
+const double* present_edges_ms() { return kEdgesMs; }
+
 void on_flip() {
     const uint64_t t = now_ns();
     if (g_p.lastNs) {
@@ -213,6 +236,10 @@ void on_flip() {
         g_p.buckets[b]++;
         g_p.sum += ms;
         g_p.sumSq += ms * ms;
+        g_all.buckets[b]++;
+        g_all.sum += ms;
+        g_all.sumSq += ms * ms;
+        g_all.n++;
         g_p.n++;
     }
     g_p.lastNs = t;

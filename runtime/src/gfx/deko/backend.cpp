@@ -6,6 +6,7 @@
 #include <unistd.h>
 extern "C" char* fake_heap_end;  // libnx: the end of the heap malloc grows into (sbrk)
 #include "platform/bench_switch.h"  // (this fork) the performance test
+#include "pacing_trace.h"  // (local) the pacing log
 #include "platform/hittrace_switch.h"  // (this fork, test) the hit trace
 #include <switch.h>
 
@@ -28,6 +29,8 @@ namespace interp { int output_fps(); bool interp_on(); int fps(); void set_displ
 #include "../../platform/update_notice_switch.h"  // (local, quit to hbmenu) the update check's thread
 #include "../../platform/thread_sampler.h"  // (this fork) the sampler's hitch mode
 #include "../../platform/saltynx_switch.h"  // (this fork) the overlays' frame rate
+#include "../../platform/perf_overlay_switch.h"  // (this fork) the performance overlay's frames and readings
+#include "../../perf_overlay/shown_time.h"  // (local) where the overlay times a frame
 
 #include <algorithm>
 #include <atomic>
@@ -37,6 +40,7 @@ namespace interp { int output_fps(); bool interp_on(); int fps(); void set_displ
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -622,6 +626,10 @@ int overlay_mode() {
 struct OverlayStats {
     double renderBusy = -1, gpuBusyPct = -1, draws = 0;
 } overlayStats;
+// (this fork, 2026-12-21) for the performance overlay (gfxsw::render_cpu_ms, gpu_own_ms), published at present: the
+// render thread's CPU per frame (dynamic resolution's average) and the mean of the last 4 sampled frames' GPU own work
+std::atomic<float> g_renderCpuPub{-1}, g_gpuOwnPub{-1};
+uint64_t g_devPresents = 0, g_devBehind = 0;  // (render thread) presents, and those with the GPU still behind
 
 void draw_fps() {
     const int mode = overlay_mode();
@@ -829,34 +837,50 @@ void graded_present(bool capture) {
 }
 
 // The clocks the console runs at (CPU, GPU, memory), as the OpenGL renderer reports them: clkrst
-// (8.0.0+) or pcv; nothing if the game may use neither.
-std::string clock_report() {
-    static int state = 0;  // 0: not tried, 1: clkrst, 2: pcv, -1: unavailable
+// (8.0.0+) or pcv; nothing if the game may use neither. (this fork, 2026-12-21) Also read once a second by the
+// performance overlay's own low-priority thread for its Detailed level (clock_mhz). The services and the three
+// sessions are opened once, under g_clockMu, and stay the same (closed at quit: close_clock_sessions; new sessions per
+// read crashed the 8th launch on 24 Nov); reading a rate needs no lock (each IPC is the kernel's own request on the
+// session), so a slow low-priority reader never holds up the render thread's stats line.
+std::mutex g_clockMu;
+std::atomic<int> g_clockState{0};  // 0: not tried, 1: clkrst, 2: pcv, -1: unavailable
+bool clock_read(uint32_t hz[3]) {
     ClkrstSession* const sessions = g_clockSessions;  // (local, quit to hbmenu) closed at quit: close_clock_sessions
     static const PcvModuleId ids[3] = {PcvModuleId_CpuBus, PcvModuleId_GPU, PcvModuleId_EMC};
     static const PcvModule modules[3] = {PcvModule_CpuBus, PcvModule_GPU, PcvModule_EMC};
-    if (state == 0) {
-        state = -1;
-        if (hosversionAtLeast(8, 0, 0)) {
-            if (R_SUCCEEDED(clkrstInitialize())) {
-                bool ok = true;
-                for (int i = 0; i < 3 && ok; i++) {
-                    ok = R_SUCCEEDED(clkrstOpenSession(&sessions[i], ids[i], 3));
-                    if (ok) g_clockSessionsOpen = i + 1;
+    if (g_clockState.load(std::memory_order_acquire) == 0) {
+        std::lock_guard lk(g_clockMu);
+        if (g_clockState.load(std::memory_order_relaxed) == 0) {
+            int state = -1;
+            if (hosversionAtLeast(8, 0, 0)) {
+                if (R_SUCCEEDED(clkrstInitialize())) {
+                    bool ok = true;
+                    for (int i = 0; i < 3 && ok; i++) {
+                        ok = R_SUCCEEDED(clkrstOpenSession(&sessions[i], ids[i], 3));
+                        if (ok) g_clockSessionsOpen = i + 1;
+                    }
+                    if (ok) state = 1;
+                    else close_clock_sessions();
                 }
-                if (ok) state = 1;
-                else close_clock_sessions();
-            }
-        } else if (R_SUCCEEDED(pcvInitialize()))
-            state = 2;
-        if (state < 0) LOG("[dk] clocks: the clock services (clkrst, pcv) cannot be used: not logged");
+            } else if (R_SUCCEEDED(pcvInitialize()))
+                state = 2;
+            if (state < 0) LOG("[dk] clocks: the clock services (clkrst, pcv) cannot be used: not logged");
+            g_clockState.store(state, std::memory_order_release);
+        }
     }
-    if (state < 0) return "";
-    u32 hz[3] = {};
+    const int state = g_clockState.load(std::memory_order_acquire);
+    if (state < 0) return false;
     for (int i = 0; i < 3; i++) {
+        hz[i] = 0;
         if (state == 1) clkrstGetClockRate(&sessions[i], &hz[i]);
         else pcvGetClockRate(modules[i], &hz[i]);
     }
+    return true;
+}
+
+std::string clock_report() {
+    u32 hz[3] = {};
+    if (!clock_read(hz)) return "";
     char b[96];
     snprintf(b, sizeof b, "CPU %u MHz, GPU %u MHz, memory %u MHz", hz[0] / 1000000, hz[1] / 1000000, hz[2] / 1000000);
     return b;
@@ -1327,6 +1351,7 @@ struct GpuPasses {
     uint64_t startCpu = 0;                    // when the sampled frame's start was submitted (GpuClock)
     double lastIdleMs = -1, lastBusyMs = -1;  // the last sampled frame: GPU idle at its start, and the rest
     double lastOwnMs = -1;                    // (local, item 10) and of the rest, the GPU's own work
+    double lastOverlayMs = -1;                // (this fork) its "overlay" mark to the next (performance overlay, Developer)
     uint64_t collected = 0;                   // sampled frames read
     uint64_t incomplete = 0;                  // sampled frames whose timestamps were not all written (skipped)
     std::vector<Mark> marks;                  // of the sampled frame whose results are pending
@@ -1386,6 +1411,9 @@ struct GpuPasses {
                     waitMs += double(t[i + 1] - t[i]) * k;
             lastOwnMs = std::max(0.0, lastBusyMs - waitMs);
         }
+        lastOverlayMs = -1;
+        for (size_t i = 1; i + 1 < marks.size(); i++)
+            if (marks[i].label == "overlay") lastOverlayMs = double(t[i + 1] - t[i]) * k;
         collected++;
         frames++;
         marks.clear();
@@ -2103,21 +2131,72 @@ struct HeldFlip {
     bool pending = false;
     int slot = 0;
     int64_t due = 0;
+    uint64_t frame = 0;
 } g_held;
-void flip_now(int slot, int64_t due) {
+// (local, 22 Dec 2026) frames handed to the display, waiting for their GPU finish time (frame_pacing::gpu_done_ns): a
+// frame is on its way to the screen when both happened, and the performance overlay times frames there
+// (shown_frames). Render thread
+struct HandedOver {
+    uint64_t frame, ns;
+};
+std::deque<HandedOver> g_handedOver;
+void flip_now(int slot, int64_t due, uint64_t frame) {
     {
         Stage stage("deko3d: present");
         check_queue("the present", R.frame);
         dkQueuePresentImage(R.queue, g_swapchain, slot);
     }
+    const uint64_t handed = now_ns();
     frame_pacing::on_flip();
+    if (due && pacing_trace::on()) LOG("[pace] D %.3f due %.3f", pacing_trace::now_ms(), double(due) / 1e6);
     if (due) g_even.presented(due, steady_now_ns());
+    if (g_handedOver.size() >= 16) g_handedOver.pop_front();  // (GPU times that never came: dropped)
+    g_handedOver.push_back({frame, handed});
 }
 void flip_held(bool late) {
     if (!g_held.pending) return;
     g_held.pending = false;
     if (late) g_heldLate++;
-    flip_now(g_held.slot, g_held.due);
+    flip_now(g_held.slot, g_held.due, g_held.frame);
+}
+// one refresh of the display (VI2's rate, poll_display_rate; 60 Hz until read)
+std::atomic<uint64_t> g_refreshNs{16'666'667};
+// the frames handed over whose GPU work is done: each timed at the later of its hand-over and its GPU finish less one
+// display refresh, so only the GPU's lateness beyond a refresh moves it (a frame the GPU finished that late reaches
+// the screen late, and the overlay must see that). The GPU usually finishes a little after the hand-over (Windfall at
+// the 120 setting, 22 Dec 2026: in 98% of frames, about 2 ms, never a refresh): timing at the later of the two put that
+// jitter in the frame times (sd 1.27 ms against 0.26). Switching to the GPU finish only past a refresh made a jump at
+// the threshold: at Hyroom (GPU-bound at 90) every one of the 48 frames of 15 ms or more and 48 under 7 ms in 60 s sat
+// where one frame was timed at its hand-over and the next at its GPU finish (8.3 to 10.5 ms after its hand-over), while
+// the GPU-finish to GPU-finish gaps had none (sd 1.08). A frame whose GPU time does not come within 200 ms, or does not
+// fit the CPU clock (more than 100 ms before its hand-over), is timed at its hand-over
+void shown_frames() {
+    static uint64_t notComparable = 0;
+    static bool warned = false;
+    const uint64_t now = now_ns();
+    while (!g_handedOver.empty()) {
+        const HandedOver h = g_handedOver.front();
+        uint64_t gpu = 0;
+        const bool done = frame_pacing::gpu_done_ns(h.frame, &gpu);
+        if (!done && now - h.ns < 200'000'000ull) break;  // (later frames finish later)
+        g_handedOver.pop_front();
+        uint64_t ready = h.ns;
+        if (done) {
+            if (gpu + 100'000'000ull < h.ns || gpu > h.ns + 1'000'000'000ull) {
+                if (++notComparable >= 30 && !warned) {
+                    warned = true;
+                    LOG("[perf] the GPU's finish times do not fit the CPU clock (%llu frames): frames timed at their "
+                        "hand-over only", (unsigned long long)notComparable);
+                }
+            } else {
+                ready = perf_overlay::shown_time_ns(h.ns, gpu, g_refreshNs.load(std::memory_order_relaxed));
+            }
+        }
+        if (pacing_trace::on())
+            LOG("[pace] G %llu handed %.3f gpu %.3f ready %.3f", (unsigned long long)h.frame, double(h.ns) / 1e6,
+                done ? double(gpu) / 1e6 : 0.0, double(ready) / 1e6);
+        perf_overlay::frame_shown(ready);
+    }
 }
 void set_present_interval(uint32_t ns, bool) { g_nextIntervalNs = ns; }
 int64_t present_due() { return g_held.pending ? g_held.due : 0; }
@@ -2130,6 +2209,8 @@ void present() {
     const uint64_t t0 = now_ns();
     g_times.presents++;
     const bool gpuBehind = !frame_done(R.frame);  // the GPU is still on the previous frame (dynamic resolution)
+    if (pacing_trace::on())
+        LOG("[pace] R %llu %.3f gpu_behind %d", (unsigned long long)frame, pacing_trace::now_ms(), int(gpuBehind));
     begin_commands();  // (already open when a GX2 command recorded in this frame)
     {
         uint32_t ww, wh;
@@ -2293,9 +2374,23 @@ void present() {
         graded_present(capture);
     }
     draw_fps();
+    // (this fork, 22 Dec 2026) the performance overlay's box: a picture painted on the overlay's own thread, drawn
+    // here (uploaded when it changed) while the menu is closed; its cost on this thread for the overlay's own figures
+    uint64_t boxNs = 0;
+    if (perf_overlay::level() > 0) {
+        // Developer level: the box's draw timed on the GPU in sampled frames (its own mark)
+        if (perf_overlay::level() >= perf_overlay::kDeveloper && !overlay::is_open()) gpu_pass_mark("overlay", nullptr, nullptr);
+        const uint64_t boxStart = now_ns();
+        perf_overlay::draw_picture(int(g_winW), int(g_winH), [](const perf_overlay::Picture& p, void*) {
+            overlay_picture(p.px, p.w, p.h, p.version, p.x, p.y, int(g_winW), int(g_winH));
+        }, nullptr);
+        boxNs = now_ns() - boxStart;
+    }
     // the settings overlay (Minus held, overlay/overlay.h), over the picture and the FPS counter
     // (the window's real size: the UI grows with it, overlay.cpp)
-    if (ui) overlay_draw(ui, int(g_winW), int(g_winH), g_swapImages[slot], depth, graded ? OverlayLayer::AllButMods : OverlayLayer::All);
+    if (ui)
+        overlay_draw(ui, int(g_winW), int(g_winH), g_swapImages[slot], depth, graded ? OverlayLayer::AllButMods : OverlayLayer::All);
+    perf_overlay::note_overlay_ns(boxNs);
     gpuPasses.frame_end();
     frame_pacing::on_present(R.cmd, frame);  // (this fork, #23) the GPU writes the frame number when done
     frame_end();
@@ -2309,10 +2404,10 @@ void present() {
         const int64_t due = g_nextIntervalNs ? g_even.plan(ready, int64_t(g_nextIntervalNs)) : (g_even.reset(), 0);
         if (due > ready + 300'000) {
             dkQueueFlush(R.queue);  // the GPU starts on it now
-            g_held = {true, slot, due};
+            g_held = {true, slot, due, frame};
             g_heldFrames++;
         } else
-            flip_now(slot, due);
+            flip_now(slot, due, frame);
     }
     // (this fork) the frame rate for the console's overlays (SaltyNX's block; the game's picture is 720p x the scale)
     saltynx::frame(uint32_t(1280.0f * res_scale() + 0.5f), uint32_t(720.0f * res_scale() + 0.5f), g_winW, g_winH);
@@ -2333,9 +2428,28 @@ void present() {
             const double ms = double(ticks - lastTicks) * 1e3 / double(armGetSystemTickFreq());
             double& avg = dynamicRes.renderCpuMs;
             avg = avg > 0 ? avg * 0.95 + std::min(ms, 4 * avg) * 0.05 : ms;
+            g_renderCpuPub.store(float(avg), std::memory_order_relaxed);
         }
         lastTicks = ticks;
     }
+    {
+        // (this fork, 2026-12-21) the GPU's own work for the performance overlay: the mean of the last 4 samples
+        static uint64_t seen = 0;
+        static double own[4];
+        static int n = 0, at = 0;
+        if (gpuPasses.collected != seen && gpuPasses.lastOwnMs >= 0) {
+            seen = gpuPasses.collected;
+            own[at] = gpuPasses.lastOwnMs;
+            at = (at + 1) % 4;
+            n = std::min(n + 1, 4);
+            double sum = 0;
+            for (int i = 0; i < n; i++) sum += own[i];
+            g_gpuOwnPub.store(float(sum / n), std::memory_order_relaxed);
+        }
+    }
+    g_devPresents++, g_devBehind += gpuBehind ? 1 : 0;  // (this fork) Developer's "behind"
+    shown_frames();              // (local, 22 Dec 2026) the frames on their way to the screen: the overlay's frame times
+    perf_overlay::on_present();  // (this fork) the performance overlay: this frame, and its readings when due
     dynamicRes.frame(now_ns(), gpuBehind, gpuPasses.lastOwnMs, gpuPasses.collected);
     bench::present(now_ns(), gpuBehind, gpuPasses.lastBusyMs, gpuPasses.collected, res_scale(), R.drawCount);  // (this fork)
     hittrace::present(now_ns(), R.drawCount, R.perf.uploads, R.perf.uploadBytes, R.perf.uploadNs, R.perf.shaders,
@@ -2587,6 +2701,7 @@ void poll_display_rate() {
     lastHz = hz;
     lastVrr = vrr;
     lastForced = forced;
+    if (hz >= 24 && hz <= 480) g_refreshNs.store(1'000'000'000ull / hz, std::memory_order_relaxed);
     if (feed) {
         interp::set_display_hz(int(hz));
         interp::set_display_vrr(vrr || forced > 0);  // (local, 120 fps) a VRR screen shows any frame count per step evenly
@@ -2711,8 +2826,14 @@ bool quit_to_loader(bool park_render = true) {
     }
     mark("[quit] ssl: %d close(s) needed\n", sslCloses);
     audio_switch::stop();
-    plExit();
-    psmExit();
+    // (local, 22 Dec) pl and psm closed however many times they were opened: libnx counts each Initialize, and psm has
+    // up to three users (the overlay's battery reads, the debug server's info, Prepare graphics). One psmExit left the
+    // session open into the next game hbloader starts, in the same process: on 22 Dec the second launch's
+    // psmInitialize failed (the overlay showed no battery, the debug server "battery unknown")
+    int plCloses = 0, psmCloses = 0;
+    while (serviceIsActive(plGetServiceSession()) && plCloses < 16) plExit(), plCloses++;
+    while (serviceIsActive(psmGetServiceSession()) && psmCloses < 16) psmExit(), psmCloses++;
+    mark("[quit] pl: %d close(s), psm: %d close(s) needed\n", plCloses, psmCloses);
     // the game's files (shader caches, saves, settings) written out and closed before the hand-back, as KaiKart does
     // (kaihen_platform.c __appExit): a buffered file left open (the shader cache is appended to all session) lost what
     // it had not written yet, and could leave the file cut short. Only the log stays open; a thread that still writes
@@ -2744,6 +2865,7 @@ bool quit_to_loader(bool park_render = true) {
 
 void run_main_loop() {
     while (appletMainLoop() && !debug_switch::quit_requested()) {
+        const uint64_t passStart = armTicksToNs(armGetSystemTick());  // (this fork) the pass's work, for the overlay
         input::update();
         poll_operation_mode();    // docked / handheld: the window size (present recreates the swapchain)
 #ifdef __SWITCH2__
@@ -2751,10 +2873,14 @@ void run_main_loop() {
 #endif
         hostui::run_posted();     // the settings overlay's changes, on this thread as on the desktop hosts
         switch_settings::tick();  // CPU / GPU clock overrides set again when the system changed them
+        perf_overlay::host_tick();  // (this fork) starts Detailed's clock and battery reader when first needed
+        perf_overlay::note_host_pass_ns(armTicksToNs(armGetSystemTick()) - passStart);
         std::this_thread::sleep_for(std::chrono::milliseconds(4));
     }
     input::stop_rumble();
     LOG("[boot] host loop ended at frame %llu", (unsigned long long)std::atomic_ref<uint64_t>(R.frame).load());
+    // (this fork) the performance overlay's reader ended before the clock and battery services close (either quit)
+    perf_overlay::stop_reader(2000);
     // (local fix) an orderly exit. std::_Exit returned to the homebrew loader inside the same process,
     // with the game's threads still running and the guest memory (svcMapPhysicalMemory on kaiHEN) still
     // mapped, and the loader then failed ("There was a problem"). Now: the shader caches and screenshots
@@ -2841,6 +2967,49 @@ bool gamepad_touch(float x, float y, float& tx, float& ty) {
     return true;
 }
 int fps_overlay_mode() { return gfxdk::overlay_mode(); }
+float render_cpu_ms() { return gfxdk::g_renderCpuPub.load(std::memory_order_relaxed); }
+// (this fork, 2026-12-21) the performance overlay's Developer level: the counters the 5 s lines report, over the time
+// since the last call (render thread, at most twice a second)
+void dev_counters(DevCounters& d) {
+    using namespace gfxdk;
+    static uint64_t lastNs = 0, lastFrame = 0, lastDraws = 0, lastWait = 0, lastPresents = 0, lastBehind = 0;
+    static frame_pacing::PresentTotals lastP;
+    const uint64_t now = now_ns(), wait = gx2::render_thread_wait_ns();
+    const frame_pacing::PresentTotals& p = frame_pacing::present_totals();
+    d = DevCounters{};
+    if (lastNs && now > lastNs) {
+        const double secs = double(now - lastNs) / 1e9;
+        d.render_busy_ms_s = float(std::max(0.0, 1000.0 - double(wait - lastWait) / 1e6 / secs));
+        const uint64_t frames = R.frame - lastFrame;
+        if (frames) d.draws_per_frame = float(double(R.drawCount - lastDraws) / double(frames));
+        if (g_devPresents > lastPresents)
+            d.gpu_behind_pct = float(100.0 * double(g_devBehind - lastBehind) / double(g_devPresents - lastPresents));
+        const uint64_t n = p.n - lastP.n;
+        for (int i = 0; i < 7; i++) d.present_buckets[i] = uint32_t(p.buckets[i] - lastP.buckets[i]);
+        if (n) {
+            const double mean = (p.sum - lastP.sum) / double(n);
+            d.present_mean_ms = float(mean);
+            d.present_sd_ms = float(std::sqrt(std::max(0.0, (p.sumSq - lastP.sumSq) / double(n) - mean * mean)));
+        }
+    }
+    const double* edges = frame_pacing::present_edges_ms();
+    for (int i = 0; i < 6; i++) d.present_edges_ms[i] = float(edges[i]);
+    lastNs = now, lastWait = wait, lastFrame = R.frame, lastDraws = R.drawCount, lastPresents = g_devPresents,
+    lastBehind = g_devBehind, lastP = p;
+    d.render_cpu_ms = g_renderCpuPub.load(std::memory_order_relaxed);
+    d.gpu_own_ms = g_gpuOwnPub.load(std::memory_order_relaxed);
+    d.gpu_busy_ms = float(gpuPasses.lastBusyMs);
+    d.gpu_sample_every = gpuPasses.on ? 30 : 0;
+    d.overlay_gpu_ms = float(gpuPasses.lastOverlayMs);
+    if (dynamicRes.lastMed > 0) {
+        d.step_threads = dynamicRes.lastT, d.step_gpu = dynamicRes.lastG, d.step_planner = dynamicRes.lastPlanned,
+        d.step_fits = dynamicRes.lastFit;
+    }
+    d.res_lines = int(720.0f * res_scale() + 0.5f);
+    d.res_top_lines = dynamicRes.on ? int(720.0f * dynamicRes.hi + 0.5f) : 0;
+    d.shaders_waiting = int(shaders_pending());
+}
+float gpu_own_ms() { return gfxdk::g_gpuOwnPub.load(std::memory_order_relaxed); }
 void set_fps_overlay_mode(int mode) { gfxdk::g_fpsMode = std::clamp(mode, 0, 2); }
 bool skip_ao() { return gfxdk::g_skipAo.load(std::memory_order_relaxed); }
 void set_skip_ao(bool on) {
@@ -2923,6 +3092,12 @@ void set_resolution_profile(float scale, bool dynamic) {
     gfxdk::g_profileSeq.fetch_add(1, std::memory_order_release);
 }
 std::string clock_report_now() { return gfxdk::clock_report(); }
+bool clock_mhz(uint32_t mhz[3]) {
+    uint32_t hz[3] = {};
+    if (!gfxdk::clock_read(hz)) return false;
+    for (int i = 0; i < 3; i++) mhz[i] = hz[i] / 1000000;
+    return true;
+}
 void request_capture() { gfxdk::g_captureRequested = true; }
 uint64_t request_pictures() {
     gfxdk::g_picturesRequested = true;

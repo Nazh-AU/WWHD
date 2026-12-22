@@ -17,6 +17,26 @@ void set_picture_grade(const PictureGrade& g);
 // the counter in the top-left corner: 0 off, 1 frame rate, 2 with render-thread load and draws (WWHD_FPS)
 int fps_overlay_mode();
 void set_fps_overlay_mode(int mode);
+// (this fork, 2026-12-21) for the performance overlay (platform/perf_overlay_switch.h), any thread; -1: not measured
+// yet. The render thread's CPU per frame (ms, averaged), and the GPU's own work per frame (busy time minus its waits
+// for the render thread and the display; the mean of the last 4 sampled frames, 1 in 29 or 30)
+float render_cpu_ms();
+// (this fork, 2026-12-21) the performance overlay's Developer level: the 5 s lines' counters since the last call
+// (render thread); -1 or 0: not measured
+struct DevCounters {
+    float render_busy_ms_s = -1, render_cpu_ms = -1;
+    float gpu_own_ms = -1, gpu_busy_ms = -1, gpu_behind_pct = -1, overlay_gpu_ms = -1;
+    int gpu_sample_every = 0;
+    int step_threads = -1, step_gpu = -1, step_planner = -1, step_fits = -1;
+    float present_edges_ms[6] = {};
+    uint32_t present_buckets[7] = {};
+    float present_mean_ms = -1, present_sd_ms = -1;
+    float draws_per_frame = -1;
+    int shaders_waiting = -1;
+    int res_lines = 0, res_top_lines = 0;
+};
+void dev_counters(DevCounters& d);
+float gpu_own_ms();
 // tests (Developer options; off / 1 by default, not saved): the ambient-occlusion pass replaced by "no occlusion", and
 // the shadow maps' scale (0.5, 1, 2 x their 1024x1024); any thread, from the next frame
 bool skip_ao();
@@ -131,6 +151,9 @@ bool gamepad_view();                  // the window shows the GamePad picture in
 void set_gamepad_view(bool on);       // any thread, from the next frame
 // the GamePad picture also in a corner of the TV picture (bottom right, a third of the window's width) while
 // the TV picture is shown; the touch screen then works inside that corner (Switch tab, saved)
+// (this fork) the CPU, GPU and memory clocks in MHz (the same clkrst sessions as clock_report_now; any thread);
+// false when the clock services cannot be used
+bool clock_mhz(uint32_t mhz[3]);
 bool gamepad_pip();
 void set_gamepad_pip(bool on);        // any thread, from the next frame
 // touch at x, y (0..1 of the screen from the top left) -> the GamePad screen's 0..1 position; false while

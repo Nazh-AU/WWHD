@@ -111,6 +111,7 @@ macro(switch_port_sources)
                             runtime/src/platform/prepare_graphics_ui_switch.cpp runtime/src/platform/ui_text_switch.cpp runtime/src/platform/shader_scan_switch.cpp runtime/src/platform/shader_list_switch.cpp
                             runtime/src/platform/background_shaders_switch.cpp runtime/src/platform/main_switch.cpp runtime/src/platform/core_switch.cpp runtime/src/platform/audio_out_switch.cpp runtime/src/platform/overlay_switch.cpp
                             runtime/src/platform/upstream_stubs_switch.cpp runtime/src/platform/bench_switch.cpp runtime/src/platform/hittrace_switch.cpp runtime/src/platform/minus_map_switch.cpp runtime/src/platform/mod_hud_switch.cpp runtime/src/platform/controller_lost_switch.cpp runtime/src/platform/changes_tab_switch.cpp
+                            runtime/src/platform/perf_overlay_switch.cpp runtime/src/perf_overlay/sw2_perf_readout.cpp runtime/src/perf_overlay/sw2_perf_box.cpp
                             runtime/src/platform/update_notice_switch.cpp)
   endif()
 endmacro()

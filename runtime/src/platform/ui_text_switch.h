@@ -103,14 +103,31 @@ struct MenuTexts {
     const char* blur;
     const char* blurHelp;
     // Picture tab: frame rate counter
-    const char* fpsHeading;
-    const char* fpsOff;
-    const char* fpsRate;
-    const char* fpsLoad;
-    const char* fpsOffTip;
-    const char* fpsRateTip;
-    const char* fpsLoadTip;
-    const char* fpsHelp;
+    // (this fork, 2026-12-21) the performance overlay (Video tab), which replaced the frame rate counter
+    const char* perfHeading;
+    const char* perfOff;
+    const char* perfSimple;
+    const char* perfDetailed;
+    const char* perfDeveloper;
+    const char* perfOffTip;
+    const char* perfSimpleTip;
+    const char* perfDetailedTip;
+    const char* perfDeveloperTip;
+    const char* perfHelp;
+    const char* perfPosition;  // the box's corner, as on the screen
+    const char* perfTopLeft;
+    const char* perfTopRight;
+    const char* perfBottomLeft;
+    const char* perfBottomRight;
+    // (22 Dec 2026) the box's style (Open: no box, a soft shadow; Panel: a dark box) and the text's colour
+    const char* perfStyle;
+    const char* perfOpen;
+    const char* perfPanel;
+    const char* perfOpenTip;
+    const char* perfPanelTip;
+    const char* perfInk;
+    const char* perfWhite;
+    const char* perfWarmYellow;
     // Picture tab: video clips (#38, video_clips_switch.h)
     const char* clipsHeading;
     const char* clips;

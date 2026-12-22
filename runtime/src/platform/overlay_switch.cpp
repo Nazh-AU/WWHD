@@ -2,6 +2,7 @@
 // (overlay_switch.h).
 #include <algorithm>  // (local) std::clamp (Night mode)
 #include <string>
+#include "../pacing_trace.h"  // (local) the Dev tab's pacing log
 #include "overlay_switch.h"
 
 #include <switch.h>
@@ -42,6 +43,7 @@
 #include "changes_tab_switch.h"
 #include "debug_switch.h"
 #include "mod_hud_switch.h"
+#include "perf_overlay_switch.h"
 #include "prepare_graphics_switch.h"
 #include "settings_switch.h"
 #include "shader_wait_switch.h"
@@ -267,23 +269,42 @@ void tab_picture() {
                 note(tx.drawnLately, share * 100.0f);
         }
     }
-    // (local, 2026-12-05) the frame rate counter, directly under the frame rate (it was after Night mode)
+    // (this fork, 2026-12-21) the performance overlay, where the frame rate counter was (perf_overlay_switch.h): Off,
+    // Simple, Detailed, and Developer with developer options (or when already chosen), as far as this build offers them
     {
-        heading(tx.fpsHeading);
-        const char* const modes[] = {tx.fpsOff, tx.fpsRate, tx.fpsLoad};
-        const int fm = gfxsw::fps_overlay_mode();
-        const int shown = dev_options() || fm == 2 ? 3 : 2;  // "and load" is a diagnostic: with developer options
-        for (int i = 0; i < shown; i++) {
+        heading(tx.perfHeading);
+        const char* const modes[] = {tx.perfOff, tx.perfSimple, tx.perfDetailed, tx.perfDeveloper};
+        const char* const tips[] = {tx.perfOffTip, tx.perfSimpleTip, tx.perfDetailedTip, tx.perfDeveloperTip};
+        const int cur = perf_overlay::level();
+        const int shown = std::max(perf_overlay::max_level(), cur);
+        for (int i = 0; i <= shown; i++) {
             if (i) ImGui::SameLine();
-            const char* const tips[] = {tx.fpsOffTip, tx.fpsRateTip, tx.fpsLoadTip};
             char id[8];
-            snprintf(id, sizeof id, "fps%d", i);
-            if (radio_tip(lbl(modes[i], id).c_str(), fm == i, tips[i])) {
-                gfxsw::set_fps_overlay_mode(i);
-                hostui::post([i] { hostui::set(kKeyFpsCounter, std::to_string(i)); });
-            }
+            snprintf(id, sizeof id, "perf%d", i);
+            if (radio_tip(lbl(modes[i], id).c_str(), cur == i, tips[i])) perf_overlay::set_level(i);
         }
-        help(tx.fpsHelp);
+        // its corner, two by two as on the screen (sw2::perf::Corner: bit 0 right, bit 1 bottom)
+        ImGui::TextUnformatted(tx.perfPosition);
+        const char* const corners[] = {tx.perfTopLeft, tx.perfTopRight, tx.perfBottomLeft, tx.perfBottomRight};
+        const int at = perf_overlay::corner();
+        for (int i = 0; i < 4; i++) {
+            if (i & 1) ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.5f);
+            char id[12];
+            snprintf(id, sizeof id, "perfc%d", i);
+            if (radio(lbl(corners[i], id).c_str(), at == i)) perf_overlay::set_corner(i);
+        }
+        // (22 Dec 2026) its look: Open (no box, the default) or Panel; the text's colour
+        ImGui::TextUnformatted(tx.perfStyle);
+        const int style = perf_overlay::style();
+        if (radio_tip(lbl(tx.perfOpen, "perfs0").c_str(), style == 0, tx.perfOpenTip)) perf_overlay::set_style(0);
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.5f);
+        if (radio_tip(lbl(tx.perfPanel, "perfs1").c_str(), style == 1, tx.perfPanelTip)) perf_overlay::set_style(1);
+        ImGui::TextUnformatted(tx.perfInk);
+        const int ink = perf_overlay::ink();
+        if (radio(lbl(tx.perfWhite, "perfi0").c_str(), ink == 0)) perf_overlay::set_ink(0);
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.5f);
+        if (radio(lbl(tx.perfWarmYellow, "perfi1").c_str(), ink == 1)) perf_overlay::set_ink(1);
+        help(tx.perfHelp);
     }
 
     heading(tx.colours);
@@ -948,6 +969,18 @@ void tab_developer() {
     }
     help("Turn them off and on again in the same spot: the log marks each change with its frame.\n"
          "Not saved: they are on again at the next start.");
+    heading("Frame pacing (test)");
+    {
+        // (local, 22 Dec 2026) pacing_trace.h: a log line per game pass, step start, flip and present
+        bool on;
+        if (check("Pacing log (every frame)", pacing_trace::on(), &on)) {
+            pacing_trace::set(on);
+            LOG("[pace] the pacing log %s (Dev tab)", on ? "on: a line per pass, step, flip and present" : "off");
+        }
+        help("Writes a line to the log for every game pass, step start, flip and present: when each frame\n"
+             "was due and when it came. For finding why frames come late. Only logs: the pacing is unchanged.\n"
+             "The log grows by about 20 KB a second while it is on. Not saved: off at the next start.");
+    }
     heading("Shaders");
     // (this fork, 10 Dec 2026) the shader compile threads are Auto (the row is gone; [dev] WWHD_DK_SHADER_THREADS or
     // the debug command "shaderthreads" for a test)
@@ -1048,6 +1081,13 @@ void tab_developer() {
             hostui::post([v] { switch_settings::set_capture_combo(v); });
         help("Writes the next frame's pictures to sdmc:/switch/wwhd/captures for a picture that\n"
              "goes wrong; the game freezes for a few seconds meanwhile. Off: no accidental captures.");
+    }
+    {
+        // (this fork, 2026-12-21) the performance overlay's readings in the log without its box (perf_overlay_switch.h)
+        bool v;
+        if (check("Log the performance readings once a second", perf_overlay::log_on(), &v)) perf_overlay::set_log(v);
+        help("A [perf] line every second, in the performance overlay's words, also with the overlay off\n"
+             "(for timing runs without its drawing). With the overlay on it is written anyway. Saved.");
     }
     {
         // the render profiler's latest report (render_prof.h; on with "Render profiler" above) to the SD card,
@@ -1174,6 +1214,8 @@ void register_ext() {
                               frame_layer_draw(w, h);
                               return true;
                           }});
+    // (this fork, 2026-12-21) the performance overlay's box, in its corner (perf_overlay_switch.cpp): while it is on
+    perf_overlay::register_layer();
     // (this fork) the boost ring and the climb wheel (mod_hud_switch.cpp): only on frames where one is visible
     ext::add_frame_layer({[](std::string&) { return mod_hud::wanted(); }, [](float w, float h) {
                               mod_hud::draw(w, h);

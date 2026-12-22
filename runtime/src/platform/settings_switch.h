@@ -55,7 +55,16 @@ constexpr const char* kKeyContrast = "switchContrast";
 constexpr const char* kKeySaturation = "switchSaturation";
 constexpr const char* kKeyGamma = "switchGamma";
 constexpr const char* kKeyVibrance = "switchVibrance";  // (local, 2026-12-07) 0..1, 0 (off) by default
-constexpr const char* kKeyFpsCounter = "switchFpsCounter";
+constexpr const char* kKeyFpsCounter = "switchFpsCounter";  // the old frame rate counter: only read to carry it over
+// (this fork, 2026-12-21) the performance overlay (perf_overlay_switch.h): 0 off (the default), 1 Simple, 2 Detailed,
+// 3 Developer; and its log line once a second with the overlay off ("1"; Dev tab, off by default)
+constexpr const char* kKeyPerfOverlay = "switchPerfOverlay";
+constexpr const char* kKeyPerfLog = "switchPerfLog";
+constexpr const char* kKeyPerfCorner = "switchPerfCorner";  // 0..3 (sw2::perf::Corner); bottom left by default
+// (22 Dec 2026) the box's look: 0 Open (no box, the default) or 1 Panel; the text's colour, 0 white (the default) or
+// 1 warm yellow
+constexpr const char* kKeyPerfStyle = "switchPerfStyle";
+constexpr const char* kKeyPerfInk = "switchPerfInk";
 constexpr const char* kKeyCaptureCombo = "switchCaptureCombo";
 constexpr const char* kKeyShadowScale = "switchShadowScale";  // shadow map scale: "0.5" (Fast), "1" (Original, the default), "2" (High)
 constexpr const char* kKeyAmbientOcclusion = "switchAmbientOcclusion";  // "1" on (the default), "0" off (gfxsw::skip_ao)
