@@ -46,6 +46,9 @@ import subprocess
 import sys
 
 
+HEADER_TICK_HZ = {}  # path -> the console's tick rate from the file's "tickhz" line (files since 22 Dec 2026)
+
+
 def read_samples(path):
     with open(path, "rb") as f:
         data = f.read()
@@ -62,9 +65,13 @@ def read_samples(path):
         tags.append(data[pos:nl].decode())
         pos = nl + 1
     base = 0
-    if data[pos:pos + 5] == b"base ":
+    while data[pos:pos + 5] == b"base " or data[pos:pos + 7] == b"tickhz ":
         nl = data.index(b"\n", pos)
-        base = int(data[pos + 5:nl], 16)
+        key, value = data[pos:nl].decode().split(" ", 1)
+        if key == "base":
+            base = int(value, 16)
+        else:
+            HEADER_TICK_HZ[path] = int(value)
         pos = nl + 1
     samples = []
     while pos + 8 <= len(data):
@@ -363,22 +370,59 @@ def compare(args, names):
 
 
 MARKER = 0xFFFFFFFE  # a hitch file's marker record: frames (start tick, end tick, frame, rounds)
-TICK_HZ = 19_200_000
+# The marker's ticks are the console's system counter: 19.2 MHz on the original Switch, 31.25 MHz on the Switch 2
+# (libounce's counter.h; measured 22 Dec 2026: 31.2500 MHz against the pacing log over 529 s). Until 22 Dec 2026 this
+# tool took 19.2 MHz everywhere, so on the Switch 2 its frame lengths read 1.63 x too long (shares were right).
+KNOWN_TICK_HZ = {19_200_000: "the original Switch", 31_250_000: "the Switch 2"}
 
 
-def hitch_windows(samples):
-    """the hitch file's slow frames: [(frame, ms, rounds, [(thread, frames), ...]), ...] in the file's order"""
+def estimate_tick_hz(samples):
+    """for a file without a "tickhz" line: the known rate its markers fit. The sampler takes a round about every
+    millisecond, so a frame's ticks over its rounds is about the counter's ticks per millisecond (a little more: a
+    round takes slightly over 1 ms). None if no marker has rounds or no known rate is within 25%."""
+    per = sorted((fr[1] - fr[0]) / fr[3] for t, fr in samples if t == MARKER and fr[3] > 0 and fr[1] > fr[0])
+    if not per:
+        return None
+    mid = per[len(per) // 2] * 1000.0
+    hz = min(KNOWN_TICK_HZ, key=lambda k: abs(mid / k - 1.0))
+    return hz if abs(mid / hz - 1.0) < 0.25 else None
+
+
+def tick_rate(path, samples, override=None):
+    """(ticks a second, where it came from): --tick-hz, else the file's "tickhz" line (the console's own
+    armGetSystemTickFreq), else estimated from the markers"""
+    if override:
+        return int(override), "--tick-hz"
+    if path in HEADER_TICK_HZ:
+        return HEADER_TICK_HZ[path], "the file (the console's own rate)"
+    hz = estimate_tick_hz(samples)
+    if hz:
+        return hz, f"estimated from the markers ({KNOWN_TICK_HZ[hz]}; the file has no tickhz line)"
+    sys.exit("the counter's rate is not in the file and cannot be estimated: give --tick-hz (19200000 on the "
+             "original Switch, 31250000 on the Switch 2)")
+
+
+def hitch_windows(samples, tick_hz=None):
+    """the hitch file's slow frames: [(frame, ms, rounds, [(thread, frames), ...]), ...] in the file's order;
+    tick_hz: the counter's rate (default: estimated from the markers, as tick_rate)"""
+    if tick_hz is None:
+        tick_hz = estimate_tick_hz(samples)
+        if tick_hz is None:
+            sys.exit("hitch_windows: the counter's rate cannot be estimated: pass tick_hz")
     out = []
     for t, fr in samples:
         if t == MARKER:
-            out.append((fr[2], (fr[1] - fr[0]) * 1000.0 / TICK_HZ, fr[3], []))
+            out.append((fr[2], (fr[1] - fr[0]) * 1000.0 / tick_hz, fr[3], []))
         elif out:
             out[-1][3].append((t, fr))
     return out
 
 
 def hitches(args, tags, sym, label):
-    wins = hitch_windows(read_samples(args.samples[0])[2])
+    samples = read_samples(args.samples[0])[2]
+    hz, source = tick_rate(args.samples[0], samples, args.tick_hz)
+    print("== the counter: %.2f MHz, from %s" % (hz / 1e6, source))
+    wins = hitch_windows(samples, hz)
     if not wins:
         print("no slow frames in the file")
         return
@@ -455,6 +499,8 @@ def main():
     ap.add_argument("--callers", help="a function (f_XXXXXXXX or a symbol): the chains above it, by caller")
     ap.add_argument("--hitches", action="store_true", help="a hitch file (logs/hitch_*.samples): the slow frames")
     ap.add_argument("--each", type=int, default=10, help="with --hitches: the longest frames shown one by one")
+    ap.add_argument("--tick-hz", type=int, help="with --hitches: the console's counter rate, if the file has none "
+                                                "(19200000 original Switch, 31250000 Switch 2; default: estimated)")
     ap.add_argument("--counts", help="a counts file (logs/prof_<n>.counts, a counting build's): the cost per call "
                                      "(default: the samples file's name with .counts, when there is one)")
     args = ap.parse_args()

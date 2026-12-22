@@ -3,7 +3,7 @@
 // second: each thread is paused (svcSetThreadActivity), its registers read (svcGetThreadContext3), and resumed. A
 // sample keeps the pc, the lr and the frame-pointer chain inside the thread's stack. No allocation or lock while a
 // thread is paused. Files: logs/prof_<n>.samples (the Windows backend's format, WWHDSAMP1, plus the executable's
-// base on a "base" line) for tools/switch/main_profile.py. A counting build (WWHD_RECOMP_COUNT_CALLS, #65) also gets
+// base on a "base" line and the counter's rate on a "tickhz" line) for tools/switch/main_profile.py. A counting build (WWHD_RECOMP_COUNT_CALLS, #65) also gets
 // logs/prof_<n>.counts: the listed functions' calls during the run, for the cost per call.
 #include "thread_sampler.h"
 
@@ -154,6 +154,9 @@ FILE* open_samples(const char* kind, int n, char* path, size_t pathSize) {
     fprintf(out, "WWHDSAMP1 %d\n", n);
     for (int i = 0; i < n; i++) fprintf(out, "%s\n", g_targets[i].tag);
     fprintf(out, "base %llx\n", (unsigned long long)host::executable_base());
+    // (22 Dec 2026) the counter's rate, for the hitch markers' ticks (19.2 MHz on the original Switch, 31.25 MHz on
+    // the Switch 2): main_profile.py reads it instead of assuming one
+    fprintf(out, "tickhz %llu\n", (unsigned long long)armGetSystemTickFreq());
     return out;
 }
 
