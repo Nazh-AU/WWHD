@@ -61,10 +61,11 @@ def say(text):
 
 
 def tool_paths(tools):
-    return dict(exe=os.path.join(tools, "realesrgan", "realesrgan-ncnn-vulkan.exe"),
+    ext = ".exe" if sys.platform == "win32" else ""
+    return dict(exe=os.path.join(tools, "realesrgan", "realesrgan-ncnn-vulkan" + ext),
                 models=os.path.join(tools, "realesrgan", "models"),
-                texconv=os.path.join(tools, "texconv", "texconv.exe"),
-                texdump=os.path.join(tools, "texdump", "texdump.exe"))
+                texconv=os.path.join(tools, "texconv", "texconv" + ext),
+                texdump=os.path.join(tools, "texdump", "texdump" + ext))
 
 
 def repo_root():

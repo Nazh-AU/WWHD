@@ -273,12 +273,12 @@ Known issues:
 
 - A **Switch 2** that can run **kaiHEN**.
 - **Your own copy** of the game (USA or Europe), dumped from a disc you own.
-- A **Windows 10/11 PC**.
+- A **PC**: Windows 10/11, or Linux (see [Setting it up on Linux](#setting-it-up-on-linux) below).
 
 No game files, keys or built game files are in this repository, and none will ever be shared here. You build your
 own from your own copy of the game.
 
-## Setting it up
+## Setting it up on Windows
 
 1. Download this repository (green **Code** button, then **Download ZIP**) and extract it somewhere with about
    10 GB free.
@@ -303,6 +303,52 @@ own from your own copy of the game.
    graphics.
 
 If anything goes wrong during setup, everything it did is in `build\setup.log`: attach it to an Issue.
+
+## Setting it up on Linux
+
+Two ways to build on Linux: a **Docker image** (nothing installed on your own system beyond Docker itself), or
+running **`setup.sh`** natively.
+
+### Docker
+
+1. Install Docker. For HD texture generation to use your graphics card, also install GPU passthrough support: the
+   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
+   for NVIDIA, nothing extra for AMD/Intel. HD textures still work without a GPU, just much slower (software
+   rendering).
+2. Have your game ready (same three options as above): a `game` folder, a disc image (`.wux`/`.wud`) with its keys,
+   or a `.wua` archive, placed in this repository's folder.
+3. From the repository folder, build the image:
+
+   ```sh
+   docker build -t wwhd-builder .
+   ```
+
+   The first build takes 15 to 30 minutes; later rebuilds reuse Docker's own layer cache.
+4. Run it, bind-mounting the repository folder to `/work`:
+
+   ```sh
+   # NVIDIA:
+   docker run --rm -it --gpus all -v "$PWD:/work" wwhd-builder
+   # AMD/Intel:
+   docker run --rm -it --device /dev/dri -v "$PWD:/work" wwhd-builder
+   ```
+
+   Add setup's own flags after the image name, e.g. `wwhd-builder -NoHd`.
+5. Continue from step 4 of [Setting it up on Windows](#setting-it-up-on-windows) above (copying `build/sd` to your
+   SD card).
+
+### Native (no Docker)
+
+1. Install devkitPro's `devkitpro-pacman` for your distro (devkitPro's own install instructions cover this per
+   distribution). `setup.sh` installs everything else itself (the Switch toolchain, the Switch 2 SDK, and the
+   ouncebrew packages).
+2. Install the host build tools: `cmake`, `make`, `ninja-build`, `meson` (1.8 or newer; `setup.sh` sets up a
+   temporary venv with a newer one if your distro's is older), `pkg-config`, `unzip`, `curl`, `rsync`, `git`, and
+   Python 3.10 or newer. For HD textures, also install `wine` (runs `texconv` under Wine on Linux).
+3. From the repository folder: `./setup.sh`. Same flags as `setup.bat` above (`-NoHd`, `-HdOnly`, `-GameDir`, etc.).
+4. Continue from step 4 of [Setting it up on Windows](#setting-it-up-on-windows) above.
+
+If anything goes wrong, `build/setup.log` has everything it did: attach it to an Issue.
 
 ## Reporting problems
 
