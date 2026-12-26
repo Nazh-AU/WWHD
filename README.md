@@ -258,7 +258,7 @@ More testing and developer options, and the details behind each change, are in
 ## Status
 
 **Testing.** It plays well on my console, but it needs more people and more hours on it. Expect bugs. Latest
-version: v0.4.0 ([CHANGELOG-WWHD.md](CHANGELOG-WWHD.md)).
+version: v0.6.0 ([CHANGELOG-WWHD.md](CHANGELOG-WWHD.md)).
 
 Known issues:
 

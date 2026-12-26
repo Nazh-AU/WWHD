@@ -1,6 +1,6 @@
 # Quit to hbmenu: troubleshooting notes
 
-Written 2026-11-24 (Melbourne), after the "crash on the 8th launch" hunt. Keep this for the next time a quit or
+Written 2026-11-24, after the "crash on the 8th launch" hunt. Keep this for the next time a quit or
 relaunch problem turns up.
 
 ## How the quit works now
